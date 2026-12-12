@@ -15,6 +15,7 @@ extends RefCounted
 ## carries them) and pick what is in each bay with the same `ihash`.
 
 const Soup := preload("res://maps/citadel_soup.gd")
+const Kits := preload("res://maps/citadel_kits.gd")
 
 ## Roofs overhang the walls by this much and are this thick, m.
 const OVER := 0.5
@@ -49,6 +50,8 @@ var houses: Array = []
 var blocks: Array = []
 ## Small things on the houses, near and further off.
 var near: Soup
+## Builds the houses from bought kits of pieces instead, if they are there.
+var kits: Kits
 var mid: Soup
 var prop_mat: ShaderMaterial
 
@@ -66,6 +69,8 @@ func _init(the_map: Node3D) -> void:
 	prop_mat = ShaderMaterial.new()
 	prop_mat.shader = preload("res://maps/shaders/prop.gdshader")
 	prop_mat.set_shader_parameter("noise_tex", map.get("_noise_tex"))
+	if Kits.available():
+		kits = Kits.new(map)
 
 
 ## A number 0..1 from whole numbers, exactly the same as `ihash` in
@@ -137,13 +142,16 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 	var footed := false
 	for box in boxes:
 		var sid := mini(int(map_rng.randf() * 256.0), 255)
+		if Vector2(box["center"].x, box["center"].z).length() < CITY_EDGE:
+			_meet_walls(box)
 		var c: Vector3 = box["center"]
 		var a: Vector3 = box["long"]
 		var b: Vector3 = box["short"]
 		var ha: float = box["half_long"]
 		var hb: float = box["half_short"]
 		var eave: float = box["height"]
-		if Vector2(c.x, c.z).length() > CITY_EDGE:
+		var country := Vector2(c.x, c.z).length() > CITY_EDGE
+		if country:
 			# Out on the land a house stands level with the highest ground
 			# under it, on a stone footing that takes up the fall, rather
 			# than dug into the slope.
@@ -155,6 +163,8 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 				high = maxf(high, map.land_height(p.x, p.z))
 			if absf(c.y - high) > 0.05:
 				c.y = high
+				rural = true
+			if kits != null and hb < 5.0 and hb > 2.5:
 				rural = true
 			if high - low > 0.05:
 				var from := c - Vector3(0.0, high - low + 0.4, 0.0)
@@ -170,6 +180,24 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 					solid.append_array([bl_f, bl_f + up_f, br_f + up_f, bl_f, br_f + up_f, br_f])
 				footed = true
 				rural = true
+		if kits != null:
+			var kit_house := {"c": c, "a": a, "b": b, "ha": ha, "hb": hb, "eave": eave, "top": eave,
+					"kind": kind, "style": style, "sid": sid, "walls": []}
+			kit_house["top"] = eave + kits.add_house(kit_house, country)
+			hb = kit_house["hb"]
+			for side: Array in [[b, hb, ha, true], [-b, hb, ha, true], [a, ha, hb, false], [-a, ha, hb, false]]:
+				var n_k: Vector3 = side[0]
+				var along_k := Vector3.UP.cross(n_k)
+				var half_k: float = side[2]
+				var cols_k := maxi(1, floori((half_k * 2.0 - 0.6) / bay))
+				kit_house["walls"].append({"n": n_k, "along": along_k, "half": half_k, "run": side[1],
+						"floors": maxi(1, floori(eave / storey)), "cols": cols_k, "door": -1})
+				var bl_k: Vector3 = c + n_k * side[1] - along_k * half_k
+				var br_k: Vector3 = c + n_k * side[1] + along_k * half_k
+				var up_k := Vector3(0.0, eave, 0.0)
+				solid.append_array([bl_k, bl_k + up_k, br_k + up_k, bl_k, br_k + up_k, br_k])
+			houses.append(kit_house)
+			continue
 		var big := hb > 8.0
 		var gable := not big and map_rng.randf() < 0.55
 		var rise := hb * (0.5 if big else map_rng.randf_range(0.62, 0.85))
@@ -266,7 +294,15 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 		houses.append(house)
 
 	var base_name := String(source.name).validate_node_name()
-	for part in [[walls, map._wall_mat(kind), "_walls"], [roofs, map.get("_roof_mat"), "_roofs"], [trim, map.get("_roof_mat"), "_trim"]]:
+	if kits != null:
+		if rural:
+			# Houses that had to be moved onto the land, or made narrower:
+			# these walls are the collider, not the greybox blocks.
+			var body := Node3D.new()
+			body.name = base_name + "_solid"
+			body.set_meta("collision_faces", solid)
+			map.get("_dressing").add_child(body)
+	for part in [] if kits != null else [[walls, map._wall_mat(kind), "_walls"], [roofs, map.get("_roof_mat"), "_roofs"], [trim, map.get("_roof_mat"), "_trim"]]:
 		var inst := MeshInstance3D.new()
 		inst.mesh = part[0].commit()
 		inst.material_override = part[1]
@@ -294,6 +330,109 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 	source.visible = false
 	if rural:
 		source.add_to_group("no_collision")
+
+
+# --- Houses and the city's walls ----------------------------------------------
+
+## A house either shares a wall with the fortifications or stands at least
+## this far from them, m.
+const WALL_CLEAR := 2.0
+const WALL_CELL := 16.0
+## Upright faces of the ring walls, by square of ground.
+var _wall_faces := {}
+var _wall_faces_ready := false
+
+
+func _index_walls() -> void:
+	_wall_faces_ready = true
+	var model: Node3D = map.get("model")
+	for wall_name in ["walls", "wall_outer"]:
+		var node := model.find_child(wall_name, true, false) as MeshInstance3D
+		if node == null:
+			continue
+		var faces := node.mesh.get_faces()
+		var xf := node.global_transform
+		for t in faces.size() / 3:
+			var p0 := xf * faces[t * 3]
+			var p1 := xf * faces[t * 3 + 1]
+			var p2 := xf * faces[t * 3 + 2]
+			if absf((p1 - p0).cross(p2 - p0).normalized().y) > 0.7:
+				continue
+			var lo := Vector2(minf(p0.x, minf(p1.x, p2.x)), minf(p0.z, minf(p1.z, p2.z)))
+			var hi := Vector2(maxf(p0.x, maxf(p1.x, p2.x)), maxf(p0.z, maxf(p1.z, p2.z)))
+			for gz in range(floori(lo.y / WALL_CELL), floori(hi.y / WALL_CELL) + 1):
+				for gx in range(floori(lo.x / WALL_CELL), floori(hi.x / WALL_CELL) + 1):
+					var key := Vector2i(gx, gz)
+					if not _wall_faces.has(key):
+						_wall_faces[key] = []
+					_wall_faces[key].append([p0, p1, p2])
+
+
+## How far each side of `box` stands from the ring walls, looking straight
+## out from points along it: [nearest, farthest] for the sides +short,
+## -short, +long, -long, or an empty array for a side that faces no wall
+## within reach. Less than nothing is inside the wall.
+func wall_gaps(box: Dictionary) -> Array:
+	if not _wall_faces_ready:
+		_index_walls()
+	var c: Vector3 = box["center"]
+	var a: Vector3 = box["long"]
+	var b: Vector3 = box["short"]
+	var ha: float = box["half_long"]
+	var hb: float = box["half_short"]
+	const BACK := 1.5
+	const REACH := 3.2
+	var reach := Vector2(ha, hb).length() + REACH
+	var close := []
+	var seen := {}
+	for gz in range(floori((c.z - reach) / WALL_CELL), floori((c.z + reach) / WALL_CELL) + 1):
+		for gx in range(floori((c.x - reach) / WALL_CELL), floori((c.x + reach) / WALL_CELL) + 1):
+			for tri: Array in _wall_faces.get(Vector2i(gx, gz), []):
+				var top := maxf(tri[0].y, maxf(tri[1].y, tri[2].y))
+				var foot := minf(tri[0].y, minf(tri[1].y, tri[2].y))
+				if top > c.y + 0.5 and foot < c.y + minf(box["height"], 2.5) and not seen.has(tri):
+					seen[tri] = true
+					close.append(tri)
+	var out := []
+	for side: Array in [[b, hb, a, ha], [-b, hb, a, ha], [a, ha, b, hb], [-a, ha, b, hb]]:
+		var n: Vector3 = side[0]
+		var along: Vector3 = side[2]
+		var half: float = side[3]
+		var nearest := INF
+		var farthest := -INF
+		if not close.is_empty():
+			var count := maxi(2, ceili(half * 2.0 / 1.0))
+			for i in count + 1:
+				var from: Vector3 = c + n * (float(side[1]) - BACK) + along * lerpf(-half + 0.05, half - 0.05, float(i) / count)
+				var gap := INF
+				for y: float in [0.8, 2.0]:
+					for tri: Array in close:
+						var hit: Variant = Geometry3D.ray_intersects_triangle(from + Vector3.UP * y, n, tri[0], tri[1], tri[2])
+						if hit != null:
+							gap = minf(gap, (hit as Vector3).distance_to(from + Vector3.UP * y) - BACK)
+				if gap < REACH:
+					nearest = minf(nearest, gap)
+					farthest = maxf(farthest, gap)
+		out.append([nearest, farthest] if nearest < INF else [])
+	return out
+
+
+## Move the sides of `box` that are nearer a ring wall than `WALL_CLEAR` out
+## into that wall, so that house and wall are one piece of masonry.
+func _meet_walls(box: Dictionary) -> void:
+	# Twice: moving one side shows the next more of the wall.
+	for again in 2:
+		var gaps := wall_gaps(box)
+		for w in 4:
+			if gaps[w].is_empty() or gaps[w][0] >= WALL_CLEAR:
+				continue
+			var grow: float = gaps[w][1] + 0.2
+			if grow <= 0.0:
+				continue
+			var long_side := w >= 2
+			var n: Vector3 = box["long" if long_side else "short"] * (1.0 if w % 2 == 0 else -1.0)
+			box["center"] += n * grow * 0.5
+			box["half_long" if long_side else "half_short"] += grow * 0.5
 
 
 ## A chimney: the stack is solid (`st`), its cap and pots are not (`trim`).
@@ -469,6 +608,27 @@ func finish() -> void:
 	for h: Dictionary in houses:
 		_dress_house(h, skirts)
 
+	# From each door out to that lane.
+	if kits != null:
+		for door: Array in kits.doors:
+			var foot: Vector3 = door[0]
+			var out: Vector3 = door[1]
+			if Vector2(foot.x, foot.z).length() > CITY_EDGE or not open_ground(foot + out * 1.5, {}, 0.3):
+				continue
+			var key := Vector3i(floori(foot.x / 96.0), floori((foot.y + 8.0) / 35.56), floori(foot.z / 96.0))
+			if not skirts.has(key):
+				continue
+			var st: SurfaceTool = skirts[key]
+			var side := Vector3.UP.cross(out)
+			var near_l := foot + out * 0.3 - side * 0.55 + Vector3.UP * 0.03
+			var near_r := foot + out * 0.3 + side * 0.55 + Vector3.UP * 0.03
+			var far_l := foot + out * 2.4 - side * 0.9 + Vector3.UP * 0.03
+			var far_r := foot + out * 2.4 + side * 0.9 + Vector3.UP * 0.03
+			for v: Array in [[near_l, 0.38], [far_r, 0.2], [far_l, 0.2], [near_l, 0.38], [near_r, 0.38], [far_r, 0.2],
+					[near_l, 0.38], [far_l, 0.2], [far_r, 0.2], [near_l, 0.38], [far_r, 0.2], [near_r, 0.38]]:
+				st.set_color(Color(0.10, 0.085, 0.065, v[1]))
+				st.add_vertex(v[0])
+
 	var dressing: Node3D = map.get("_dressing")
 	near.commit(dressing, "House_details", prop_mat)
 	mid.commit(dressing, "House_awnings", prop_mat)
@@ -476,6 +636,7 @@ func finish() -> void:
 	var dirt := StandardMaterial3D.new()
 	dirt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dirt.vertex_color_use_as_albedo = true
+	dirt.cull_mode = BaseMaterial3D.CULL_DISABLED
 	dirt.roughness = 1.0
 	dirt.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	var group := Node3D.new()
@@ -552,8 +713,30 @@ func _dress_house(h: Dictionary, skirts: Dictionary) -> void:
 				for k: Array in [[r, 0], [r + 1, 1], [r + 1, 0], [r, 0], [r, 1], [r + 1, 1]]:
 					st.set_color(Color(0.055, 0.048, 0.04, fade[k[0]]))
 					st.add_vertex(rows[k[0]][k[1]])
+			# Where people walk past the house fronts the paving is worn
+			# darker and smoother: a lane 1 to 5 m out from the wall.
+			if w < 2 and Vector2(c.x, c.z).length() < CITY_EDGE and open_ground(origin + along * (i + 0.5) * step + n * 3.0, h, 0.3):
+				# A raised footway of flags along the house front, a kerb's
+				# height above the street.
+				var flags := 0.36 + 0.08 * ihash(i, w, sid * 64 + 11)
+				mid.box(origin + along * (i + 0.5) * step + n * 0.55 + up * 0.065, along * (step - 0.03), up * 0.13, n * 1.1, Color(flags, flags * 0.98, flags * 0.93))
+				var worn := 0.42 + 0.2 * ihash(i, w, sid * 64 + 10)
+				var lane := []
+				for reach: float in [1.0, 2.2, 3.8, 5.2]:
+					var row := []
+					for end: float in [0.0, 1.0]:
+						var p: Vector3 = origin + along * (i + end) * step + n * reach
+						p.y = c.y + 0.02
+						row.append(p)
+					lane.append(row)
+				var depth: Array = [0.0, worn, worn, 0.0]
+				for r in 3:
+					for k: Array in [[r, 0], [r + 1, 1], [r + 1, 0], [r, 0], [r, 1], [r + 1, 1]]:
+						st.set_color(Color(0.10, 0.085, 0.065, depth[k[0]]))
+						st.add_vertex(lane[k[0]][k[1]])
 
-		for cy in floors:
+		# The kits' walls come with their own windows and doors.
+		for cy in (0 if kits != null else floors):
 			for cx in cols:
 				var xc := (cx + 0.5) * cw
 				var y0 := cy * fh

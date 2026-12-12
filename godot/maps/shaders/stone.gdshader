@@ -39,6 +39,8 @@ uniform sampler2D top_arm : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform vec3 top_mean = vec3(0.5);
 /// Width of ground one repeat of the picture covers, m.
 uniform float top_size = 2.0;
+/// How uneven level ground lies: 0 = dead flat.
+uniform float uneven = 4.0;
 uniform sampler2D rock_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rock_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D rock_arm : repeat_enable, filter_linear_mipmap_anisotropic;
@@ -99,6 +101,19 @@ void fragment() {
 			col *= fading(variation(colour, top_mean), dist);
 			occlusion = orm.r;
 			rough = orm.g;
+			// No paving lies dead level: it has settled into gentle
+			// swells and hollows a few metres across, which catch the
+			// light differently. Dirt gathers in the hollows, and the
+			// deepest stay damp.
+			float lie = texture(noise_tex, wpos.xz / 55.0).r;
+			vec2 lean = vec2(texture(noise_tex, (wpos.xz + vec2(0.8, 0.0)) / 55.0).r, texture(noise_tex, (wpos.xz + vec2(0.0, 0.8)) / 55.0).r) - lie;
+			float near_by = 1.0 - smoothstep(90.0, 320.0, dist);
+			bump = normalize(bump + vec3(lean.x, -lean.y, 0.0) * uneven * near_by);
+			float hollow = 1.0 - smoothstep(0.28, 0.5, lie);
+			col *= 1.0 - 0.10 * hollow * min(uneven, 1.0);
+			float damp = hollow * smoothstep(0.55, 0.72, texture(noise_tex, wpos.xz / 140.0 + 0.37).r) * min(uneven, 1.0);
+			col *= 1.0 - 0.14 * damp;
+			rough = mix(rough, 0.3, damp * 0.7);
 		}
 	} else {
 		// Along the wall: round the city's centre for the ring walls and

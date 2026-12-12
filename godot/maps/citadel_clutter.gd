@@ -57,10 +57,10 @@ func build(the_map: Node3D, the_houses: Houses) -> void:
 		_washing(h)
 	for node: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 		var n := String(node.name)
-		if n.contains("-FTN-"):
-			_by_fountain(node)
-		elif (n.contains("MARKET") or n.contains("SQUARE")) and n.begins_with("T"):
+		if n.contains("-SQ") or ((n.contains("MARKET") or n.contains("SQUARE")) and n.begins_with("T")):
 			_in_square(node, n.contains("MARKET"))
+		elif n.contains("-FTN-"):
+			_by_fountain(node)
 	soup.commit(self, "Things", houses.prop_mat)
 	set_meta("collision_faces", solid)
 	_roads.clear()
@@ -156,6 +156,25 @@ func _solid(at: Transform3D, pos: Vector3, size: Vector3) -> void:
 			solid.append(v[quad[k]])
 
 
+## A thing from the bought kits (see citadel_kits.gd) standing in the frame
+## `at`: `village` or `gothic` is its piece in each kit, whichever the place
+## calls for; an empty name means that kit has none. False if there is no
+## such piece, and the thing is to be made of boxes as before.
+func _kit(village: String, gothic: String, at: Transform3D, pos := Vector3.ZERO, turn := 0.0, size := 1.0) -> bool:
+	if houses.kits == null:
+		return false
+	var in_gothic := Houses.Kits.gothic_at(at.origin)
+	var piece := gothic if in_gothic and not gothic.is_empty() else village
+	var dir := Houses.Kits.GOTHIC if in_gothic and not gothic.is_empty() else Houses.Kits.VILLAGE
+	if piece.is_empty():
+		piece = gothic
+		dir = Houses.Kits.GOTHIC
+	if piece.is_empty():
+		return false
+	houses.kits.prop(dir + piece, at * Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), pos))
+	return true
+
+
 func _shade(c: Color, spread := 0.2) -> Color:
 	return c * rng.randf_range(1.0 - spread, 1.0 + spread)
 
@@ -169,6 +188,10 @@ func _barrel(at: Transform3D, pos: Vector3, size := 1.0) -> void:
 
 func _barrels(at: Transform3D) -> void:
 	var count := rng.randi_range(1, 3)
+	if houses.kits != null:
+		for i in count:
+			_kit("Barrel", "Barrel", at, Vector3((i - (count - 1) * 0.5) * 0.95, 0.0, rng.randf_range(-0.08, 0.08)), rng.randf() * TAU, rng.randf_range(0.85, 1.0))
+		return
 	for i in count:
 		_barrel(at, Vector3((i - (count - 1) * 0.5) * 0.7 + rng.randf_range(-0.04, 0.04), 0.0, rng.randf_range(-0.08, 0.08)), rng.randf_range(0.85, 1.05))
 	if count == 3 and rng.randf() < 0.4:
@@ -177,6 +200,11 @@ func _barrels(at: Transform3D) -> void:
 
 func _crates(at: Transform3D) -> void:
 	var x := -0.5
+	if houses.kits != null:
+		for i in rng.randi_range(1, 3):
+			_kit("Crate", "Crate", at, Vector3(x + 0.4, 0.0, 0.0), rng.randf_range(-0.3, 0.3), rng.randf_range(0.8, 1.0))
+			x += 0.92
+		return
 	for i in rng.randi_range(1, 3):
 		var size := rng.randf_range(0.5, 0.8)
 		var turn := rng.randf_range(-0.25, 0.25)
@@ -189,6 +217,13 @@ func _crates(at: Transform3D) -> void:
 
 func _sacks(at: Transform3D) -> void:
 	var count := rng.randi_range(2, 4)
+	if houses.kits != null:
+		if Houses.Kits.gothic_at(at.origin):
+			_kit("", "Sacks", at, Vector3.ZERO, rng.randf_range(-0.4, 0.4))
+		else:
+			for i in count:
+				_kit("Sack", "", at, Vector3((i - (count - 1) * 0.5) * 0.55, 0.0, rng.randf_range(-0.06, 0.06)), rng.randf() * TAU)
+		return
 	for i in count:
 		soup.box_at(at, Vector3((i % 2 - 0.5) * 0.6, (i / 2) * 0.3, rng.randf_range(-0.05, 0.05)), Vector3(0.62, 0.3, 0.42), _shade(SACK), Soup.NONE, rng.randf_range(-0.3, 0.3))
 
@@ -202,6 +237,8 @@ func _baskets(at: Transform3D) -> void:
 
 
 func _bench(at: Transform3D, pos := Vector3.ZERO) -> void:
+	if _kit("Bench", "Bench_Wood" if rng.randf() < 0.6 else "Bench_Stone", at, pos):
+		return
 	var wood := _shade(WOOD * 1.2)
 	soup.box_at(at, pos + Vector3(0.0, 0.42, 0.0), Vector3(1.6, 0.06, 0.42), wood)
 	soup.box_at(at, pos + Vector3(0.0, 0.62, -0.2), Vector3(1.6, 0.3, 0.05), wood)
@@ -211,6 +248,8 @@ func _bench(at: Transform3D, pos := Vector3.ZERO) -> void:
 
 
 func _planter(at: Transform3D, pos := Vector3.ZERO) -> void:
+	if houses.kits != null and Houses.Kits.gothic_at(at.origin) and _kit("", "Planter", at, pos):
+		return
 	if rng.randf() < 0.5:
 		soup.cyl_at(at, pos, 0.7, 0.5, _shade(STONE, 0.1))
 		soup.cyl_at(at, pos + Vector3(0.0, 0.45, 0.0), 0.75, 0.5, _shade(LEAF))
@@ -233,16 +272,22 @@ func _pots(at: Transform3D) -> void:
 
 
 func _woodpile(at: Transform3D) -> void:
+	if _kit("Woodpile", "", at, Vector3.ZERO, PI * 0.5):
+		return
 	var length := rng.randf_range(1.4, 2.6)
 	soup.box_at(at, Vector3.ZERO, Vector3(length, rng.randf_range(0.7, 1.2), 0.45), _shade(WOOD * 1.6), Soup.bands(5.0))
 
 
 func _trough(at: Transform3D) -> void:
+	if _kit("Trough", "", at):
+		return
 	soup.box_at(at, Vector3.ZERO, Vector3(1.9, 0.5, 0.6), _shade(STONE, 0.1))
 	soup.box_at(at, Vector3(0.0, 0.5, 0.0), Vector3(1.7, 0.012, 0.44), Color(0.03, 0.06, 0.07))
 
 
 func _haystack(at: Transform3D) -> void:
+	if _kit("Haystack", "", at, Vector3.ZERO, rng.randf() * TAU):
+		return
 	var size := rng.randf_range(0.85, 1.2)
 	soup.cyl_at(at, Vector3.ZERO, 2.6 * size, 1.3 * size, _shade(STRAW, 0.12))
 	soup.cyl_at(at, Vector3(0.0, 1.3 * size, 0.0), 1.9 * size, 0.6 * size, _shade(STRAW, 0.12))
@@ -252,6 +297,9 @@ func _haystack(at: Transform3D) -> void:
 
 ## A two-wheeled cart, its shafts resting on the ground. Solid.
 func _cart(at: Transform3D) -> void:
+	if _kit("Cart", "Cart", at, Vector3(-0.7, 0.0, 0.0)):
+		_solid(at, Vector3(0.0, 0.3, 0.0), Vector3(2.4, 0.8, 1.4))
+		return
 	var wood := _shade(WOOD * 1.1)
 	soup.box_at(at, Vector3(0.0, 0.72, 0.0), Vector3(2.1, 0.1, 1.15), wood)
 	for z: float in [-0.55, 0.55]:
@@ -278,6 +326,9 @@ func _cart(at: Transform3D) -> void:
 
 
 func _lamp_post(at: Transform3D) -> void:
+	if _kit("LampPost", "Lamp_Post", at):
+		_solid(at, Vector3.ZERO, Vector3(0.3, 3.2, 0.3))
+		return
 	soup.cyl_at(at, Vector3.ZERO, 0.26, 0.35, IRON)
 	soup.cyl_at(at, Vector3(0.0, 0.35, 0.0), 0.09, 2.7, IRON)
 	soup.box_at(at, Vector3(0.0, 3.05, 0.0), Vector3(0.24, 0.34, 0.24), Color(1.0, 0.66, 0.30), Soup.lamp())
@@ -288,6 +339,10 @@ func _lamp_post(at: Transform3D) -> void:
 
 ## A well under a little roof. Solid.
 func _well(at: Transform3D) -> void:
+	if _kit("Well", "Well", at):
+		_solid(at, Vector3.ZERO, Vector3(2.0, 0.9, 2.0))
+		_solid(at, Vector3(0.0, 1.9, 0.0), Vector3(2.4, 0.9, 1.8))
+		return
 	soup.cyl_at(at, Vector3.ZERO, 1.8, 0.85, _shade(STONE, 0.1))
 	soup.cyl_at(at, Vector3(0.0, 0.85, 0.0), 1.4, 0.012, Color(0.015, 0.02, 0.025))
 	for x: float in [-0.95, 0.95]:
@@ -303,6 +358,9 @@ func _well(at: Transform3D) -> void:
 
 ## A market stall: a table of wares under a striped awning. Solid.
 func _stall(at: Transform3D) -> void:
+	if _kit("Stall_Blue" if rng.randf() < 0.5 else "Stall_Red", "Market_Stall", at):
+		_solid(at, Vector3.ZERO, Vector3(2.5, 2.4, 1.4))
+		return
 	var wood := _shade(WOOD)
 	var cloth: Color = Houses.paint(rng.randf()) * 1.6
 	for x: float in [-1.15, 1.15]:
@@ -487,8 +545,9 @@ func _by_fountain(node: MeshInstance3D) -> void:
 		_lamp_post(_frame(corner, Vector3.BACK))
 
 
-## Stalls, lamps and benches in a square. A market is full of stalls; other
-## squares have a few.
+## A market fills its square: rows of stalls back to back with aisles
+## between, goods piled by them, carts, tables to eat at, and lines of
+## pennants over the aisles. Other squares have a few stalls and benches.
 func _in_square(node: MeshInstance3D, market: bool) -> void:
 	# The square's corners, from its mesh.
 	var seen := {}
@@ -510,30 +569,108 @@ func _in_square(node: MeshInstance3D, market: bool) -> void:
 	var v := short.normalized()
 	var half_u := long.length() * 0.5
 	var half_v := short.length() * 0.5
-	# Rows of stalls facing each other across aisles.
-	var rows := [-half_v + 3.0, -4.0, 4.0, half_v - 3.0]
-	for r in rows.size():
-		var facing: Vector3 = v if r % 2 == 0 else -v
-		var x := -half_u + 3.5
-		while x < half_u - 3.0:
-			var p: Vector3 = centre + u * (x + rng.randf_range(-0.3, 0.3)) + v * rows[r]
-			x += 4.3
-			if rng.randf() > (0.72 if market else 0.25):
+	var across := -half_v + 2.4
+	var faces_up := true
+	var stalls := 0
+	while across < half_v - 1.8:
+		var facing: Vector3 = v if faces_up else -v
+		var x := -half_u + 2.6
+		var slot := 0
+		while x < half_u - 2.2:
+			var p: Vector3 = centre + u * (x + rng.randf_range(-0.15, 0.15)) + v * across
+			x += 3.25
+			slot += 1
+			# Over the aisle a stall looks on to, every few stalls: pennants
+			# between two poles.
+			if market and faces_up and slot % 3 == 1:
+				_pennants(centre + u * (x - 1.6) + v * (across - 0.9), centre + u * (x - 1.6) + v * (across + 5.6))
+			if rng.randf() > (0.92 if market else 0.4):
 				continue
-			if Vector2(p.x - centre.x, p.z - centre.z).length() < 8.5:
+			if Vector2(p.x - centre.x, p.z - centre.z).length() < 5.5:
 				continue
-			if clear_at(p, 2.0, 11.0):
-				_stall(_frame(p, facing).rotated_local(Vector3.UP, rng.randf_range(-0.06, 0.06)))
+			if not clear_at(p, 1.5, 10.0):
+				continue
+			var at := _frame(p, facing).rotated_local(Vector3.UP, rng.randf_range(-0.06, 0.06))
+			_stall(at)
+			_goods(at)
+			stalls += 1
+		# Back to back, then an aisle.
+		across += 4.7 if faces_up else 2.3
+		faces_up = not faces_up
 	for su: float in [-1.0, 1.0]:
 		for sv: float in [-1.0, 1.0]:
-			var p := centre + u * su * (half_u - 1.5) + v * sv * (half_v - 1.5)
+			var p := centre + u * su * (half_u - 1.2) + v * sv * (half_v - 1.2)
 			if clear_at(p, 0.6, 8.0):
 				_lamp_post(_frame(p, u))
-			var q := centre + u * su * 5.5 + v * sv * 5.5
+			var q := centre + u * su * 4.6 + v * sv * 4.6
 			if clear_at(q, 1.0, 8.0):
-				if market and rng.randf() < 0.5:
+				if market:
 					_cart(_frame(q, u).rotated_local(Vector3.UP, rng.randf() * TAU))
-				elif market:
-					_barrels(_frame(q, u))
 				else:
 					_bench(_frame(q, (q - centre).normalized()))
+	# Along the edges: carts drawn up, hay and wood, and tables to eat at.
+	var along := -half_u + 4.0
+	while along < half_u - 3.0:
+		for sv: float in [-1.0, 1.0]:
+			var p := centre + u * (along + rng.randf_range(-1.0, 1.0)) + v * sv * (half_v + 1.6)
+			var roll := rng.randf()
+			if roll > (0.75 if market else 0.45) or not clear_at(p, 1.3, 9.0):
+				continue
+			var at := _frame(p, -v * sv).rotated_local(Vector3.UP, rng.randf_range(-0.4, 0.4))
+			if roll < 0.2:
+				_cart(at)
+			elif roll < 0.3:
+				_haystack(at)
+			elif roll < 0.4:
+				_woodpile(at)
+			elif roll < 0.6 and _kit("Tavern_Table", "", at):
+				_solid(at, Vector3.ZERO, Vector3(1.8, 0.8, 1.0))
+			elif roll < 0.68:
+				_barrels(at)
+			else:
+				_crates(at)
+		along += 4.2
+
+
+## What a stall keeps beside it: barrels, crates, sacks, baskets.
+func _goods(at: Transform3D) -> void:
+	for side: float in [-1.0, 1.0]:
+		var roll := rng.randf()
+		if roll > 0.62:
+			continue
+		var by := at * Transform3D(Basis(Vector3.UP, rng.randf_range(-0.3, 0.3)), Vector3(side * rng.randf_range(1.65, 1.9), 0.0, rng.randf_range(-0.5, 0.3)))
+		if not clear_at(by.origin, 0.5, 9.0):
+			continue
+		if roll < 0.18:
+			_barrels(by)
+		elif roll < 0.36:
+			_crates(by)
+		elif roll < 0.5:
+			_sacks(by)
+		else:
+			_baskets(by)
+
+
+## Two poles and a sagging line of pennants between them.
+func _pennants(a: Vector3, b: Vector3) -> void:
+	if not clear_at(a, 0.3, 12.0) or not clear_at(b, 0.3, 12.0):
+		return
+	var tall := 4.4
+	for foot: Vector3 in [a, b]:
+		var at := Transform3D(Basis(), foot)
+		soup.cyl_at(at, Vector3.ZERO, 0.11, tall, _shade(DARK_WOOD * 1.4))
+		_solid(at, Vector3.ZERO, Vector3(0.14, tall, 0.14))
+	var span := b - a
+	var side := span.normalized()
+	var flat := Vector3.UP.cross(side).normalized()
+	var count := maxi(int(span.length() / 0.5), 2)
+	var first := rng.randi() % 3
+	var before := a + Vector3(0.0, tall - 0.05, 0.0)
+	for i in count:
+		var t := (i + 1.0) / count
+		var next := a + span * t + Vector3(0.0, tall - 0.05 - sin(t * PI) * span.length() * 0.09, 0.0)
+		var middle := (before + next) * 0.5
+		soup.box(middle, next - before, Vector3(0.0, 0.025, 0.0), flat * 0.025, DARK_WOOD)
+		var cloth: Color = Houses.paint(((i + first) % 5) / 5.0 + 0.07) * 1.7
+		soup.box(middle - Vector3(0.0, 0.2, 0.0), side * 0.34, Vector3(0.0, 0.36, 0.0), flat * 0.012, cloth)
+		before = next

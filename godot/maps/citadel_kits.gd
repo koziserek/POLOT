@@ -1,0 +1,592 @@
+extends RefCounted
+## Citadel houses assembled from two bought kits of modular pieces: the
+## Medieval Village Kit for tiers 1 to 3 and the country outside, the Gothic
+## City Kit for tiers 4 to 7. The kits are not part of the repository (their
+## licence forbids passing them on): they are looked for under
+## `res://fab_assets/`, and without them `citadel_houses.gd` draws the houses
+## itself as before.
+##
+## Both kits are 2 m wide wall pieces and 2 m lengths of roof for a building
+## 4 m across (glTF frame: a wall runs along +X with its outside to +Z; a
+## roof slope has its pivot on the ridge). A greybox block is 9 to 20 m long
+## and about 10 m deep, so it becomes a row of narrow houses side by side,
+## each with its gable to the street and its ridge running back through the
+## block. Out in the country a block becomes one cottage with the ridge
+## along it. Pieces are stretched a little to fill the block exactly.
+##
+## Every piece is one instance in a MultiMesh, sorted into squares of ground.
+## Beyond `REACH` a square's pieces are drawn pared down: fewer triangles, no
+## ironwork, the same materials.
+
+const GOTHIC := "res://fab_assets/gothic_city_kit/glTF/"
+const VILLAGE := "res://fab_assets/medieval_village_kit/glTF/"
+const STEP := 35.56
+## Side of a square of ground, m, and how far off its pieces are drawn whole.
+## Past that they are the same pieces pared down (see `_far_mesh`): drawing
+## all of them whole from anywhere is 110 million triangles.
+const CELL := 64.0
+const REACH := 340.0
+const MARGIN := 12.0
+
+## Wall and roof sets. `rise` is the ridge above the wall top and `over` the
+## eave beyond the wall line, for a house 4 m across; `verge` how far a
+## roof's edge piece reaches past the gable wall.
+const SETS := {
+	"stone": {"dir": VILLAGE, "plain": "Wall_Stone", "window": "Wall_Stone_Window", "door": "Wall_Stone_Door",
+			"corner": "Corner_Stone", "gable": "Gable_Stone_4m", "turn": true, "wall": Color(0.36, 0.34, 0.30)},
+	"timber": {"dir": VILLAGE, "plain": "Wall_Timber", "window": "Wall_Timber_Window", "door": "Wall_Timber_Door",
+			"corner": "Corner_Timber", "gable": "Gable_Timber_4m", "turn": true, "wall": Color(0.62, 0.56, 0.44)},
+	"plank": {"dir": VILLAGE, "plain": "Wall_Plank", "window": "Wall_Plank_Window", "door": "Wall_Plank_Door",
+			"corner": "Corner_Timber", "gable": "Gable_Plank_4m", "turn": true, "wall": Color(0.26, 0.19, 0.13)},
+	"house": {"dir": GOTHIC, "plain": "Wall_Plain", "window": "Wall_House_Window", "door": "Wall_House_Door",
+			"corner": "Corner_Pier", "gable": "Gable_House", "turn": false, "wall": Color(0.66, 0.65, 0.62)},
+	"hall": {"dir": GOTHIC, "plain": "Wall_Plain", "window": "Wall_Lancet", "door": "Wall_Door",
+			"corner": "Corner_Pier", "gable": "Gable_Steep", "turn": false, "wall": Color(0.66, 0.65, 0.62)},
+}
+const ROOFS := {
+	"slate": {"dir": VILLAGE, "slope": "Roof_Slate", "edge": "Roof_Slate_Edge", "ridge": "Roof_Slate_Ridge",
+			"rise": 2.33, "over": 0.61, "verge": 0.45, "chimney": "Chimney", "chimney_at": Vector3(0.0, 0.4, -3.0),
+			"color": Color(0.16, 0.17, 0.19)},
+	"tile": {"dir": VILLAGE, "slope": "Roof_Tile", "edge": "Roof_Tile_Edge", "ridge": "Roof_Tile_Ridge",
+			"rise": 2.32, "over": 0.62, "verge": 0.45, "chimney": "Chimney", "chimney_at": Vector3(0.0, 0.4, -3.0),
+			"color": Color(0.40, 0.20, 0.13)},
+	"thatch": {"dir": VILLAGE, "slope": "Roof_Thatch", "edge": "Roof_Thatch_Edge", "ridge": "Roof_Thatch_Ridge",
+			"rise": 2.75, "over": 0.76, "verge": 0.45, "chimney": "Chimney", "chimney_at": Vector3(0.0, 0.4, -3.0),
+			"color": Color(0.42, 0.35, 0.21)},
+	"steep": {"dir": GOTHIC, "slope": "Roof_Steep", "edge": "Roof_Steep_Edge", "ridge": "Roof_Steep_Ridge",
+			"rise": 4.07, "over": 0.64, "verge": 0.2, "chimney": "Chimney_Stack", "chimney_at": Vector3(0.0, 0.9, -3.3),
+			"color": Color(0.15, 0.16, 0.19)},
+}
+## For each kind of block: storey height of its kit, [[ground walls, upper
+## walls, weight] ...] and [[roof, weight] ...], for the village kit and for
+## the gothic one.
+const VILLAGE_MIX := {
+	"dwelling": [[["stone", "timber", 5], ["stone", "stone", 3], ["timber", "timber", 2]], [["slate", 4], ["tile", 5], ["thatch", 1]]],
+	"shop": [[["stone", "timber", 6], ["timber", "timber", 3]], [["tile", 6], ["slate", 2]]],
+	"workshop": [[["stone", "plank", 4], ["stone", "stone", 3], ["plank", "plank", 3]], [["tile", 4], ["slate", 3], ["thatch", 2]]],
+	"storage": [[["stone", "plank", 5], ["stone", "stone", 5]], [["slate", 5], ["tile", 3]]],
+	"rural": [[["stone", "stone", 5], ["stone", "timber", 3], ["timber", "timber", 2]], [["thatch", 8], ["tile", 2]]],
+	"farms": [[["stone", "plank", 4], ["plank", "plank", 4], ["stone", "stone", 2]], [["thatch", 8], ["slate", 1]]],
+	"": [[["stone", "stone", 6], ["stone", "timber", 4]], [["slate", 6], ["tile", 3]]],
+}
+const GOTHIC_MIX := {
+	"civic": [[["hall", "hall", 1]], [["steep", 1]]],
+	"citadel": [[["hall", "hall", 1]], [["steep", 1]]],
+	"": [[["house", "house", 1]], [["steep", 1]]],
+}
+
+var map: Node3D
+var rng := RandomNumberGenerator.new()
+var _meshes := {}
+## Square of ground -> {piece path -> [Transform3D ...]}.
+var _cells := {}
+var _far_meshes := {}
+## Small things (lanterns, barrels, benches): square of ground -> {piece ->
+## [Transform3D ...]}. Drawn whole, with shadows, as far as `PROP_REACH`.
+var _props := {}
+const PROP_REACH := 230.0
+## Trees of the bought packs, kept apart from the props: [cell] -> {piece: [Transform3D]}.
+var _trees := {}
+var _face_counts := {}
+const TREE_REACH := 1000.0
+const LEAF_FILL := 2.5
+## Where the houses' doors are: [[foot of the door, the way out of it] ...].
+var doors: Array = []
+## Square of ground -> SurfaceTool of the shapes that cast the shadows: the
+## pieces themselves cast none, which spares drawing them four more times.
+var _shade := {}
+## Roofs, for the simulator.
+var _solid := PackedVector3Array()
+var pieces := 0
+
+
+## The environment variable DRONESIM_NO_KITS turns them off, to compare.
+static func available() -> bool:
+	return not OS.has_environment("DRONESIM_NO_KITS") and ResourceLoader.exists(GOTHIC + "Wall_Plain.gltf") and ResourceLoader.exists(VILLAGE + "Wall_Stone.gltf")
+
+
+func _init(the_map: Node3D) -> void:
+	map = the_map
+	rng.seed = 29
+
+
+## Which kit a house at `c` is built from.
+static func gothic_at(c: Vector3) -> bool:
+	return Vector2(c.x, c.z).length() < 300.0 and c.y > STEP * 2.5
+
+
+static func _pick(options: Array, roll: float) -> Array:
+	var total := 0.0
+	for o: Array in options:
+		total += o[-1]
+	var at := roll * total
+	for o: Array in options:
+		at -= o[-1]
+		if at <= 0.0:
+			return o
+	return options[-1]
+
+
+## Build the house `h` (see citadel_houses.gd: c, a, b, ha, hb, eave, kind,
+## sid) and return how far its ridge stands above its eave. `country` is a
+## house standing by itself out on the land; `h` is narrowed to the cottage
+## that is built.
+func add_house(h: Dictionary, country: bool) -> float:
+	var c: Vector3 = h["c"]
+	var a: Vector3 = h["a"]
+	var b: Vector3 = h["b"]
+	var ha: float = h["ha"]
+	var hb: float = h["hb"]
+	var eave: float = h["eave"]
+	var kind: String = h["kind"]
+	var gothic := gothic_at(c)
+	var mixes: Dictionary = GOTHIC_MIX if gothic else VILLAGE_MIX
+	var mix: Array = mixes.get(kind, mixes[""])
+	var storey := 5.0 if gothic else 3.0
+	var floors := maxi(1, roundi(eave / storey))
+	var rise := 0.0
+	if country and hb < 5.0:
+		# One cottage, ridge along the block, no more than 5 m across.
+		var across := minf(hb * 2.0, 5.0)
+		h["hb"] = across * 0.5
+		var q := a.cross(Vector3.UP)
+		var origin := c - a * ha - q * (-across * 0.5)
+		rise = _unit(origin, a, q, ha * 2.0, across, eave, floors, storey, mix, true, true)
+	else:
+		# A row of houses, gables to the street.
+		var big := hb > 8.0
+		var count := maxi(1, roundi(ha * 2.0 / (6.2 if big else (4.8 if gothic else 4.5))))
+		var across := ha * 2.0 / count
+		var q := b.cross(Vector3.UP)
+		var side := signf(q.dot(a))
+		for i in count:
+			var from := -ha + i * across
+			var origin := c - b * hb + a * (from + across if side > 0.0 else from)
+			# The kit's "front" (z = 0) is at the far end of the slot when q runs along a.
+			var first := i == (count - 1 if side > 0.0 else 0)
+			var last := i == (0 if side > 0.0 else count - 1)
+			rise = maxf(rise, _unit(origin, b, q, hb * 2.0, across, eave, floors, storey, mix, first, last))
+	return rise
+
+
+## One house. Its foot is the rectangle from `origin` along `r` (the ridge's
+## direction) for `length` and against `q` for `across`. `front` and `back`
+## say whether the long sides (at `origin`, and `across` away) are open to
+## the air rather than against the next house of the row.
+func _unit(origin: Vector3, r: Vector3, q: Vector3, length: float, across: float, eave: float, floors: int, storey: float, mix: Array, front: bool, back: bool) -> float:
+	var walls: Array = _pick(mix[0], rng.randf())
+	var roof: Dictionary = ROOFS[_pick(mix[1], rng.randf())[0]]
+	var bays := maxi(1, roundi(length / 2.0))
+	var sx := length / (bays * 2.0)
+	var sz := across / 4.0
+	var sy := eave / (floors * storey)
+	var kit_len := bays * 2.0
+	var wall_frame := Transform3D(Basis(r * sx, Vector3.UP * sy, q * sz), origin)
+	var roof_frame := Transform3D(Basis(r * sx, Vector3.UP * sz, q * sz), origin + Vector3.UP * eave)
+
+	for f in floors:
+		var kit: Dictionary = SETS[walls[0] if f == 0 else walls[1]]
+		var dir: String = kit["dir"]
+		var y := f * storey
+		# The two gable ends: two pieces each.
+		var door_left := rng.randi() % 2
+		var door_right := rng.randi() % 2
+		if f == 0:
+			# The doors, for the worn ground before them, and a lantern by
+			# some; a banner on the gable of a hall.
+			for end: Array in [[Vector3(0.0, 0.0, -3.0 - 2.0 * door_left), -r], [Vector3(kit_len, 0.0, -1.0 - 2.0 * door_right), r]]:
+				var foot: Vector3 = wall_frame * (end[0] as Vector3)
+				var out: Vector3 = end[1]
+				doors.append([foot, out])
+				if rng.randf() < 0.4:
+					var beside: Vector3 = wall_frame * ((end[0] as Vector3) * Vector3(1.0, 1.0, 0.0) + Vector3(0.0, 0.0, -2.0))
+					prop(GOTHIC + "Lantern_Wall", facing(beside + out * 0.36 + Vector3.UP * 2.7, out))
+				if walls[0] == "hall" and rng.randf() < 0.7:
+					var high: Vector3 = wall_frame * ((end[0] as Vector3) * Vector3(1.0, 1.0, 0.0) + Vector3(0.0, 0.0, -2.0))
+					prop(GOTHIC + ("Banner_Red" if rng.randf() < 0.5 else "Banner_Blue"), facing(high + out * 0.62 + Vector3.UP * (eave - 0.4), out).scaled_local(Vector3(1.6, 1.6, 1.6)))
+		for k in 2:
+			var what_left: String = kit["door"] if f == 0 and k == door_left else (kit["window"] if f == 0 or rng.randf() < 0.85 else kit["plain"])
+			var what_right: String = kit["door"] if f == 0 and k == door_right else (kit["window"] if f == 0 or rng.randf() < 0.85 else kit["plain"])
+			_put(dir + what_left, wall_frame, Vector3(0.0, y, -2.0 - 2.0 * k), -90.0)
+			_put(dir + what_right, wall_frame, Vector3(kit_len, y, -2.0 * k), 90.0)
+		# The long sides, where they show.
+		for i in bays:
+			if front:
+				_put(dir + (kit["window"] if rng.randf() < 0.45 else kit["plain"]), wall_frame, Vector3(i * 2.0, y, 0.0), 0.0)
+			if back:
+				_put(dir + (kit["window"] if rng.randf() < 0.45 else kit["plain"]), wall_frame, Vector3(i * 2.0 + 2.0, y, -4.0), 180.0)
+		var turn: bool = kit["turn"]
+		_put(dir + kit["corner"], wall_frame, Vector3(0.0, y, 0.0), 0.0)
+		_put(dir + kit["corner"], wall_frame, Vector3(0.0, y, -4.0), -90.0 if turn else 0.0)
+		_put(dir + kit["corner"], wall_frame, Vector3(kit_len, y, 0.0), 90.0 if turn else 0.0)
+		_put(dir + kit["corner"], wall_frame, Vector3(kit_len, y, -4.0), 180.0 if turn else 0.0)
+
+	var top: Dictionary = SETS[walls[1] if floors > 1 else walls[0]]
+	_put(top["dir"] + top["gable"], roof_frame, Vector3(0.0, 0.0, -2.0), -90.0)
+	_put(top["dir"] + top["gable"], roof_frame, Vector3(kit_len, 0.0, -2.0), 90.0)
+	var rdir: String = roof["dir"]
+	var verge: float = roof["verge"]
+	for i in bays:
+		_put(rdir + roof["slope"], roof_frame, Vector3(i * 2.0, 0.0, -2.0), 0.0)
+		_put(rdir + roof["slope"], roof_frame, Vector3(i * 2.0 + 2.0, 0.0, -2.0), 180.0)
+		_put(rdir + roof["ridge"], roof_frame, Vector3(i * 2.0, 0.0, -2.0), 0.0)
+	_put(rdir + roof["edge"], roof_frame, Vector3(-verge, 0.0, -2.0), 0.0)
+	_put(rdir + roof["edge"], roof_frame, Vector3(0.0, 0.0, -2.0), 180.0)
+	_put(rdir + roof["edge"], roof_frame, Vector3(kit_len, 0.0, -2.0), 0.0)
+	_put(rdir + roof["edge"], roof_frame, Vector3(kit_len + verge, 0.0, -2.0), 180.0)
+	if rng.randf() < 0.7:
+		var at: Vector3 = roof["chimney_at"]
+		at.x = 1.0 + 2.0 * (rng.randi() % bays)
+		if rng.randf() < 0.5:
+			at.z = -4.0 - at.z
+		# Chimneys keep their own proportions.
+		var stack := Transform3D(Basis(r, Vector3.UP, q), roof_frame * at - Vector3.UP * 0.3)
+		_put(rdir + roof["chimney"], stack, Vector3.ZERO, 0.0)
+
+	# The same house as plain shapes: for the simulator (roof) and from afar.
+	var rise: float = roof["rise"] * sz
+	var p00 := origin + Vector3.UP * eave
+	var p10 := p00 + r * length
+	var p01 := p00 - q * across
+	var p11 := p10 - q * across
+	var r0 := p00 - q * across * 0.5 + Vector3.UP * rise
+	var r1 := r0 + r * length
+	_solid.append_array([p00, r0, r1, p00, r1, p10, p01, r1, r0, p01, p11, r1, p00, p01, r0, p10, r1, p11])
+	var key := _key(origin)
+	var down := Vector3.UP * eave
+	var heart := (p00 + p11) * 0.5 - down * 0.5
+	# The shadow caster: the same, a little inside the real surfaces.
+	if not _shade.has(key):
+		var fresh := SurfaceTool.new()
+		fresh.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_shade[key] = fresh
+	var sh: SurfaceTool = _shade[key]
+	var low := Vector3.UP * minf(0.3, rise * 0.2)
+	_face(sh, heart, [p00, r0 - low, r1 - low, p10])
+	_face(sh, heart, [p11, r1 - low, r0 - low, p01])
+	_face(sh, heart, [p01, r0 - low, p00])
+	_face(sh, heart, [p10, r1 - low, p11])
+	_face(sh, heart, [p01 - down, p01, p00, p00 - down])
+	_face(sh, heart, [p10 - down, p10, p11, p11 - down])
+	if front:
+		_face(sh, heart, [p00 - down, p00, p10, p10 - down])
+	if back:
+		_face(sh, heart, [p11 - down, p11, p01, p01 - down])
+	return rise
+
+
+## A flat face of three or four corners, facing away from `heart`.
+static func _face(st: SurfaceTool, heart: Vector3, corners: Array) -> void:
+	var normal: Vector3 = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalized()
+	if normal.dot(corners[1] - heart) < 0.0:
+		normal = -normal
+	st.set_normal(normal)
+	for k: int in ([0, 1, 2] if corners.size() == 3 else [0, 1, 2, 0, 2, 3]):
+		st.add_vertex(corners[k])
+
+
+static func _key(p: Vector3) -> Vector3i:
+	return Vector3i(floori(p.x / CELL), floori((p.y + 8.0) / STEP), floori(p.z / CELL))
+
+
+## A big thing standing at `xf` (a tower): drawn at any distance, as the
+## houses are.
+func landmark(piece: String, xf: Transform3D) -> void:
+	var key := _key(xf.origin)
+	if not _cells.has(key):
+		_cells[key] = {}
+	var cell: Dictionary = _cells[key]
+	if not cell.has(piece):
+		cell[piece] = []
+	cell[piece].append(xf)
+	pieces += 1
+
+
+## A small thing standing at `xf`, unstretched.
+func prop(piece: String, xf: Transform3D) -> void:
+	var key := _key(xf.origin)
+	if not _props.has(key):
+		_props[key] = {}
+	var cell: Dictionary = _props[key]
+	if not cell.has(piece):
+		cell[piece] = []
+	cell[piece].append(xf)
+
+
+## The frame of something fixed to a wall at `at`, its Z pointing `out`.
+static func facing(at: Vector3, out: Vector3) -> Transform3D:
+	var z := Vector3(out.x, 0.0, out.z).normalized()
+	return Transform3D(Basis(Vector3.UP.cross(z), Vector3.UP, z), at)
+
+
+func _faces(mesh: Mesh) -> int:
+	if not _face_counts.has(mesh):
+		var count := 0
+		for surface in mesh.get_surface_count():
+			count += (mesh as ArrayMesh).surface_get_array_index_len(surface) / 3
+		_face_counts[mesh] = count
+	return _face_counts[mesh]
+
+
+## A tree standing at `xf`: as a prop, but seen from much further off.
+func tree(piece: String, xf: Transform3D) -> void:
+	var key := _key(xf.origin)
+	if not _trees.has(key):
+		_trees[key] = {}
+	var cell: Dictionary = _trees[key]
+	if not cell.has(piece):
+		cell[piece] = []
+	cell[piece].append(xf)
+
+
+## Once everything small is in: make its nodes.
+func commit_props(parent: Node3D) -> void:
+	_commit_loose(parent, "Kit_props", _props, PROP_REACH)
+	_commit_loose(parent, "Kit_trees", _trees, TREE_REACH)
+
+
+func _commit_loose(parent: Node3D, title: String, cells: Dictionary, reach: float) -> void:
+	var group := Node3D.new()
+	group.name = title
+	group.add_to_group("no_collision")
+	parent.add_child(group)
+	for key: Vector3i in cells:
+		var cell: Dictionary = cells[key]
+		var middle := Vector3.ZERO
+		var count := 0
+		for piece: String in cell:
+			for xf: Transform3D in cell[piece]:
+				middle += xf.origin
+				count += 1
+		middle /= count
+		for piece: String in cell:
+			var mesh := _mesh(piece)
+			if mesh == null:
+				continue
+			var list: Array = cell[piece]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = mesh
+			mm.instance_count = list.size()
+			for i in list.size():
+				var xf: Transform3D = list[i]
+				xf.origin -= middle
+				mm.set_instance_transform(i, xf)
+			var inst := MultiMeshInstance3D.new()
+			inst.multimesh = mm
+			inst.position = middle
+			inst.visibility_range_end = reach
+			inst.visibility_range_end_margin = MARGIN
+			# Leaves are small faces, which the automatic coarser shapes
+			# drop first: they are kept to much further off.
+			inst.lod_bias = 1.2 if reach > PROP_REACH else 1.0
+			# The finest trees are several times the weight of the others,
+			# and go over to their coarser shapes sooner.
+			if _faces(mesh) > 30000:
+				inst.lod_bias = 0.55
+			group.add_child(inst)
+	cells.clear()
+
+
+## One piece: `at` and `yaw` (degrees) place it as the kits' own houses do,
+## in the frame `frame`.
+func _put(piece: String, frame: Transform3D, at: Vector3, yaw: float) -> void:
+	var xf := frame * Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), at)
+	var key := _key(frame.origin)
+	if not _cells.has(key):
+		_cells[key] = {}
+	var cell: Dictionary = _cells[key]
+	if not cell.has(piece):
+		cell[piece] = []
+	cell[piece].append(xf)
+	pieces += 1
+
+
+func _mesh(piece: String) -> Mesh:
+	if not _meshes.has(piece):
+		var found: Mesh = null
+		# A piece of the two kits by its name, or a scene of another pack by
+		# its whole path.
+		var whole := piece.ends_with(".tscn")
+		var path := piece if whole else piece + ".gltf"
+		var scene := (load(path) as PackedScene) if ResourceLoader.exists(path) else null
+		if scene != null:
+			var root := scene.instantiate()
+			var nodes := root.find_children("*", "MeshInstance3D", true, false)
+			if root is MeshInstance3D:
+				nodes.push_front(root)
+			if not nodes.is_empty():
+				found = (nodes[0] as MeshInstance3D).mesh
+				if whole:
+					_adopt(nodes[0] as MeshInstance3D)
+				for surface in found.get_surface_count():
+					var leaf := found.surface_get_material(surface) as BaseMaterial3D
+					if leaf != null and leaf.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+						leaf.alpha_scissor_threshold = 0.5 / LEAF_FILL
+				if piece.begins_with(GOTHIC):
+					_whiten(found)
+			root.free()
+		if found == null:
+			push_warning("Kit piece missing: " + piece)
+		_meshes[piece] = found
+	return _meshes[piece]
+
+
+## The packs made for Unreal keep their materials on the scene, not on the
+## mesh, and their leaves sway about the middle of the world, not about the
+## plant (a fault of their conversion): the mesh is given the materials, held
+## still.
+static func _adopt(inst: MeshInstance3D) -> void:
+	for surface in inst.mesh.get_surface_count():
+		var material := inst.get_active_material(surface)
+		var shaded := material as ShaderMaterial
+		if shaded != null and shaded.shader != null:
+			shaded = shaded.duplicate()
+			for uniform: Dictionary in shaded.shader.get_shader_uniform_list():
+				if uniform.type == TYPE_FLOAT and String(uniform.name).to_lower().contains("wind"):
+					shaded.set_shader_parameter(uniform.name, 0.0)
+				# Leaves are cut out of their cards where the picture is
+				# clear enough; from far off its smaller copies are all
+				# half clear, and the tree would stand bare.
+				if String(uniform.name) == "Opacity_Float":
+					shaded.set_shader_parameter(uniform.name, float(shaded.get_shader_parameter(uniform.name)) * LEAF_FILL)
+			material = shaded
+		inst.mesh.surface_set_material(surface, material)
+
+
+## Small metal fittings, left off far away.
+const FAR_DROP := ["GK_Iron", "GK_Gold", "GK_Lead", "VK_Iron", "VK_Lead", "VK_Mortar", "VK_ForgedIron", "GK_PotClay"]
+## Village roof slopes far away: [roof set, the material that covers them].
+const FAR_SLOPES := {"Roof_Slate": ["slate", "VK_Slate"], "Roof_Tile": ["tile", "VK_ClayTile"], "Roof_Thatch": ["thatch", "VK_Thatch"]}
+## Pieces left off far away: corner stones and roof edges, which have no
+## plainer form and are not missed.
+const FAR_SKIP := ["Corner_Pier", "Corner_Stone", "Roof_Steep_Edge", "Roof_Slate_Edge", "Roof_Tile_Edge", "Roof_Thatch_Edge", "Chimney_Stack",
+		"Roof_Slate_Ridge", "Roof_Tile_Ridge", "Roof_Thatch_Ridge"]
+
+## The piece as it is drawn beyond `REACH`: each surface at the plainest of
+## the simplified forms Godot made of it on import, without its ironwork.
+## Null for a piece that is left off.
+func _far_mesh(piece: String) -> Mesh:
+	if _far_meshes.has(piece):
+		return _far_meshes[piece]
+	var out: ArrayMesh = null
+	var named := piece.get_file()
+	if FAR_SLOPES.has(named):
+		# A village roof slope is hundreds of separate slates or tiles and
+		# has no plainer form: one flat face in the same material instead.
+		var whole := _mesh(piece)
+		var roof: Dictionary = ROOFS[FAR_SLOPES[named][0]]
+		var cover: Material = null
+		if whole != null:
+			for surface in whole.get_surface_count():
+				if whole.surface_get_material(surface).resource_name == FAR_SLOPES[named][1]:
+					cover = whole.surface_get_material(surface)
+		if cover != null:
+			var rise: float = roof["rise"]
+			var reach: float = 2.0 + roof["over"]
+			var eave_y: float = -rise * roof["over"] / 2.0
+			var slope := Vector2(reach, rise - eave_y).length()
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.set_normal(Vector3(0.0, reach, rise - eave_y).normalized())
+			st.set_tangent(Plane(1.0, 0.0, 0.0, 1.0))
+			var corners := [[Vector3(0.0, rise, 0.0), Vector2(0.0, 0.0)], [Vector3(2.0, rise, 0.0), Vector2(1.0, 0.0)],
+					[Vector3(2.0, eave_y, reach), Vector2(1.0, slope / 1.5)], [Vector3(0.0, eave_y, reach), Vector2(0.0, slope / 1.5)]]
+			for k: int in [0, 1, 2, 0, 2, 3]:
+				st.set_uv(corners[k][1])
+				st.add_vertex(corners[k][0])
+			out = st.commit()
+			out.surface_set_material(0, cover)
+	elif not named in FAR_SKIP:
+		var whole := _mesh(piece) as ArrayMesh
+		if whole != null:
+			out = ArrayMesh.new()
+			for surface in whole.get_surface_count():
+				var material := whole.surface_get_material(surface)
+				if material != null and material.resource_name in FAR_DROP:
+					continue
+				var arrays := whole.surface_get_arrays(surface)
+				var lods: Array = RenderingServer.mesh_get_surface(whole.get_rid(), surface).get("lods", [])
+				if not lods.is_empty():
+					var bytes: PackedByteArray = lods[-1]["index_data"]
+					var vertices: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+					var indices := PackedInt32Array()
+					if vertices <= 65536:
+						for k in bytes.size() / 2:
+							indices.append(bytes.decode_u16(k * 2))
+					else:
+						indices = bytes.to_int32_array()
+					arrays[Mesh.ARRAY_INDEX] = indices
+				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+				out.surface_set_material(out.get_surface_count() - 1, material)
+			if out.get_surface_count() == 0:
+				out = null
+	_far_meshes[piece] = out
+	return out
+
+
+## The gothic kit's stone is a dark grey; the city is a white one. Its stone
+## materials are lightened, here in memory only (the files are not touched).
+const WHITE := Color(2.3, 2.27, 2.18)
+const WHITE_STONES := ["GK_Stone", "GK_Ashlar", "GK_StoneFine", "GK_StoneShadow", "GK_StoneDark", "GK_Bedding"]
+
+static func _whiten(mesh: Mesh) -> void:
+	for surface in mesh.get_surface_count():
+		var stone := mesh.surface_get_material(surface) as BaseMaterial3D
+		if stone != null and stone.resource_name in WHITE_STONES and not stone.has_meta("whitened"):
+			stone.albedo_color = WHITE
+			stone.set_meta("whitened", true)
+
+
+## Once every house is in: make the nodes.
+func commit(parent: Node3D) -> void:
+	var group := Node3D.new()
+	group.name = "Kit_houses"
+	group.add_to_group("no_collision")
+	parent.add_child(group)
+	for key: Vector3i in _cells:
+		var cell: Dictionary = _cells[key]
+		# Everything of a square hangs from its middle, which is what the
+		# distance to it is measured from.
+		var middle := Vector3.ZERO
+		var count := 0
+		for piece: String in cell:
+			for xf: Transform3D in cell[piece]:
+				middle += xf.origin
+				count += 1
+		middle /= count
+		for piece: String in cell:
+			var list: Array = cell[piece]
+			# Whole within REACH, pared down beyond it.
+			for far in 2:
+				var mesh := _far_mesh(piece) if far == 1 else _mesh(piece)
+				if mesh == null:
+					continue
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.mesh = mesh
+				mm.instance_count = list.size()
+				for i in list.size():
+					var xf: Transform3D = list[i]
+					xf.origin -= middle
+					mm.set_instance_transform(i, xf)
+				var inst := MultiMeshInstance3D.new()
+				inst.multimesh = mm
+				inst.position = middle
+				if far == 1:
+					inst.visibility_range_begin = REACH
+					inst.visibility_range_begin_margin = MARGIN
+				else:
+					inst.visibility_range_end = REACH
+					inst.visibility_range_end_margin = MARGIN
+				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				group.add_child(inst)
+		if _shade.has(key):
+			var shade := MeshInstance3D.new()
+			shade.mesh = (_shade[key] as SurfaceTool).commit()
+			shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			group.add_child(shade)
+	var roofs := Node3D.new()
+	roofs.name = "Kit_roofs"
+	roofs.set_meta("collision_faces", _solid)
+	parent.add_child(roofs)

@@ -12,7 +12,9 @@ func _ready() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50.0, -30.0, 0.0)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 200.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 600.0
+	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 
 	var sky := Sky.new()

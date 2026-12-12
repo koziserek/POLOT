@@ -93,6 +93,8 @@ var _wall_mats := {}
 var _roof_mat: ShaderMaterial
 var _rng := RandomNumberGenerator.new()
 var _gardens: Array[MeshInstance3D] = []
+## Trees for the gardens of citadel_extras.gd: [[kind, foot, height] ...].
+var _garden_trees: Array = []
 var _means := {}
 const Houses := preload("res://maps/citadel_houses.gd")
 const Clutter := preload("res://maps/citadel_clutter.gd")
@@ -205,7 +207,10 @@ func _build_sky_and_light() -> void:
 	sun.basis = Basis.looking_at(-to_sun)
 	sun.light_color = Color(1.0, 0.91, 0.80)
 	sun.light_energy = 2.6
-	sun.light_angular_distance = 0.8
+	# No widening of a shadow's edge with distance from what casts it: that
+	# is worked out apart for each range of the shadow map, and shifts as
+	# you fly towards a shadow.
+	sun.light_angular_distance = 0.0
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.2
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -219,7 +224,6 @@ func _build_sky_and_light() -> void:
 	if fancy:
 		sun.light_color = Color(1.0, 0.96, 0.90)
 		sun.light_energy = 3.2
-		sun.light_angular_distance = 0.5
 	add_child(sun)
 
 	var sky_mat := ShaderMaterial.new()
@@ -474,6 +478,13 @@ func _build_street_life() -> void:
 	var life := Clutter.new()
 	_dressing.add_child(life)
 	life.build(self, _houses)
+	if _houses.kits != null:
+		# Towers, gate banners and gardens, then everything made of kit
+		# pieces at once.
+		preload("res://maps/citadel_extras.gd").new().build(self, _houses, life)
+		life.set_meta("collision_faces", life.solid)
+		_houses.kits.commit(_dressing)
+		_houses.kits.commit_props(_dressing)
 
 
 # --- Land --------------------------------------------------------------------
@@ -656,9 +667,13 @@ func _top_at(x: float, z: float) -> float:
 
 
 ## Merlons along the outer edge of every ring wall, found by probing the
-## wall tops from outside in.
+## wall tops from outside in. With the gothic kit (see citadel_kits.gd) the
+## edge gets its crenellated parapet instead, piece after piece.
 func _build_battlements() -> void:
 	var white := Color(0.92, 0.91, 0.88)
+	var parapet: Mesh = null
+	if Houses.Kits.available():
+		parapet = Houses.Kits.new(self)._mesh(Houses.Kits.GOTHIC + "Parapet_Crenel")
 	for wall_name in ["wall_outer", "walls"]:
 		var node := model.find_child(wall_name, true, false) as MeshInstance3D
 		if node == null:
@@ -672,7 +687,7 @@ func _build_battlements() -> void:
 				rings.append([TIER_RADIUS[k], k * STEP + 3.0])
 		for ring in rings:
 			var radius: float = ring[0]
-			var count := int(TAU * radius / 2.5)
+			var count := int(TAU * radius / (2.0 if parapet != null else 2.5))
 			var last := radius
 			for i in count:
 				var angle := TAU * i / count
@@ -686,9 +701,14 @@ func _build_battlements() -> void:
 				if r <= radius - 8.0:
 					continue
 				last = r
+				var top := _top_at(dir.x * r, dir.y * r)
+				if parapet != null:
+					# The piece runs along its X with its outside to +Z.
+					var along := Basis(Vector3.UP, PI * 0.5 - angle).scaled_local(Vector3(r * TAU / count / 2.0 * 1.02, 1.0, 1.0))
+					placed.append(Transform3D(along, Vector3(dir.x * (r - 0.6), top + 0.5, dir.y * (r - 0.6))))
+					continue
 				if i % 2 == 1:
 					continue
-				var top := _top_at(dir.x * r, dir.y * r)
 				var basis := Basis(Vector3.UP, -angle)
 				placed.append(Transform3D(basis, Vector3(dir.x * (r - 0.3), top + 0.6, dir.y * (r - 0.3))))
 		var merlon := BoxMesh.new()
@@ -696,13 +716,19 @@ func _build_battlements() -> void:
 		merlon.material = _stone_mat(Color(0.15, 0.15, 0.17) if wall_name == "wall_outer" else white, Color(0.5, 0.5, 0.5), Vector2(1.0, 0.5), 1.0)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = merlon
+		mm.mesh = merlon if parapet == null else parapet
 		mm.instance_count = placed.size()
 		for i in placed.size():
 			mm.set_instance_transform(i, placed[i])
 		var inst := MultiMeshInstance3D.new()
 		inst.name = "Battlements_" + wall_name
 		inst.multimesh = mm
+		if parapet != null:
+			# The kit's own stone, as dark or as pale as the wall it stands on.
+			var stone := parapet.surface_get_material(0).duplicate() as BaseMaterial3D
+			if stone != null:
+				stone.albedo_color = Color(0.3, 0.3, 0.34) if wall_name == "wall_outer" else Houses.Kits.WHITE
+				inst.material_override = stone
 		inst.add_to_group("no_collision")
 		_dressing.add_child(inst)
 	_tops.clear()

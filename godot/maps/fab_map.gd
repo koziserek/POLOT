@@ -170,6 +170,9 @@ func _fix_decal(decal: Decal, masks: Dictionary) -> void:
 			if named.contains(word):
 				color = GRIME
 				break
+	var own: Variant = _decal_colour(decal.get_parent().name)
+	if own != null:
+		color = own
 	var key := [texture, color]
 	if not masks.has(key):
 		masks[key] = _mask_texture(texture, color)
@@ -179,6 +182,32 @@ func _fix_decal(decal: Decal, masks: Dictionary) -> void:
 		decal.visible = made
 	else:
 		decal.texture_albedo = made
+
+
+## The colour a decal's Unreal material gave it, where that can be told: the
+## decal is named after its material with a number added, and the material
+## is in the pack's Shaders folder. Not where the material comes in numbered
+## kinds itself ("MI_decal_color3" may be kind 3, or the third of the plain).
+func _decal_colour(named: String) -> Variant:
+	var folder := level.get_base_dir().path_join("Shaders")
+	var base := named.rstrip("0123456789")
+	var path := folder.path_join(base + ".tres")
+	if not ResourceLoader.exists(path) or ResourceLoader.exists(folder.path_join(base + "1.tres")) or ResourceLoader.exists(folder.path_join(base + "2.tres")):
+		return null
+	var shader := load(path) as Shader
+	if shader == null:
+		return null
+	for uniform: Dictionary in shader.get_shader_uniform_list():
+		var called: String = uniform.name
+		if called.to_lower().contains("color") and uniform.type in [TYPE_VECTOR4, TYPE_COLOR, TYPE_VECTOR3]:
+			var value: Variant = RenderingServer.shader_get_parameter_default(shader.get_rid(), called)
+			if value is Vector4:
+				return Color(value.x, value.y, value.z)
+			if value is Color:
+				return Color(value.r, value.g, value.b)
+			if value is Vector3:
+				return Color(value.x, value.y, value.z)
+	return null
 
 
 ## The texture to use for a grey, opaque decal picture; false to hide a

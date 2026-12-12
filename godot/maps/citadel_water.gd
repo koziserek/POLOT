@@ -267,8 +267,8 @@ func _finish() -> void:
 	water.shader = preload("res://maps/shaders/water.gdshader")
 	water.set_shader_parameter("ripples", map.call("_noise_texture", 0.05, true))
 	water.set_shader_parameter("shoreline", false)
-	water.set_shader_parameter("shallow", Color(0.10, 0.22, 0.20))
-	water.set_shader_parameter("deep", Color(0.03, 0.09, 0.09))
+	water.set_shader_parameter("shallow", Color(0.20, 0.42, 0.42))
+	water.set_shader_parameter("deep", Color(0.08, 0.22, 0.25))
 	water.set_shader_parameter("flow", Vector2(0.8, 0.0))
 	_add(_water, "Channel_water", water, false, false)
 

@@ -107,9 +107,52 @@ func grow(map: Node3D) -> void:
 	_plant_streams(model)
 	_plant_farms(model)
 	_plant_gardens(map._gardens, lawn)
-	# The white tree in the court of the fountain: old, broad and pale.
-	plant(&"oak", Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0), 8.5, 9.5, WHITE_LEAVES)
+	for tree: Array in map.get("_garden_trees"):
+		var tall: float = tree[2]
+		plant(tree[0], tree[1], tall, tall * (1.15 if tree[0] == &"orchard" else 0.95), _leaf_tint(0.9))
+	# The tree in the court of the fountain: old, broad and pale.
+	if not _plant_elder_tree(Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0)):
+		plant(&"oak", Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0), 8.5, 9.5, WHITE_LEAVES)
 	commit()
+
+
+## The great tree of the bought "Elder Tree Gate" pack, if it is there (the
+## packs are not part of the repository, see fab_map.gd). Only its trunk is
+## solid.
+const ELDER_TREE := "res://fab_assets/elder_tree_gate_modular_kit/Prefabs/SM_tree_02.tscn"
+
+func _plant_elder_tree(at: Vector3) -> bool:
+	if OS.has_environment("DRONESIM_NO_KITS") or not ResourceLoader.exists(ELDER_TREE):
+		return false
+	var scene := load(ELDER_TREE) as PackedScene
+	if scene == null:
+		return false
+	var tree := scene.instantiate() as Node3D
+	tree.name = "Elder_tree"
+	tree.position = at
+	tree.add_to_group("no_collision")
+	for body in tree.find_children("*", "StaticBody3D", true, false):
+		body.free()
+	# The pack's leaves sway about the middle of the world, not about the
+	# tree (a fault of its conversion): they are held still.
+	for inst: MeshInstance3D in tree.find_children("*", "MeshInstance3D", true, false):
+		for surface in inst.mesh.get_surface_count():
+			var shaded := inst.get_active_material(surface) as ShaderMaterial
+			if shaded == null or shaded.shader == null:
+				continue
+			for uniform: Dictionary in shaded.shader.get_shader_uniform_list():
+				if uniform.type == TYPE_FLOAT and String(uniform.name).to_lower().contains("wind"):
+					shaded.set_shader_parameter(uniform.name, 0.0)
+	add_child(tree)
+	var trunk := MeshInstance3D.new()
+	var shape := BoxMesh.new()
+	shape.size = Vector3(1.6, 6.0, 1.6)
+	trunk.mesh = shape
+	trunk.position = at + Vector3(0.0, 3.0, 0.0)
+	trunk.visible = false
+	trunk.name = "Elder_tree_trunk"
+	add_child(trunk)
+	return true
 
 
 ## The plot of farmland at (x, z): [what grows on it (an index into
@@ -376,6 +419,9 @@ func _plant_gardens(gardens: Array, lawn: int) -> void:
 				continue
 			var area := (b - a).cross(c - a).length() * 0.5
 			add_cover_triangle(a, b, c, lawn)
+			if _houses.get("kits") != null:
+				# Planted by citadel_extras.gd with the trees of the packs.
+				continue
 			for k in maxi(int(area / 40.0), 1):
 				var p := _point_in(a, b, c)
 				var roll := _rng.randf()
