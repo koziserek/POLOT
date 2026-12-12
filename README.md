@@ -125,6 +125,9 @@ To skip it, name the map on the command line:
 (or `noon`, `golden`, `dusk`), `--wind=20,270` (km/h, and the compass bearing
 it blows from) and `--fc=betaflight` as wanted.
 
+Edges are smoothed by default (`--aa=2x`); `--aa=off`, `smaa`, `4x` and `8x`
+trade speed against smoothness, and hold from the start screen too.
+
 Times of day are in `maps/daylight.gd`: it moves the map's sun and recolours
 its light, sky and haze, so a new map gets them without doing anything. A map
 with a photographed sky lists a photograph per time instead (the fancy

@@ -6,6 +6,7 @@ extends RefCounted
 
 const Kits := preload("res://maps/citadel_kits.gd")
 const Houses := preload("res://maps/citadel_houses.gd")
+const Soup := preload("res://maps/citadel_soup.gd")
 const STEP := 35.56
 ## Outer radius of tiers 1 to 7, and the bearing of the gate through each of
 ## the walls that stand on those edges (the first is the outer wall's).
@@ -49,6 +50,12 @@ var _kinds := {}
 var _doors := {}
 var _kept: Array[AABB] = []
 var trees_planted := 0
+## Slits, doorways and their dressing, drawn.
+var _drawn: Soup
+## Feet of the towers that stand on the tier below their wall.
+var _tower_feet: Array[Vector3] = []
+var towers_built := 0
+var turrets_built := 0
 
 
 func build(the_map: Node3D, the_houses: Houses, street_life: Node3D) -> void:
@@ -62,8 +69,11 @@ func build(the_map: Node3D, the_houses: Houses, street_life: Node3D) -> void:
 	_solids = Node3D.new()
 	_solids.name = "Kit_tower_solids"
 	(map.get("_dressing") as Node3D).add_child(_solids)
+	_drawn = Soup.new(96.0, 420.0, false)
 	_build_towers()
+	_build_loopholes()
 	_build_gardens()
+	_drawn.commit(map.get("_dressing") as Node3D, "Wall_openings", houses.prop_mat)
 
 
 static func _on_ring(bearing: float, radius: float, y: float) -> Vector3:
@@ -73,10 +83,14 @@ static func _on_ring(bearing: float, radius: float, y: float) -> Vector3:
 
 # --- Towers ------------------------------------------------------------------
 
-## A round tower of the gothic kit: `storeys` drums of 5 m, a machicolated
-## top and a conical slate roof, `size` times the kit's own, standing at
-## `foot`. Solid up to the top of its parapet.
-func _tower(foot: Vector3, storeys: int, size: float, turn: float) -> void:
+const TOWER_SIZE := 1.6
+const DARK := Color(0.015, 0.015, 0.02)
+const IRON := Color(0.05, 0.05, 0.055)
+
+## A turret of the gothic kit on a wall: `storeys` drums of 5 m, a
+## machicolated top and a conical slate roof, `size` times the kit's own,
+## standing at `foot`. Solid up to the top of its parapet.
+func _turret(foot: Vector3, storeys: int, size: float, turn: float) -> void:
 	var frame := Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * size), foot)
 	for k in storeys:
 		kits.landmark(Kits.GOTHIC + "Tower_Round", frame * Transform3D(Basis(), Vector3(0.0, 5.0 * k, 0.0)))
@@ -100,6 +114,90 @@ func _solid_box(middle: Vector3, size: Vector3, turn: float) -> void:
 	_solids.add_child(body)
 
 
+## A doorway closed by a grille of iron bars, standing at `foot` and looking
+## `out`: a dark opening between stone jambs under a lintel.
+func _barred_door(foot: Vector3, out: Vector3) -> void:
+	var side := Vector3.UP.cross(out)
+	_drawn.box(foot + Vector3(0.0, 1.35, 0.0) + out * 0.03, side * 1.5, Vector3(0.0, 2.7, 0.0), out * 0.06, DARK)
+	for hand: float in [-1.0, 1.0]:
+		_drawn.box(foot + side * hand * 0.92 + Vector3(0.0, 1.45, 0.0) + out * 0.1, side * 0.34, Vector3(0.0, 2.9, 0.0), out * 0.2, Color(0.62, 0.61, 0.58))
+	_drawn.box(foot + Vector3(0.0, 2.95, 0.0) + out * 0.12, side * 2.3, Vector3(0.0, 0.4, 0.0), out * 0.24, Color(0.66, 0.65, 0.62))
+	_drawn.box(foot + Vector3(0.0, 0.07, 0.0) + out * 0.3, side * 2.0, Vector3(0.0, 0.14, 0.0), out * 0.6, Color(0.5, 0.49, 0.46))
+	kits.landmark(Kits.GOTHIC + "Gate_Portcullis", Kits.facing(foot + out * 0.16, out).scaled_local(Vector3(0.5, 0.48, 1.0)))
+
+
+## A slit to shoot from, in a face looking `out`, its middle at `at`.
+func _slit(at: Vector3, out: Vector3) -> void:
+	var side := Vector3.UP.cross(out)
+	_drawn.box(at + out * 0.02, side * 0.15, Vector3(0.0, 1.25, 0.0), out * 0.05, DARK)
+	_drawn.box(at - Vector3(0.0, 0.7, 0.0) + out * 0.04, side * 0.42, Vector3(0.0, 0.12, 0.0), out * 0.1, Color(0.6, 0.59, 0.56))
+
+
+## A tower against the outer face of wall `k` at `bearing`: it stands on the
+## tier below and rises past the wall's top, so that the stair inside it
+## joins the two tiers and the wall-walk. Barred doors at its foot, on the
+## wall-walk and through the wall on the tier above; slits every 3 m up it
+## and round it, wherever there is something to shoot at. False where the
+## ground at its foot is taken.
+func _tower(k: int, bearing: float) -> bool:
+	var thick := 3.0 if k == 6 else 4.0
+	var lower := (k - 1) * STEP
+	var upper := k * STEP
+	var wall_top := upper + (5.0 if k == 6 else 10.0)
+	var reach := 2.5 * TOWER_SIZE
+	var foot := _on_ring(bearing, RADIUS[k] + 1.2, lower)
+	var out := _on_ring(bearing, 1.0, 0.0)
+	var before := foot + out * (reach + 1.6)
+	if absf(houses.ground_at(before.x, before.z, lower + 0.3) - lower) > 0.5 or not life.clear_at(before, 3.4, 10.0):
+		return false
+	if houses.near_lap(Vector3(foot.x, wall_top, foot.z), 11.0) or houses.near_lap(Vector3(foot.x, upper, foot.z), 9.0):
+		return false
+	var storeys := ceili((wall_top + 6.0 - lower) / (5.0 * TOWER_SIZE))
+	var frame := Kits.facing(foot, out).scaled_local(Vector3.ONE * TOWER_SIZE)
+	for s in storeys:
+		# Each drum has one glazed window: they look out in turn.
+		kits.landmark(Kits.GOTHIC + "Tower_Round", frame * Transform3D(Basis(Vector3.UP, (s % 3 - 1) * 1.05), Vector3(0.0, 5.0 * s, 0.0)))
+	kits.landmark(Kits.GOTHIC + "Tower_Round_Top", frame * Transform3D(Basis(), Vector3(0.0, 5.0 * storeys, 0.0)))
+	kits.landmark(Kits.GOTHIC + "Spire_Cone", frame * Transform3D(Basis(), Vector3(0.0, 5.0 * storeys + 1.1, 0.0)))
+	var tall := (5.0 * storeys + 1.8) * TOWER_SIZE
+	var turn := atan2(out.x, out.z)
+	_solid_box(foot + Vector3(0.0, tall * 0.5, 0.0), Vector3(4.6 * TOWER_SIZE, tall, 4.6 * TOWER_SIZE), turn)
+	_solid_box(foot + Vector3(0.0, tall + 2.0 * TOWER_SIZE, 0.0), Vector3(3.0 * TOWER_SIZE, 4.0 * TOWER_SIZE, 3.0 * TOWER_SIZE), turn)
+	_solid_box(foot + Vector3(0.0, tall + 6.0 * TOWER_SIZE, 0.0), Vector3(1.2 * TOWER_SIZE, 4.0 * TOWER_SIZE, 1.2 * TOWER_SIZE), turn)
+	# Doors: on the tier below, on to the wall-walk either side, and through
+	# the wall on the tier above.
+	_barred_door(foot + out * reach, out)
+	for hand: float in [-1.0, 1.0]:
+		var to_walk := out.rotated(Vector3.UP, hand * deg_to_rad(138.0))
+		_barred_door(Vector3(foot.x, wall_top, foot.z) + to_walk * reach, to_walk)
+	var within := _on_ring(bearing, RADIUS[k] - thick, upper)
+	if houses.open_ground(within - out * 1.5, {}, 0.3):
+		_barred_door(within, -out)
+	# Slits: every 3 m up, 3 m apart round the drum, each ring of them set
+	# off from the one below. Below the wall's top only the half that looks
+	# out of the city has anything to shoot at.
+	var apart := 3.0 / reach
+	var level := 0
+	var y := lower + 3.4
+	while y < lower + 5.0 * storeys * TOWER_SIZE - 1.0:
+		var free := y > wall_top + 1.0
+		var span := PI if free else deg_to_rad(100.0)
+		var count := int(span / apart)
+		for i in range(-count, count + 1):
+			var angle := (i + (0.5 if level % 2 == 1 else 0.0)) * apart
+			if absf(angle) > span:
+				continue
+			# Not through a door.
+			if (y < lower + 4.5 and absf(angle) < 0.4) or (absf(y - wall_top - 1.5) < 2.5 and absf(absf(angle) - deg_to_rad(138.0)) < 0.4):
+				continue
+			var looks := out.rotated(Vector3.UP, angle)
+			_slit(Vector3(foot.x, y, foot.z) + looks * (reach + 0.01), looks)
+		y += 3.0
+		level += 1
+	_tower_feet.append(foot)
+	return true
+
+
 func _build_towers() -> void:
 	for k in range(1, 7):
 		var thick := 3.0 if k == 6 else 4.0
@@ -111,19 +209,38 @@ func _build_towers() -> void:
 			var bearing := 10.0 + step * 20.0
 			if k < 6 and absf(angle_difference(deg_to_rad(bearing), deg_to_rad(GATES[k]))) < deg_to_rad(16.0):
 				continue
-			# The south halves of these two walls carry the aqueducts.
+			# These walls carry the aqueducts: the channel round the south
+			# on tier 5's, the arcades south and north-west on tier 3's.
 			if (k == 2 or k == 4) and bearing > 180.0:
 				continue
+			if k == 2 and bearing > 114.0:
+				continue
+			var placed := false
+			for shift: float in [0.0, 3.0, -3.0, 6.0, -6.0]:
+				var at := _on_ring(bearing + shift, radius, top)
+				var whole := true
+				for side: float in [-4.5, 0.0, 4.5]:
+					var probe := _on_ring(bearing + shift + rad_to_deg(side / radius), radius, top)
+					if absf(houses.ground_at(probe.x, probe.z, top + 0.3) - top) > 0.5:
+						whole = false
+				if not whole or houses.near_lap(at, 9.0):
+					continue
+				if _tower(k, bearing + shift):
+					placed = true
+					towers_built += 1
+					break
+			if placed:
+				continue
+			# No room at the foot of the wall: a turret on the wall alone.
 			var at := _on_ring(bearing, radius, top)
 			var whole := true
 			for side: float in [-3.0, 0.0, 3.0]:
 				var probe := _on_ring(bearing + rad_to_deg(side / radius), radius, top)
 				if absf(houses.ground_at(probe.x, probe.z, top + 0.3) - top) > 0.5:
 					whole = false
-			if not whole or houses.near_lap(at, 9.0):
-				continue
-			# One storey down in the wall, one above it.
-			_tower(at - Vector3(0.0, 6.5, 0.0), 2, 1.3, deg_to_rad(bearing))
+			if whole and not houses.near_lap(at, 9.0):
+				_turret(at - Vector3(0.0, 6.5, 0.0), 2, 1.3, deg_to_rad(bearing))
+				turrets_built += 1
 		if k == 6:
 			continue
 		# A taller pair either side of the gate, and banners over it.
@@ -133,10 +250,39 @@ func _build_towers() -> void:
 			var bearing := gate + rad_to_deg(side * 9.3 / radius)
 			var at := _on_ring(bearing, radius, floor_y)
 			if not houses.near_lap(at, 4.0):
-				_tower(at - Vector3(0.0, 7.5, 0.0), 4, 1.5, deg_to_rad(bearing))
+				_turret(at - Vector3(0.0, 7.5, 0.0), 4, 1.5, deg_to_rad(bearing))
 			var out := _on_ring(gate, 1.0, 0.0)
 			var hung := _on_ring(gate + rad_to_deg(side * 3.2 / radius), RADIUS[k] + 0.35, floor_y + 9.6)
 			kits.prop(Kits.GOTHIC + ("Banner_Red" if side < 0.0 else "Banner_Blue"), Kits.facing(hung, out).scaled_local(Vector3(2.0, 2.0, 2.0)))
+	print("citadel: %d towers down to the tier below, %d turrets on the walls" % [towers_built, turrets_built])
+
+
+## Slits through every wall for those standing on the ground behind it: one
+## every 3 m, a narrow slit in the outer face and the niche it is shot from
+## in the inner one.
+func _build_loopholes() -> void:
+	var made := 0
+	for k in 7:
+		var thick := 10.0 if k == 0 else (3.0 if k == 6 else 4.0)
+		var floor_y := k * STEP
+		var top := 30.0 if k == 0 else floor_y + (5.0 if k == 6 else 10.0)
+		var count := int(TAU * RADIUS[k] / 3.0)
+		for i in count:
+			var bearing := 360.0 * i / count
+			if k < 6 and absf(angle_difference(deg_to_rad(bearing), deg_to_rad(GATES[k]))) * RADIUS[k] < 8.0:
+				continue
+			var middle := _on_ring(bearing, RADIUS[k] - thick * 0.5, top)
+			if absf(houses.ground_at(middle.x, middle.z, top + 0.3) - top) > 0.5:
+				continue
+			var out := _on_ring(bearing, 1.0, 0.0)
+			var side := Vector3.UP.cross(out)
+			_slit(_on_ring(bearing, RADIUS[k], floor_y + 1.6), out)
+			# The niche behind it, widening inwards.
+			var inside := _on_ring(bearing, RADIUS[k] - thick, floor_y + 1.35)
+			_drawn.box(inside - out * 0.02, side * 1.0, Vector3(0.0, 1.9, 0.0), out * 0.05, Color(0.09, 0.085, 0.08))
+			_drawn.box(inside - out * 0.05, side * 0.15, Vector3(0.0, 1.25, 0.0), out * 0.04, Color(0.55, 0.62, 0.7))
+			made += 1
+	print("citadel: %d loopholes" % made)
 
 
 # --- Gardens -----------------------------------------------------------------
@@ -171,6 +317,9 @@ func _scatter(c: Vector3, soil: float, out: Vector3, along: Vector3, pieces: Arr
 func _free_for_tree(p: Vector3, room: float) -> bool:
 	if not life.clear_at(p, room, 9.0):
 		return false
+	for tower in _tower_feet:
+		if absf(tower.y - p.y) < 1.0 and Vector2(tower.x - p.x, tower.z - p.z).length() < 9.0:
+			return false
 	for box in _kept:
 		if box.has_point(Vector3(p.x, box.position.y + 0.1, p.z)) and absf(p.y - box.position.y) < 6.0:
 			return false
@@ -242,6 +391,9 @@ func _plant_wall_gardens() -> void:
 				var p := _on_ring(bearing + corner[0], inner + corner[1], y)
 				corners.append(p)
 				free = free and life.clear_at(p, 0.6, 5.0)
+			for tower in _tower_feet:
+				if absf(tower.y - y) < 1.0 and Vector2(tower.x - c.x, tower.z - c.z).length() < 10.5:
+					free = false
 			if not free:
 				run = 0
 				continue
@@ -351,23 +503,40 @@ func _point_in(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
 	return a + (b - a) * u + (c - a) * v
 
 
-## Trees wherever else a tier's paving lies open, each in a bed of its own
-## cut in the paving: in groves, with stretches left bare between them.
+## Is `p` at the side of a street: a house front close by one way, and
+## the way left open past it on the other? The middle of a street or a
+## square, where people and carts pass, is not.
+func _at_street_side(p: Vector3) -> bool:
+	for k in 8:
+		var way := Vector3(1.0, 0.0, 0.0).rotated(Vector3.UP, k * TAU / 8.0)
+		if not houses.open_ground(p + way * 3.4, {}, 0.2) and houses.open_ground(p - way * 3.5, {}, 0.2) and houses.open_ground(p - way * 7.0, {}, 0.2):
+			return true
+	return false
+
+
+## Trees along the sides of the streets, before the house fronts and clear
+## of their doors, each in a bed of its own cut in the paving. The way down
+## the middle is left open.
 func _plant_streets() -> void:
 	for tier in range(1, 7):
 		var y := (tier - 1) * STEP
 		var radius: float = RADIUS[tier] + 12.5
+		var planted: Array[Vector3] = []
 		while radius < RADIUS[tier - 1] - 6.0:
-			var count := int(TAU * radius / 9.0)
+			var count := int(TAU * radius / 7.0)
 			for i in count:
 				var bearing := 360.0 * (i + 0.5 * (int(radius) % 2)) / count
 				# Groves some 25 m across.
 				var grove := Houses.ihash(int(bearing * radius / 1400.0), int(radius / 24.0), tier * 13 + 3)
-				if grove < 0.38 or rng.randf() < 0.2:
+				if grove < 0.15 or rng.randf() < 0.15:
 					continue
 				var p := _on_ring(bearing + rad_to_deg(rng.randf_range(-1.6, 1.6) / radius), radius + rng.randf_range(-1.6, 1.6), y)
-				if not _free_for_tree(p, 2.4):
+				var crowded := false
+				for q in planted:
+					crowded = crowded or q.distance_to(p) < 7.0
+				if crowded or not _free_for_tree(p, 2.4) or not _at_street_side(p):
 					continue
+				planted.append(p)
 				var out := _on_ring(bearing, 1.0, 0.0)
 				var along := Vector3.UP.cross(out)
 				var bed: Array[Vector3] = []
@@ -383,7 +552,7 @@ func _plant_streets() -> void:
 				_tree_at(kind, p + Vector3(0.0, 0.22, 0.0))
 				_scatter(p, y + 0.22, out, along, GRASSES, 3, 0.8, 1.2, 0.8, 0.8)
 				_scatter(p, y + 0.22, out, along, FLOWERS, 3, 1.0, 1.5, 0.8, 0.8)
-			radius += 8.5
+			radius += 3.0
 
 
 ## A raised bed of earth on the paving: grass on top, a stone kerb round it.

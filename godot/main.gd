@@ -120,7 +120,7 @@ func _ready() -> void:
 	Input.use_accumulated_input = false
 	# From the start screen: what was chosen there. Started directly: the
 	# map's own defaults, and the command line (`--map=`, `--time=`,
-	# `--wind=<km/h>,<from, degrees>`, `--fc=`).
+	# `--wind=<km/h>,<from, degrees>`, `--fc=`, `--aa=`).
 	var args := OS.get_cmdline_user_args()
 	var map_path := DEFAULT_MAP
 	var time := "default"
@@ -158,6 +158,17 @@ func _ready() -> void:
 				var parts := arg.trim_prefix("--gates=").split(",")
 				gate_size = parts[0]
 				gate_style = parts[1] if parts.size() > 1 else gate_style
+	# Smoothed edges: `--aa=off`, `smaa` (edges found in the finished
+	# picture, nearly free), `2x` (the default: each edge also drawn at two
+	# points a pixel, which steadies thin things and leaves in flight), `4x`
+	# or `8x`. Given on the command line, it holds from the start screen too.
+	var smoothing := "2x"
+	for arg in args:
+		if arg.begins_with("--aa="):
+			smoothing = arg.trim_prefix("--aa=")
+	var view := get_viewport()
+	view.msaa_3d = {"2x": Viewport.MSAA_2X, "4x": Viewport.MSAA_4X, "8x": Viewport.MSAA_8X}.get(smoothing, Viewport.MSAA_DISABLED)
+	view.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if smoothing == "off" else Viewport.SCREEN_SPACE_AA_SMAA
 	var map: Node
 	if map_path.begins_with(FabMap.PACKS_DIR):
 		# The demo level of a converted scenery pack, see maps/fab_map.gd.

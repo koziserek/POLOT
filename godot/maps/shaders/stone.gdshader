@@ -110,8 +110,8 @@ void fragment() {
 			float near_by = 1.0 - smoothstep(90.0, 320.0, dist);
 			bump = normalize(bump + vec3(lean.x, -lean.y, 0.0) * uneven * near_by);
 			float hollow = 1.0 - smoothstep(0.28, 0.5, lie);
-			col *= 1.0 - 0.10 * hollow * min(uneven, 1.0);
-			float damp = hollow * smoothstep(0.55, 0.72, texture(noise_tex, wpos.xz / 140.0 + 0.37).r) * min(uneven, 1.0);
+			col *= 1.0 - 0.10 * hollow * min(uneven, 1.0) * near_by;
+			float damp = hollow * smoothstep(0.55, 0.72, texture(noise_tex, wpos.xz / 140.0 + 0.37).r) * min(uneven, 1.0) * near_by;
 			col *= 1.0 - 0.14 * damp;
 			rough = mix(rough, 0.3, damp * 0.7);
 		}
