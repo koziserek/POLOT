@@ -419,6 +419,7 @@ def reserve(id, level, bearing, rows, length):
     PLOTS.append((level, bearing, half, ra, rb))
     return ra, rb, rc
 
+WORK_SITES_EARLY = []   # sites found before the out-wall section starts its own list (joined to it below)
 CISTERN_HW, CISTERN_DEEP = 6.0, 8.0     # half the width of a cistern's hall, and its floor below the square
 CISTERNS = {}       # tier -> the measures of the cistern cut under its square
 square_of = {}      # (tier, bearing) -> centre radius of a market square, for fountains that sit in one
@@ -582,6 +583,22 @@ for level in range(1, 7):
                      (length, depth, height), centre + 90, priority=3, node=node, capacity=cap,
                      notes=f"Row {row}, {floors} floors, {area:.0f} m2 floor area.")
             th = centre + half_deg + math.degrees(rng.choice([0.0, 0.0, 1.5, 4.0]) / rc)
+
+# Three smithies in the town, each in a workshop block of tier 1's outer row, against the wall, where
+# the forges are kept for fear of fire: (bearing wanted, id, name, what it does).
+for want, sid, sname, snote in (
+        (47.0, "T1-SMITHY-1", "Farrier's forge", "Nearest the main gate on the north side: shoes the horses and mends the carts of the road."),
+        (-49.0, "T1-SMITHY-2", "Armourer's forge", "By the gate garrison's barracks: mail, blades and spearheads for the wall."),
+        (93.0, "T1-SMITHY-3", "Blacksmith's forge", "On the north side: nails, hinges, tools and ironwork for the city's builders.")):
+    lots = [it for it in ITEMS if it["kind"] == "workshop" and it["tier"] == 1 and it["id"].startswith("T1-H-")
+            and it["notes"].startswith("Row C") and it["size"][0] >= 11.0]
+    it = min(lots, key=lambda it: abs(math.degrees(math.atan2(it["pos"][1], it["pos"][0])) - want))
+    it["id"], it["name"], it["priority"], it["capacity"], it["kind"] = sid, sname, 2, 4, "smithy"
+    it["notes"] = (snote + " The block in the model is not built as a house: the map puts a forge in the lot, with its hearth, "
+                   "bellows, anvil and quench tub, and a yard of charcoal, iron and water beside it (maps/citadel_works.gd).")
+    WORK_SITES_EARLY.append(dict(id=sid, kind="smithy", at=[float(it["pos"][0]), float(it["pos"][1])],
+                                 along=[math.cos(rad(it["yaw"])), math.sin(rad(it["yaw"]))], long=float(it["size"][0]),
+                                 deep=float(it["size"][1])))
 
 # ================================================================= the mountain behind
 MC, MR, MH = np.array([-2300.0, 0.0]), 1750.0, 2300.0
@@ -774,7 +791,7 @@ for end, side in ((wall_pts[-1], 1), (wall_pts[0], -1)):
     spurs.append(np.array(pts))
 wall_line = np.vstack([spurs[1][::-1], wall_pts, spurs[0]])
 # A patrol post on the wall about every 3 km, not beside a gate (their towers do).
-WORK_SITES = []     # things the dressing builds that are not items of their own: see land/works.json
+WORK_SITES = WORK_SITES_EARLY   # things the dressing builds that are not items of their own: see land/works.json
 _run = 0.0
 _next = 1500.0
 for a_, b_ in zip(wall_pts[:-1], wall_pts[1:]):

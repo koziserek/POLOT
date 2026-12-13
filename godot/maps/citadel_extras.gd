@@ -320,6 +320,10 @@ func _scatter(c: Vector3, soil: float, out: Vector3, along: Vector3, pieces: Arr
 func _free_for_tree(p: Vector3, room: float) -> bool:
 	if not life.clear_at(p, room, 9.0):
 		return false
+	# A lot something is built on that is not a house (the smithies).
+	for lot: Vector3 in map.get_meta("empty_lots", []):
+		if absf(lot.y - p.y) < 2.0 and Vector2(lot.x - p.x, lot.z - p.z).length() < 13.0:
+			return false
 	for tower in _tower_feet:
 		if absf(tower.y - p.y) < 1.0 and Vector2(tower.x - p.x, tower.z - p.z).length() < 9.0:
 			return false

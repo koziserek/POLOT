@@ -31,7 +31,12 @@ extends RefCounted
 ## - at each watermill a wheel, a mill race and a ford of stepping stones;
 ## - in each village a well and a cross on a green, and garden plots
 ##   behind the houses;
-## - field barns out among the plots.
+## - field barns out among the plots;
+## - three smithies in the town, each in a lot of tier 1's outer row that
+##   the houses leave empty: the forge of the bought village kit where it
+##   is installed (and the map is not the simple one), else one drawn here,
+##   and beside it a yard with charcoal, bar iron, a trough and a cart
+##   wheel, behind a low wall with a sign over the gap.
 ##
 ## Bridges, stairs, well kerbs, the hoist's posts, gatehouses, patrol posts,
 ## barns and the walls round the seventh gate are solid. The rest is drawn
@@ -72,6 +77,20 @@ var _far_roofs: SurfaceTool
 var _far_thatch: SurfaceTool
 var _white: ShaderMaterial
 var _grey: ShaderMaterial
+var _tiles: StandardMaterial3D
+
+
+## Where houses must not be built because something here will be: the
+## middle of each such lot.
+static func lots() -> Array:
+	var out := []
+	var file := FileAccess.open(FILE, FileAccess.READ)
+	if file == null:
+		return out
+	for work: Dictionary in JSON.parse_string(file.get_as_text()):
+		if work.get("kind", "") == "smithy":
+			out.append(Vector3(work["at"][0], 0.0, work["at"][2]))
+	return out
 
 
 func build(the_map: Node3D, the_houses: RefCounted) -> void:
@@ -87,6 +106,9 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 	map.get("_dressing").add_child(root)
 	things = Soup.new(96.0, 700.0)
 	_white = map.call("_stone_mat", WHITE, Color(0.62, 0.61, 0.58), Vector2(1.4, 0.7), 1.2)
+	_tiles = StandardMaterial3D.new()
+	_tiles.albedo_color = Color(0.42, 0.19, 0.11)
+	_tiles.roughness = 0.9
 	_grey = map.call("_stone_mat", GREY, Color(0.44, 0.42, 0.38), Vector2(1.6, 0.8), 1.4)
 	grates = Soup.new(64.0, 170.0, false)
 	_far_walls = _begin()
@@ -108,6 +130,8 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 					_village_green(work)
 				"barn":
 					_barn(work)
+				"smithy":
+					_smithy(work)
 			continue
 		if id.begins_with("BRIDGE-"):
 			_bridge(work)
@@ -138,7 +162,7 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 	_seventh_gate()
 	_street_drains()
 	_add(_far_walls, "Posts_and_barns", _grey, true)
-	_add(_far_roofs, "Post_roofs", map.get("_roof_mat"), true)
+	_add(_far_roofs, "Post_roofs", _tiles, true)
 	var thatch := StandardMaterial3D.new()
 	thatch.albedo_color = Color(0.40, 0.33, 0.18)
 	thatch.roughness = 1.0
@@ -478,7 +502,7 @@ func _cistern_head(work: Dictionary) -> bool:
 	var eaves := [at * Vector3(-2.5, 3.2, -2.5), at * Vector3(2.5, 3.2, -2.5), at * Vector3(2.5, 3.2, 2.5), at * Vector3(-2.5, 3.2, 2.5)]
 	for k in 4:
 		Ramparts._tri(roof, eaves[k], eaves[(k + 1) % 4], tip, (eaves[k] + eaves[(k + 1) % 4]) * 0.5 - spot + Vector3.UP * 3.0)
-	_add(roof, String(work["id"]) + "_roof", map.get("_roof_mat"), true)
+	_add(roof, String(work["id"]) + "_roof", _tiles, true)
 	# The dark of the shaft, the windlass and its bucket.
 	things.cyl(at * Vector3(0.0, 0.9, 0.0), at.basis.x * 2.1, Vector3(0, 0.04, 0), at.basis.z * 2.1, DARK)
 	things.cyl(at * Vector3(0.0, 2.2, 0.0), Vector3.UP * 0.28, at.basis.x * 3.3, at.basis.z * 0.28, TIMBER)
@@ -542,7 +566,7 @@ func _valve_house(work: Dictionary) -> void:
 	var tip := at * Vector3(0.0, 4.1, 0.0)
 	for k in 4:
 		Ramparts._tri(roof, eaves[k], eaves[(k + 1) % 4], tip, (eaves[k] + eaves[(k + 1) % 4]) * 0.5 - at.origin)
-	_add(roof, "W-RISER_roof", map.get("_roof_mat"), true)
+	_add(roof, "W-RISER_roof", _tiles, true)
 	_door(at * Vector3(0.0, 0.0, 1.6), at.basis.z, 1.1, 2.0)
 	# The valve's wheel beside the door.
 	things.cyl(at * Vector3(1.2, 1.1, 1.72), at.basis.x * 0.7, at.basis.z * 0.08, Vector3(0, 0.7, 0), IRON)
@@ -731,7 +755,7 @@ func _gatehouse(k: int, bearing: float) -> void:
 	var roofs := _begin()
 	_hut(walls, roofs, at, Vector3(13.0, 4.4, 6.4), 2.6, 0.5)
 	_add(walls, "G%d_gatehouse" % (k + 1), _white, true)
-	_add(roofs, "G%d_gatehouse_roof" % (k + 1), map.get("_roof_mat"), true)
+	_add(roofs, "G%d_gatehouse_roof" % (k + 1), _tiles, true)
 	# Windows to the field and to the city.
 	for face: float in [-1.0, 1.0]:
 		for col in [-4.0, 0.0, 4.0]:
@@ -789,7 +813,7 @@ func _seventh_gate() -> void:
 		var at := Transform3D(Basis(), spot)
 		_hut(walls, roofs, at, Vector3(4.6, 2.8, 3.8), 1.5)
 		_add(walls, "G7_lodge", _white, true)
-		_add(roofs, "G7_lodge_roof", map.get("_roof_mat"), true)
+		_add(roofs, "G7_lodge_roof", _tiles, true)
 		_door(spot + Vector3(0.0, 0.0, -hand * 1.9), Vector3(0.0, 0.0, -hand), 1.0, 2.0)
 		break
 
@@ -885,7 +909,7 @@ func _well(at: Transform3D, name: String) -> void:
 	var eaves := [at * Vector3(-2.1, 2.8, -2.1), at * Vector3(2.1, 2.8, -2.1), at * Vector3(2.1, 2.8, 2.1), at * Vector3(-2.1, 2.8, 2.1)]
 	for k in 4:
 		Ramparts._tri(roof, eaves[k], eaves[(k + 1) % 4], tip, (eaves[k] + eaves[(k + 1) % 4]) * 0.5 - at.origin + Vector3.UP * 3.0)
-	_add(roof, name + "_roof", map.get("_roof_mat"), false)
+	_add(roof, name + "_roof", _tiles, false)
 	things.cyl(at * Vector3(0.0, 0.86, 0.0), at.basis.x * 1.8, Vector3(0, 0.04, 0), at.basis.z * 1.8, DARK)
 	things.cyl(at * Vector3(0.0, 2.0, 0.0), Vector3.UP * 0.24, at.basis.x * 2.9, at.basis.z * 0.24, TIMBER)
 
@@ -960,3 +984,148 @@ func _barn(work: Dictionary) -> void:
 	var frame := _frame(at, _v(work["along"]))
 	_hut(_far_walls, _far_thatch, frame, Vector3(11.0, 3.4, 6.6), 3.0, 0.6)
 	_door(frame * Vector3(0.0, 0.3, 3.3), frame.basis.z, 2.6, 2.7)
+
+
+# --- Smithies ----------------------------------------------------------------
+
+const KIT_FORGE := "res://fab_assets/medieval_village_kit/glTF/Prefab_Forge.gltf"
+
+## A forge in a lot of tier 1's outer row: the building at one end, open to
+## the street, and a yard at the other.
+func _smithy(work: Dictionary) -> void:
+	var middle := _v(work["at"])
+	var long: float = work["long"]
+	var deep: float = work["deep"]
+	# The street is towards the city's middle.
+	var front := -Vector3(middle.x, 0.0, middle.z).normalized()
+	var at := Transform3D(Basis(Vector3.UP.cross(front), Vector3.UP, front), middle)
+	# The forge is 6 m by 4 m with its open side to +Z, its corner at the origin.
+	var forge := at * Transform3D(Basis(), Vector3(-long * 0.5 + 0.7, 0.0, deep * 0.5 - 1.2))
+	var id: String = work["id"]
+	var holder := Node3D.new()
+	holder.name = id
+	holder.transform = forge
+	root.add_child(holder)
+	# Solid: the back and side walls and the two slopes of the roof.
+	var solid := PackedVector3Array()
+	var quad := func(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+		for p: Vector3 in [a, b, c, a, c, d]:
+			solid.append(p)
+	quad.call(Vector3(0, 0, -4), Vector3(6, 0, -4), Vector3(6, 3, -4), Vector3(0, 3, -4))
+	quad.call(Vector3(0, 0, -4), Vector3(0, 0, 0), Vector3(0, 3, 0), Vector3(0, 3, -4))
+	quad.call(Vector3(6, 0, -4), Vector3(6, 0, 0), Vector3(6, 3, 0), Vector3(6, 3, -4))
+	quad.call(Vector3(-0.5, 2.7, 0.5), Vector3(6.5, 2.7, 0.5), Vector3(6.5, 5.3, -2), Vector3(-0.5, 5.3, -2))
+	quad.call(Vector3(-0.5, 2.7, -4.5), Vector3(6.5, 2.7, -4.5), Vector3(6.5, 5.3, -2), Vector3(-0.5, 5.3, -2))
+	holder.set_meta("collision_faces", solid)
+	var from_kit: bool = not map.get("simple") and houses.get("kits") != null and ResourceLoader.exists(KIT_FORGE)
+	if from_kit:
+		var scene: PackedScene = load(KIT_FORGE)
+		var model: Node3D = scene.instantiate()
+		model.add_to_group("no_collision")
+		holder.add_child(model)
+		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			part.visibility_range_end = 450.0
+	else:
+		_drawn_forge(holder, forge)
+	# The fire in the hearth: seen by day as a glow, and lit at night.
+	things.box(forge * Vector3(1.2, 1.05, -3.3), forge.basis.x * 0.8, Vector3(0, 0.25, 0), forge.basis.z * 0.5, Color(1.0, 0.42, 0.10), Soup.lamp(1.0))
+	# The yard: from the forge's end wall to the far end of the lot.
+	var yard_from := -long * 0.5 + 7.6
+	var yard_to := long * 0.5 - 0.4
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(id)
+	# A low wall along the street with a gap, and a sign on a post by it.
+	var edge := deep * 0.5 - 0.5
+	var gap := lerpf(yard_from, yard_to, 0.35)
+	var wall := _begin()
+	if gap - 1.3 > yard_from + 0.4:
+		_block(wall, at, Vector3(yard_from, 0.0, edge - 0.2), Vector3(gap - 1.3, 1.1, edge + 0.2))
+	if yard_to > gap + 1.7:
+		_block(wall, at, Vector3(gap + 1.3, 0.0, edge - 0.2), Vector3(yard_to, 1.1, edge + 0.2))
+	_add(wall, id + "_yard_wall", _grey, true)
+	var post := at * Vector3(gap + 1.5, 0.0, edge + 0.1)
+	things.box(post + Vector3.UP * 1.7, at.basis.x * 0.14, Vector3(0, 3.4, 0), at.basis.z * 0.14, TIMBER)
+	things.box(post + Vector3.UP * 3.2 + at.basis.z * 0.5, at.basis.x * 0.08, Vector3(0, 0.08, 0), at.basis.z * 1.0, IRON)
+	things.box(post + Vector3.UP * 2.75 + at.basis.z * 0.6, at.basis.x * 0.05, Vector3(0, 0.7, 0), at.basis.z * 0.7, IRON)
+	# A horseshoe on the sign: three sides of a square.
+	for piece: Array in [[Vector3(0.0, 0.2, 0.0), Vector3(0.0, 0.07, 0.4)], [Vector3(0.0, 0.0, -0.17), Vector3(0.0, 0.4, 0.07)], [Vector3(0.0, 0.0, 0.17), Vector3(0.0, 0.4, 0.07)]]:
+		var off: Vector3 = piece[0]
+		var size: Vector3 = piece[1]
+		for face: float in [-1.0, 1.0]:
+			things.box(post + Vector3.UP * (2.75 + off.y) + at.basis.z * (0.6 + off.z) + at.basis.x * face * 0.035, at.basis.x * 0.02, Vector3(0, size.y, 0), at.basis.z * size.z, Color(0.75, 0.72, 0.62))
+	# Charcoal: a heap in a three-sided timber bin against the back.
+	var bin := Vector3(lerpf(yard_from, yard_to, 0.75), 0.0, -deep * 0.5 + 1.6)
+	for side: Array in [[Vector3(0.0, 0.5, -1.1), Vector3(3.0, 1.0, 0.1)], [Vector3(-1.5, 0.5, 0.0), Vector3(0.1, 1.0, 2.2)], [Vector3(1.5, 0.5, 0.0), Vector3(0.1, 1.0, 2.2)]]:
+		var off: Vector3 = side[0]
+		var size: Vector3 = side[1]
+		things.box(at * (bin + off), at.basis.x * size.x, Vector3(0, size.y, 0), at.basis.z * size.z, TIMBER, Soup.bands(4.0))
+	for lump in 16:
+		var where := bin + Vector3(rng.randf_range(-1.2, 1.2), 0.0, rng.randf_range(-0.9, 0.8))
+		var tall := 0.9 - where.length_squared() * 0.02 - absf(where.x - bin.x) * 0.3
+		things.box(at * (where + Vector3(0.0, maxf(0.15, tall) * 0.5, 0.0)), at.basis.x.rotated(Vector3.UP, rng.randf() * 3.0) * 0.8, Vector3(0, maxf(0.15, tall), 0), at.basis.z.rotated(Vector3.UP, rng.randf() * 3.0) * 0.7, Color(0.035, 0.033, 0.035))
+	# Bar iron on a rack, a water trough, and a cart wheel waiting for its tyre.
+	var rack := Vector3(lerpf(yard_from, yard_to, 0.3), 0.0, -deep * 0.5 + 1.0)
+	for leg: float in [-1.2, 1.2]:
+		things.box(at * (rack + Vector3(leg, 0.5, 0.0)), at.basis.x * 0.12, Vector3(0, 1.0, 0), at.basis.z * 0.7, TIMBER)
+	for bar in 9:
+		things.box(at * (rack + Vector3(rng.randf_range(-0.15, 0.15), 1.03 + (bar / 5) * 0.05, -0.28 + (bar % 5) * 0.14)), at.basis.x * rng.randf_range(2.6, 3.3), Vector3(0, 0.04, 0), at.basis.z * 0.05, IRON)
+	var trough := Vector3(lerpf(yard_from, yard_to, 0.55), 0.0, 0.3)
+	things.box(at * (trough + Vector3(0.0, 0.3, 0.0)), at.basis.x * 2.0, Vector3(0, 0.6, 0), at.basis.z * 0.7, Color(0.5, 0.48, 0.44))
+	things.box(at * (trough + Vector3(0.0, 0.58, 0.0)), at.basis.x * 1.7, Vector3(0, 0.06, 0), at.basis.z * 0.45, WATER)
+	var wheel := at * Vector3(yard_from + 0.5, 0.75, -deep * 0.5 + 2.6)
+	things.cyl(wheel, Vector3(0, 1.5, 0), at.basis.x * 0.12, at.basis.z * 1.5, SAWN, Soup.bands(12.0))
+	things.cyl(wheel + at.basis.x * 0.02, Vector3(0, 0.3, 0), at.basis.x * 0.2, at.basis.z * 0.3, TIMBER)
+
+
+## The forge where the kit is not there: stone walls on three sides, two
+## posts in front, a tiled roof, and inside it the hearth with its hood and
+## chimney, the bellows, the anvil on its block, a quench tub and a rack of
+## tools. Its measures are the kit forge's, so the two are solid alike.
+func _drawn_forge(holder: Node3D, forge: Transform3D) -> void:
+	var st := _begin()
+	var here := Transform3D()
+	_block(st, here, Vector3(0.0, 0.0, -4.2), Vector3(6.0, 3.0, -3.8))
+	for x: float in [0.0, 5.6]:
+		_block(st, here, Vector3(x, 0.0, -4.0), Vector3(x + 0.4, 3.0, 0.0))
+	for x: float in [2.0, 4.0]:
+		_block(st, here, Vector3(x - 0.1, 0.0, -0.2), Vector3(x + 0.1, 3.0, 0.0))
+	_block(st, here, Vector3(0.0, 2.75, -0.25), Vector3(6.0, 3.0, 0.0))
+	for x: float in [0.0, 5.6]:
+		Ramparts._tri(st, Vector3(x + 0.2, 3.0, -4.2), Vector3(x + 0.2, 3.0, 0.0), Vector3(x + 0.2, 5.2, -2.1), Vector3.RIGHT * (1.0 if x > 1.0 else -1.0))
+		Ramparts._tri(st, Vector3(x + 0.2, 3.0, -4.2), Vector3(x + 0.2, 3.0, 0.0), Vector3(x + 0.2, 5.2, -2.1), Vector3.RIGHT * (-1.0 if x > 1.0 else 1.0))
+	# The hearth, its hood and the chimney up through the roof.
+	_block(st, here, Vector3(0.4, 0.0, -3.8), Vector3(2.0, 0.95, -2.7))
+	_block(st, here, Vector3(0.4, 2.0, -3.8), Vector3(2.0, 3.0, -2.9))
+	_block(st, here, Vector3(0.75, 3.0, -3.7), Vector3(1.65, 6.6, -2.8))
+	var walls := MeshInstance3D.new()
+	walls.mesh = st.commit()
+	walls.material_override = _grey
+	walls.add_to_group("no_collision")
+	holder.add_child(walls)
+	var roof := _begin()
+	for hand: float in [-1.0, 1.0]:
+		var eave_z := -2.1 + hand * 2.6
+		Ramparts._quad(roof, Vector3(-0.5, 5.3, -2.1), Vector3(6.5, 5.3, -2.1), Vector3(6.5, 2.75, eave_z), Vector3(-0.5, 2.75, eave_z), Vector3(0.0, 1.0, hand))
+		Ramparts._quad(roof, Vector3(-0.5, 5.27, -2.1), Vector3(6.5, 5.27, -2.1), Vector3(6.5, 2.72, eave_z), Vector3(-0.5, 2.72, eave_z), Vector3(0.0, -1.0, -hand))
+	var tiles := MeshInstance3D.new()
+	tiles.mesh = roof.commit()
+	tiles.material_override = _tiles
+	tiles.add_to_group("no_collision")
+	holder.add_child(tiles)
+	var x := forge.basis.x
+	var z := forge.basis.z
+	# Bellows: a wedge of leather between two boards, its nose to the fire.
+	things.box(forge * Vector3(3.1, 1.1, -3.3), x * 1.6, Vector3(0, 0.5, 0), z * 0.8, Color(0.28, 0.17, 0.10))
+	things.box(forge * Vector3(3.1, 1.38, -3.3), x * 1.7, Vector3(0, 0.06, 0), z * 0.9, TIMBER)
+	things.box(forge * Vector3(3.1, 0.82, -3.3), x * 1.7, Vector3(0, 0.06, 0), z * 0.9, TIMBER)
+	things.box(forge * Vector3(3.1, 0.4, -3.3), x * 0.12, Vector3(0, 0.8, 0), z * 0.7, TIMBER)
+	# The anvil on a block of oak.
+	things.cyl(forge * Vector3(1.75, 0.28, -1.55), x * 0.55, Vector3(0, 0.56, 0), z * 0.55, TIMBER)
+	things.box(forge * Vector3(1.75, 0.66, -1.55), x * 0.5, Vector3(0, 0.2, 0), z * 0.22, IRON)
+	things.box(forge * Vector3(1.85, 0.82, -1.55), x * 0.8, Vector3(0, 0.13, 0), z * 0.2, IRON)
+	# The quench tub and the tools.
+	things.cyl(forge * Vector3(2.55, 0.25, -2.25), x * 0.62, Vector3(0, 0.5, 0), z * 0.62, TIMBER, Soup.bands(3.0))
+	things.cyl(forge * Vector3(2.55, 0.48, -2.25), x * 0.52, Vector3(0, 0.04, 0), z * 0.52, WATER)
+	things.box(forge * Vector3(0.48, 1.3, -1.7), x * 0.06, Vector3(0, 0.08, 0), z * 1.6, TIMBER)
+	for tool in 6:
+		things.box(forge * Vector3(0.5, 1.0, -2.35 + tool * 0.26), x * 0.04, Vector3(0, 0.6 + (tool % 3) * 0.1, 0), z * 0.04, IRON)

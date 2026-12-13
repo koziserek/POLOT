@@ -260,6 +260,9 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
   seventh gate look for free ground by rule; a few may sit oddly. Only one
   village, one mill and one gate were looked at in pictures.
 - A house of tier 1 may stand in front of the passage into a tower.
+- The three smithies were looked at in pictures on `citadel` (kit forge)
+  and `citadel_simple` (drawn forge). The city has no sewers: gratings in
+  the streets and two outfalls under the outer wall, with nothing between.
   Houses on tier 1 that are taller than 10 m stand in front of some arches
   of the lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly

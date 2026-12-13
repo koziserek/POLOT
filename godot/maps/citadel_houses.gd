@@ -142,6 +142,12 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 	var footed := false
 	for box in boxes:
 		var sid := mini(int(map_rng.randf() * 256.0), 255)
+		# A lot something else is built on (see citadel_works.gd).
+		var taken := false
+		for lot: Vector3 in map.get_meta("empty_lots", []):
+			taken = taken or lot.distance_to(box["center"]) < 2.5
+		if taken:
+			continue
 		if Vector2(box["center"].x, box["center"].z).length() < CITY_EDGE:
 			_meet_walls(box)
 		var c: Vector3 = box["center"]

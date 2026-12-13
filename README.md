@@ -287,6 +287,17 @@ of the 12 watermills, a well and a cross on a green and fenced garden plots
 in each of the 11 villages, and 70 field barns. Gatehouses, patrol posts,
 barns and the cisterns are solid; the rest is drawn only.
 
+The town has three smithies: a farrier's forge near the main gate on the
+north side, an armourer's by the garrison barracks on the south, and a
+blacksmith's further round to the north. Each takes a workshop lot of tier
+1's outer row, against the wall, which the houses leave empty. The forge is
+the one from the bought village kit where that is installed (not on
+`citadel_simple`), and otherwise one drawn to the same measures: open to
+the street, with hearth, bellows, anvil, quench tub and tools. Beside it is
+a yard with a charcoal bin, bar iron, a trough and a cart wheel behind a
+low wall, and a sign with a horseshoe. Walls and roof are solid and the
+front is open, so the forge can be flown into.
+
 `maps/citadel_fancy.tscn` is the same map with `fancy` switched on. The sky
 is a panorama photograph, which also lights the scene, and each drawn surface
 keeps its colour and layout but takes its stones, stains, bumps and roughness

@@ -131,6 +131,8 @@ func _ready() -> void:
 		# bearing 14 has its fountain there: it moves to the square's inner side.
 		for node: Node3D in model.find_children("T1-FTN-1 *", "MeshInstance3D", true, false):
 			node.global_position += _on_ring(14.0, -11.0, 0.0)
+	# Lots where no house is built, because something else will be.
+	set_meta("empty_lots", preload("res://maps/citadel_works.gd").lots())
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		_dress(node as MeshInstance3D)
 	_build_mountain()
