@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use dronesim_core::glam::Vec3;
+use polot_core::glam::Vec3;
 
 /// What the pilot is asking for right now, whatever it came from.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

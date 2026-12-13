@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch Betaflight at a pinned revision and build the two things dronesim can
+# Fetch Betaflight at a pinned revision and build the two things POLOT can
 # fly with, into third_party/build/:
 #
 #   betaflight_SITL.elf            stock SITL executable (separate process, UDP)

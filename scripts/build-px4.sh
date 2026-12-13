@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch PX4 at a pinned release and build its SITL executable. dronesim runs
+# Fetch PX4 at a pinned release and build its SITL executable. POLOT runs
 # it from the build directory (third_party/px4/build/px4_sitl_default) and
 # plays the simulator to it (crates/runtime/src/px4.rs).
 #

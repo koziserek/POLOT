@@ -1,16 +1,16 @@
 //! Closed-loop flight with real ArduPilot and PX4 firmware, each running as
 //! its SITL build in a child process. They need `scripts/build-ardupilot.sh`
 //! and `scripts/build-px4.sh` to have been run, so these are opt-in:
-//! `cargo test -p dronesim-runtime --test autopilots -- --ignored --nocapture`
+//! `cargo test -p polot-runtime --test autopilots -- --ignored --nocapture`
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use dronesim_core::glam::Vec3;
-use dronesim_core::{Airframe, DroneParams, FlightController, Sim, MAX_ROTORS};
-use dronesim_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Sitl, Runtime, Snapshot};
+use polot_core::glam::Vec3;
+use polot_core::{Airframe, DroneParams, FlightController, Sim, MAX_ROTORS};
+use polot_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Sitl, Runtime, Snapshot};
 
 /// The firmwares use fixed ports: one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -27,13 +27,13 @@ struct Workdir(PathBuf);
 
 impl Workdir {
     fn new(tag: &str) -> Self {
-        Self(std::env::temp_dir().join(format!("dronesim-{tag}-{}", std::process::id())))
+        Self(std::env::temp_dir().join(format!("polot-{tag}-{}", std::process::id())))
     }
 }
 
 impl Drop for Workdir {
     fn drop(&mut self) {
-        if std::env::var_os("DRONESIM_KEEP_WORKDIR").is_none() {
+        if std::env::var_os("POLOT_KEEP_WORKDIR").is_none() {
             let _ = std::fs::remove_dir_all(&self.0);
         } else {
             println!("kept {}", self.0.display());

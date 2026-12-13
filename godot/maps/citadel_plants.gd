@@ -128,7 +128,7 @@ func grow(map: Node3D) -> void:
 const ELDER_TREE := "res://fab_assets/elder_tree_gate_modular_kit/Prefabs/SM_tree_02.tscn"
 
 func _plant_elder_tree(at: Vector3) -> bool:
-	if OS.has_environment("DRONESIM_NO_KITS") or not ResourceLoader.exists(ELDER_TREE):
+	if OS.has_environment("POLOT_NO_KITS") or not ResourceLoader.exists(ELDER_TREE):
 		return false
 	var scene := load(ELDER_TREE) as PackedScene
 	if scene == null:

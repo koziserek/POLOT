@@ -2,7 +2,7 @@
 //! a north-east-down world, a forward-right-down body, a place on the globe,
 //! a barometer and a compass.
 
-use dronesim_core::glam::{Quat, Vec3};
+use polot_core::glam::{Quat, Vec3};
 
 /// Where the map's origin is put on the globe (the default home of PX4's
 /// own simulators, near Zurich), degrees and metres above sea level.

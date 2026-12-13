@@ -1,4 +1,4 @@
-//! Runs a [`dronesim_core::Sim`] against the wall clock on its own thread and
+//! Runs a [`polot_core::Sim`] against the wall clock on its own thread and
 //! feeds it stick input that never waits for a rendered frame.
 //!
 //! ```text
@@ -37,10 +37,10 @@ use std::sync::Arc;
 pub fn spawn_device_reader(hub: &Arc<InputHub>) -> bool {
     #[cfg(target_os = "linux")]
     {
-        // `DRONESIM_INPUT=off`: no device is read at all, so that whatever
+        // `POLOT_INPUT=off`: no device is read at all, so that whatever
         // drives the sticks from the host (a film script, a test) is not
         // disturbed by a gamepad that happens to be plugged in.
-        if std::env::var_os("DRONESIM_INPUT").is_some_and(|v| v == "off") {
+        if std::env::var_os("POLOT_INPUT").is_some_and(|v| v == "off") {
             return false;
         }
         evdev_input::spawn(hub);

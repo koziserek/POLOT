@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use dronesim_core::glam::{Mat3, Quat, Vec3};
-use dronesim_core::{FcInput, FcLinkStats, FlightController, Outputs, PerRotor, MAX_ROTORS};
+use polot_core::glam::{Mat3, Quat, Vec3};
+use polot_core::{FcInput, FcLinkStats, FlightController, Outputs, PerRotor, MAX_ROTORS};
 
 const PORT_MOTORS: u16 = 9002; // SITL -> us
 const PORT_STATE: u16 = 9003; // us -> SITL
@@ -239,7 +239,7 @@ pub(crate) fn state_packet(input: &FcInput, time: f64) -> [f64; 18] {
 /// First run: have the firmware turn our default CLI settings into an
 /// `eeprom.bin`. `--config` loads the file, saves and exits.
 pub(crate) fn provision(binary: &Path, workdir: &Path) -> io::Result<()> {
-    let cli = workdir.join("dronesim-defaults.cli");
+    let cli = workdir.join("polot-defaults.cli");
     fs::write(&cli, DEFAULT_CLI.join("\n") + "\n")?;
     let output = Command::new(binary)
         .arg("--config")

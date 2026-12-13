@@ -16,7 +16,7 @@ const JOYSTICK_BUTTONS: std::ops::Range<u16> = 0x120..0x140;
 pub fn spawn(hub: &Arc<InputHub>) {
     let hub = Arc::downgrade(hub);
     thread::Builder::new()
-        .name("dronesim-input".into())
+        .name("polot-input".into())
         .spawn(move || {
             // Stick reports should reach the sim without queueing behind other work.
             crate::sched::make_responsive();

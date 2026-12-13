@@ -4,9 +4,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use dronesim_core::glam::{Quat, Vec3};
-use dronesim_core::{Airframe, DroneParams, FlightController, Sim, World, MAX_ROTORS};
-use dronesim_runtime::{
+use polot_core::glam::{Quat, Vec3};
+use polot_core::{Airframe, DroneParams, FlightController, Sim, World, MAX_ROTORS};
+use polot_runtime::{
     spawn_device_reader, ArduPilotConfig, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
     BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Sitl, Runtime,
     Snapshot,
@@ -17,10 +17,10 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
-struct DroneSimExtension;
+struct PolotExtension;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for DroneSimExtension {}
+unsafe impl ExtensionLibrary for PolotExtension {}
 
 /// A simulated quadcopter.
 ///

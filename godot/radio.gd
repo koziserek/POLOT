@@ -3,7 +3,7 @@ extends Node
 ## start screen.
 ##
 ## The folder is `Music` beside the game (next to `run.sh`), or wherever the
-## environment variable `DRONESIM_MUSIC` points, or failing both `~/Music`.
+## environment variable `POLOT_MUSIC` points, or failing both `~/Music`.
 ## Every folder in it that holds songs is a station, named after the folder;
 ## songs lying loose in it are a station too. A station plays its songs in
 ## the order of their names, one after another, and starts again after the
@@ -213,8 +213,8 @@ func _remember() -> void:
 
 func _find_stations() -> void:
 	var places: Array[String] = []
-	if OS.has_environment("DRONESIM_MUSIC"):
-		places.append(OS.get_environment("DRONESIM_MUSIC"))
+	if OS.has_environment("POLOT_MUSIC"):
+		places.append(OS.get_environment("POLOT_MUSIC"))
 	places.append(ProjectSettings.globalize_path("res://").path_join("../Music").simplify_path())
 	places.append(OS.get_environment("HOME").path_join("Music"))
 	folder = places[0]

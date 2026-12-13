@@ -1,7 +1,7 @@
 //! Closed-loop flight with real Betaflight firmware, both as a separate SITL
 //! process and loaded in-process. Needs `scripts/build-betaflight.sh` to have
 //! been run, so these are opt-in:
-//! `cargo test -p dronesim-runtime --test betaflight -- --ignored --nocapture`
+//! `cargo test -p polot-runtime --test betaflight -- --ignored --nocapture`
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use dronesim_core::glam::{Quat, Vec3};
-use dronesim_core::{PerRotor, Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
-use dronesim_runtime::{
+use polot_core::glam::{Quat, Vec3};
+use polot_core::{PerRotor, Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
+use polot_runtime::{
     BetaflightConfig, BetaflightInProcess, BetaflightInProcessConfig, BetaflightSitl, InputHub,
     Runtime, Snapshot,
 };
@@ -32,7 +32,7 @@ struct Workdir(PathBuf);
 
 impl Workdir {
     fn new(tag: &str) -> Self {
-        Self(std::env::temp_dir().join(format!("dronesim-bf-{tag}-{}", std::process::id())))
+        Self(std::env::temp_dir().join(format!("polot-bf-{tag}-{}", std::process::id())))
     }
 }
 

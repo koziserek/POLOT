@@ -14,13 +14,13 @@ extends Node3D
 ##     shape is coarsened to suit its size (`Drone.simplify_faces`), grass
 ##     and flowers are left out, trees keep a post for a trunk, and what is
 ##     small becomes a box. The result is saved beside the level
-##     (`dronesim_colliders.bin`) so the work is done once.
+##     (`polot_colliders.bin`) so the work is done once.
 ##   - Spawn points: open, level ground near the middle of the scenery.
 
 ## Where converted packs live, one folder each.
 const PACKS_DIR := "res://fab_assets/"
 ## The picture of a pack for the start screen, in the pack's folder.
-const THUMB := "dronesim_thumb.jpg"
+const THUMB := "polot_thumb.jpg"
 
 
 ## The demo level of every pack there is: [[name to show, scene path], ...].
@@ -311,7 +311,7 @@ func _add_environment(sun: DirectionalLight3D) -> void:
 # --- Colliders ---------------------------------------------------------------
 
 func _cache_path() -> String:
-	return level.get_base_dir().path_join("dronesim_colliders.bin")
+	return level.get_base_dir().path_join("polot_colliders.bin")
 
 
 ## Fill `_solids` and `_spawns`, from the saved file if it is still good.

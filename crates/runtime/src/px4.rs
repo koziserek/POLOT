@@ -20,7 +20,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use dronesim_core::{
+use polot_core::{
     DroneParams, FcInput, FcLinkStats, FlightController, Outputs, PerRotor, Surfaces, AILERON,
     ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };

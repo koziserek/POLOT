@@ -1,12 +1,12 @@
 //! Headless check of the real-time loop and direct input:
-//! `cargo run --release -p dronesim-runtime --example monitor`
+//! `cargo run --release -p polot-runtime --example monitor`
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use dronesim_core::glam::Vec3;
-use dronesim_core::Sim;
-use dronesim_runtime::{spawn_device_reader, InputHub, Runtime};
+use polot_core::glam::Vec3;
+use polot_core::Sim;
+use polot_runtime::{spawn_device_reader, InputHub, Runtime};
 
 fn main() {
     let hub = Arc::new(InputHub::default());

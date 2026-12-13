@@ -7,7 +7,7 @@ extends SceneTree
 ## Without views it takes candidates: from behind and above each spawn point
 ## (s1.., h1..) and from four sides high up (o0..o3), and prints each as a
 ## view. Copy the one that shows the pack best to
-## `godot/fab_assets/<pack>/dronesim_thumb.jpg`, or give views of your own as
+## `godot/fab_assets/<pack>/polot_thumb.jpg`, or give views of your own as
 ## `name:x,y,z:tx,ty,tz[:fov]` (camera position, what it looks at).
 func v3(s: String) -> Vector3:
 	var p := s.split_floats(",")

@@ -100,9 +100,9 @@ var _solid := PackedVector3Array()
 var pieces := 0
 
 
-## The environment variable DRONESIM_NO_KITS turns them off, to compare.
+## The environment variable POLOT_NO_KITS turns them off, to compare.
 static func available() -> bool:
-	return not OS.has_environment("DRONESIM_NO_KITS") and ResourceLoader.exists(GOTHIC + "Wall_Plain.gltf") and ResourceLoader.exists(VILLAGE + "Wall_Stone.gltf")
+	return not OS.has_environment("POLOT_NO_KITS") and ResourceLoader.exists(GOTHIC + "Wall_Plain.gltf") and ResourceLoader.exists(VILLAGE + "Wall_Stone.gltf")
 
 
 func _init(the_map: Node3D) -> void:

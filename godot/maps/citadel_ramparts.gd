@@ -644,8 +644,27 @@ func _build_barbican() -> void:
 			[Vector3(R + 24.0, 0.02, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.2, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.2, BARBICAN_HALF), Vector3(R + 24.0, 0.02, BARBICAN_HALF)])
 	# No grass grows in it or under its towers.
 	var bare: Array = map.get_meta("no_cover", [])
-	bare.append(Rect2(R + 20.0, -outer - 2.0 * BARBICAN_TOWER, BARBICAN_LONG, 2.0 * outer + 4.0 * BARBICAN_TOWER))
+	bare.append(Rect2(R - 12.0, -outer - 2.0 * BARBICAN_TOWER, BARBICAN_LONG + 32.0, 2.0 * outer + 4.0 * BARBICAN_TOWER))
 	map.set_meta("no_cover", bare)
+	# Inside it is limewashed like the galleries, and lit: four lamps.
+	var pale := _tool(_pale)
+	for hand: float in [-1.0, 1.0]:
+		var z := hand * (BARBICAN_HALF - 0.02)
+		_quad(pale, Vector3(x0, 0.0, z), Vector3(x1, 0.0, z), Vector3(x1, BARBICAN_HIGH, z), Vector3(x0, BARBICAN_HIGH, z), Vector3(0.0, 0.0, -hand))
+	_quad(pale, Vector3(x0, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(holes[0] - 0.7, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(holes[0] - 0.7, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3(x0, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3.DOWN)
+	for n in 4:
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(lerpf(x0 + 4.5, x1 - 4.5, n / 3.0), BARBICAN_HIGH - 2.2, 0.0)
+		lamp.omni_range = 16.0
+		lamp.light_energy = 2.2
+		lamp.light_color = Color(1.0, 0.75, 0.42)
+		lamp.shadow_enabled = false
+		lamp.distance_fade_enabled = true
+		lamp.distance_fade_begin = 160.0
+		lamp.distance_fade_length = 40.0
+		root.add_child(lamp)
+		for hand: float in [-1.0, 1.0]:
+			_box(_tool(_dark), Vector3(lamp.position.x - 0.12, 5.9, minf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)), Vector3(lamp.position.x + 0.12, 6.3, maxf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)))
 	# The gate's own arch, walled up above the passage: this is the way in.
 	_box(st, Vector3(R, BARBICAN_WALK, -7.3), Vector3(R + 0.9, GATE_TOP + 0.4, 7.3))
 	# Parapets with merlons along both sides of the walk, on corbels.
@@ -873,7 +892,7 @@ static func _ring_piece(st: SurfaceTool, at: Callable, a: float, b: float, r0: f
 
 
 func _commit() -> void:
-	var stone: ShaderMaterial = map.call("_stone_mat", Color(0.15, 0.15, 0.17), Color(0.30, 0.30, 0.31), Vector2(3.4, 1.7), 2.0)
+	var stone: ShaderMaterial = map.call("_stone_mat", Color(0.24, 0.24, 0.26), Color(0.36, 0.36, 0.37), Vector2(3.4, 1.7), 2.0)
 	var limewash: ShaderMaterial = map.call("_stone_mat", Color(0.66, 0.64, 0.58), Color(0.50, 0.48, 0.44), Vector2(3.4, 1.7), 2.0)
 	var slate := StandardMaterial3D.new()
 	slate.albedo_color = Color(0.10, 0.12, 0.16)

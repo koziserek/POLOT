@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetch ArduPilot at a pinned release and build ArduCopter's and ArduPlane's
-# SITL executables into third_party/build. dronesim starts it with `--model JSON`
+# SITL executables into third_party/build. POLOT starts it with `--model JSON`
 # and plays the simulator to it (crates/runtime/src/ardupilot.rs).
 #
 # Needs git, gcc, python3 (with venv) and rsync. With Nix installed and no

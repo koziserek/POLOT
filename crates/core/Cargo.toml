@@ -1,5 +1,5 @@
 [package]
-name = "dronesim-core"
+name = "polot-core"
 description = "Engine-independent FPV quadcopter flight model"
 version.workspace = true
 edition.workspace = true

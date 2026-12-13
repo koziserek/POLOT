@@ -1,4 +1,4 @@
-# Where droneSim stands
+# Where POLOT stands
 
 Written 2026-12-13 and last brought up to date the same day, after the commit
 `7840595` (the radio through a flight controller's receiver). The README describes how things work;
@@ -42,8 +42,8 @@ pilot on the sticks.
 ./run.sh                                         # start screen
 ./run.sh --drone=x12 --fc=ardupilot-sitl         # skip it
 ./run.sh --drone=plane --fc=px4-sitl --map=res://maps/flat.tscn
-DRONESIM_WINDOW=960x540 DRONESIM_FPS=60 ./run.sh # 1920x1080 window for recording (200 % desktop)
-DRONESIM_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
+POLOT_WINDOW=960x540 POLOT_FPS=60 ./run.sh # 1920x1080 window for recording (200 % desktop)
+POLOT_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
 ```
 
 Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
@@ -54,10 +54,10 @@ text, analog, digital, glass cockpit).
 
 Keys added last: `Y` next flight display, `Z` turtle mode, `X` noclip.
 
-Environment: `DRONESIM_RECEIVER=off|auto|<port>` (the radio through a
-flight controller's receiver; default `auto`), `DRONESIM_RECEIVER_BIND=1`
-(bind a new receiver once), `DRONESIM_MUSIC=<folder>`, `DRONESIM_WINDOW`,
-`DRONESIM_FPS`, `DRONESIM_DISPLAY`, `DRONESIM_SCHED=default`.
+Environment: `POLOT_RECEIVER=off|auto|<port>` (the radio through a
+flight controller's receiver; default `auto`), `POLOT_RECEIVER_BIND=1`
+(bind a new receiver once), `POLOT_MUSIC=<folder>`, `POLOT_WINDOW`,
+`POLOT_FPS`, `POLOT_DISPLAY`, `POLOT_SCHED=default`.
 `F1` or `?` lists every key.
 
 One-off firmware builds, all already done on this machine:
@@ -87,7 +87,7 @@ open the throttle and press `T`: a catapult run of 0.4 s leaves it at 16 m/s.
 ## Adjusting the firmwares
 
 Everything the firmwares save lives under Godot's user data folder,
-`~/.local/share/godot/app_userdata/droneSim/`. The firmware has to be running
+`~/.local/share/godot/app_userdata/POLOT/`. The firmware has to be running
 (the game started with that controller) for a configurator to reach it, and
 only one firmware runs at a time: their ports are fixed.
 
@@ -97,8 +97,8 @@ only one firmware runs at a time: their ports are fixed.
   `tcp://127.0.0.1:5761`. This works with both Betaflight options.
 - **Saved in:** `betaflight/eeprom.bin`, shared by the in-process and the
   SITL option.
-- **What dronesim sets:** on first run only, arming on AUX1 and two settings
-  the simulated board needs (`betaflight/dronesim-defaults.cli`). Rates, PIDs
+- **What POLOT sets:** on first run only, arming on AUX1 and two settings
+  the simulated board needs (`betaflight/polot-defaults.cli`). Rates, PIDs
   and filters are Betaflight's defaults.
 - **Save and reboot** in the configurator restarts the firmware; the
   in-process option boots a fresh copy that reads the new settings.
@@ -110,17 +110,17 @@ only one firmware runs at a time: their ports are fixed.
   QGroundControl finds it by itself; Mission Planner the same; MAVProxy with
   `mavproxy.py --master=udp:127.0.0.1:14550`.
 - **Folder per airframe:** `ardupilot/racer/`, `ardupilot/x12/`,
-  `ardupilot/plane/` and so on, each with its own `dronesim.parm`,
+  `ardupilot/plane/` and so on, each with its own `polot.parm`,
   `eeprom.bin`, `sitl.log` and flight logs in `logs/`.
-- **Two layers of settings.** `dronesim.parm` holds dronesim's settings for
+- **Two layers of settings.** `polot.parm` holds POLOT's settings for
   that airframe (frame type, acro, rates, gains) and is given to the firmware
   as defaults. Anything changed from a ground station is saved in
   `eeprom.bin` and wins over the file.
-- **To change a setting for good:** edit `dronesim.parm` and restart, or set
+- **To change a setting for good:** edit `polot.parm` and restart, or set
   it from the ground station.
 - **To undo ground-station changes:** delete that airframe's `eeprom.bin`.
-- **Remember:** `dronesim.parm` is written once and never overwritten. After
-  a change to dronesim's own defaults (`settings_for` in
+- **Remember:** `polot.parm` is written once and never overwritten. After
+  a change to POLOT's own defaults (`settings_for` in
   `crates/runtime/src/ardupilot.rs`), delete the file to get the new ones.
 - The older files directly in `ardupilot/` (not in an airframe's folder) are
   left over from before the folders existed and are no longer read.
@@ -131,11 +131,11 @@ only one firmware runs at a time: their ports are fixed.
   Its MAVLink console gives the firmware's shell.
 - **Folder per airframe:** `px4/racer/`, `px4/hexa/`, `px4/plane/` and so on,
   with saved parameters, `sitl.log` and flight logs.
-- **Remember:** dronesim gives PX4 its settings again on every start (frame
+- **Remember:** POLOT gives PX4 its settings again on every start (frame
   geometry, acro, rates, gains, failsafes off). A change made in
   QGroundControl to one of those lasts until the game is restarted. Changes
   to any other parameter are kept.
-- **To change one of dronesim's for good:** edit `PARAMS` or `settings_for`
+- **To change one of POLOT's for good:** edit `PARAMS` or `settings_for`
   in `crates/runtime/src/px4.rs` and rebuild.
 
 ### Built-in controller
@@ -158,10 +158,10 @@ Expect to retune all of them once they are flown by hand.
 
 ```sh
 cargo test                                             # physics, no firmware needed
-cargo test -p dronesim-runtime --test betaflight -- --ignored --test-threads=1
-cargo test -p dronesim-runtime --test autopilots -- --ignored --test-threads=1 flies
-cargo test -p dronesim-runtime --test virtual_pad -- --ignored   # needs /dev/uinput
-cargo run --release -p dronesim-runtime --example monitor        # loop timing, stick readout
+cargo test -p polot-runtime --test betaflight -- --ignored --test-threads=1
+cargo test -p polot-runtime --test autopilots -- --ignored --test-threads=1 flies
+cargo test -p polot-runtime --test virtual_pad -- --ignored   # needs /dev/uinput
+cargo run --release -p polot-runtime --example monitor        # loop timing, stick readout
 ```
 
 On NixOS prefix with `nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc -c`.
@@ -323,7 +323,7 @@ with the sim's bind command and the sticks were then read through the
 bridge in the `monitor` example. Not yet flown with in the game. The
 receiver goes into its Wi-Fi mode a minute after power-up if it finds no
 radio, and then answers nothing: switch the radio on first, or replug. Any Betaflight board plugged in while the sim
-runs is put into passthrough, unless `DRONESIM_RECEIVER=off`.
+runs is put into passthrough, unless `POLOT_RECEIVER=off`.
 
 The radio or gamepad is read directly from Linux's input layer
 and needs read access to `/dev/input`. With a radio plugged in, scripted or
@@ -341,7 +341,7 @@ the firmware paths and build scripts do not fit.
   redistributed, and not used to train AI models. Anyone cloning the
   repository gets only the maps that do not need them.
 - **Scenery pack pictures** for the start screen are
-  `godot/fab_assets/<pack>/dronesim_thumb.jpg`, kept with the pack and so
+  `godot/fab_assets/<pack>/polot_thumb.jpg`, kept with the pack and so
   not in the repository. `scripts/pack_thumb.gd` takes candidates for a new
   pack. The built-in maps' pictures are in `godot/maps/thumbs/`.
 - **The radio** (`godot/radio.gd`) is an autoload in `godot/project.godot`.
@@ -370,7 +370,7 @@ the firmware paths and build scripts do not fit.
   `Sim::noclip` in `crates/core/src/sim.rs`), so they work the same under
   every flight controller.
 - **Commits go straight to `main`** and are pushed to GitHub
-  (`koziserek/droneSim`) only when asked.
+  (`koziserek/POLOT`) only when asked.
 - **Tools come from Nix.** Godot, cargo and make are run through
   `nix shell`; the firmware build scripts fetch their own tools.
 - **Headless Godot runs reorder `godot/project.godot`.** Put it back with

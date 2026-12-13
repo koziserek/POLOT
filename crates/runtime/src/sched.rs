@@ -30,9 +30,9 @@ impl Scheduling {
 }
 
 /// Tune the calling thread to wake up promptly. Best effort; never fails.
-/// Set `DRONESIM_SCHED=default` to skip it (for comparing timings).
+/// Set `POLOT_SCHED=default` to skip it (for comparing timings).
 pub fn make_responsive() -> Scheduling {
-    if std::env::var_os("DRONESIM_SCHED").is_some_and(|v| v == "default") {
+    if std::env::var_os("POLOT_SCHED").is_some_and(|v| v == "default") {
         return Scheduling::Default;
     }
     imp::make_responsive()

@@ -156,6 +156,11 @@ func build(source: MeshInstance3D, boxes: Array, kind: String) -> void:
 		var ha: float = box["half_long"]
 		var hb: float = box["half_short"]
 		var eave: float = box["height"]
+		# The houses that lean on the outer wall stay under its lowest
+		# gallery (floor at 10 m), roof and all: taller, they stood in its
+		# arches and hid the water trough on its sills.
+		if c.y < 1.0 and Vector2(c.x, c.z).length() > 446.0 and Vector2(c.x, c.z).length() < 462.0:
+			eave = minf(eave, 6.0)
 		var country := Vector2(c.x, c.z).length() > CITY_EDGE
 		if country:
 			# Out on the land a house stands level with the highest ground

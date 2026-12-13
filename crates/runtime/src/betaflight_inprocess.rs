@@ -17,7 +17,7 @@ use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use dronesim_core::{FcInput, FlightController, Outputs, MAX_ROTORS};
+use polot_core::{FcInput, FlightController, Outputs, MAX_ROTORS};
 use libloading::Library;
 
 use crate::betaflight::{provision, rc_channels, state_packet};
@@ -196,10 +196,10 @@ impl FlightController for BetaflightInProcess {
         if status == BFSIM_REBOOT {
             match Firmware::boot(&self.config) {
                 Ok(firmware) => self.firmware = Some(firmware),
-                Err(e) => eprintln!("dronesim: Betaflight did not come back after reboot: {e}"),
+                Err(e) => eprintln!("polot: Betaflight did not come back after reboot: {e}"),
             }
         } else {
-            eprintln!("dronesim: Betaflight stopped with a fatal error (status {status})");
+            eprintln!("polot: Betaflight stopped with a fatal error (status {status})");
         }
         Outputs::OFF
     }

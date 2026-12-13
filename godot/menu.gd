@@ -80,7 +80,7 @@ func _ready() -> void:
 	margin.add_child(page)
 
 	var title := Label.new()
-	title.text = "droneSim"
+	title.text = "POLOT"
 	title.add_theme_font_size_override("font_size", 40)
 	page.add_child(title)
 	var columns := HBoxContainer.new()

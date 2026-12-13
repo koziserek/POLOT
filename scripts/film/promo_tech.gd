@@ -34,7 +34,7 @@ func shoot() -> void:
 	_radio_quiet()
 	var parts := OS.get_environment("FILM_PART").split(",", false)
 	if parts.is_empty():
-		parts = PackedStringArray(["film"])
+		parts = PackedStringArray(["film2"])
 	for part in parts:
 		await call("part_" + part)
 
@@ -340,7 +340,7 @@ func pilot_for(controller: String, craft := "racer") -> void:
 	else:
 		thrust_power = 0.5
 		set_rates(250.0, 600.0, 0.0)
-		hover = 0.5 if zero_is_mid else 0.15
+		hover = 0.5 if zero_is_mid else 0.21
 		att_gain = 5.0
 
 
@@ -538,7 +538,10 @@ func part_turtletest() -> void:
 
 const VALLEY := "res://maps/valley.tscn"
 const FLAT := "res://maps/flat.tscn"
-const MUSIC := 0.8
+## The music is laid under the finished film afterwards, in one piece (see
+## scripts/film/tech_sound.sh): with FILM_NO_MUSIC set the radio is shown
+## but not heard, and the render carries the craft's own sound alone.
+var MUSIC: float = 0.0 if OS.has_environment("FILM_NO_MUSIC") else 0.8
 const PROPS := 0.45
 var day := "noon"
 
@@ -577,6 +580,7 @@ func radio_line(on: bool) -> void:
 
 func scene(map: String, craft: String, fc: String, time := "", track := "") -> void:
 	await open(map, craft, fc, day if time == "" else time, track)
+	root.content_scale_factor = root.size.y / 1080.0
 	pilot_for(fc, craft)
 	paced = fc.ends_with("-sitl")
 	readouts(false, false, false)
@@ -650,7 +654,7 @@ func part_d() -> void:
 
 func shot_title() -> void:
 	await scene(VALLEY, "racer", "builtin", "", "classic")
-	title("droneSim")
+	title("POLOT")
 	caption("Multirotor and fixed-wing flight simulator")
 	roll()
 	await fly_camera([Vector3(-170, 70, -170), Vector3(-120, 45, -150)], [Vector3(100, 0, -100), Vector3(110, 0, -110)], 3.0)
@@ -805,12 +809,14 @@ func discard() -> void:
 
 
 func shot_turtle() -> void:
-	for take in 8:
-		var good: bool = await take_turtle([1.4, 2.2, 1.8, 1.1, 2.6, 1.6, 2.0, 1.25][take])
+	for take in 12:
+		var good: bool = await take_turtle([1.8, 2.3, 1.4, 1.75, 1.85, 2.2, 1.1, 2.6, 1.6, 2.0, 1.25, 1.9][take])
 		print("film: turtle: take %d %s" % [take + 1, "kept" if good else "dropped"])
 		if good:
 			return
 
+
+var brisk := false
 
 func take_turtle(height := 1.4) -> bool:
 	await scene(VALLEY, "racer", "builtin")
@@ -829,7 +835,7 @@ func take_turtle(height := 1.4) -> bool:
 	print("film: diag after climb: armed %s motors %s sticks %s at %s ground %s" % [drone.is_armed(), drone.get_motor_commands(), drone.get_sticks(), drone.global_position - start, drone.is_on_ground()])
 	var music: float = radio.get("_player").get_playback_position()
 	roll()
-	for i in 20:
+	for i in (6 if brisk else 20):
 		steer(start + Vector3(0, height, 0), Vector3.ZERO, h0)
 		camera.look_at_from_position(eye, drone.global_position)
 		await frame()
@@ -844,7 +850,7 @@ func take_turtle(height := 1.4) -> bool:
 	drone.toggle_arm()
 	var aim := drone.global_position
 	print("film: diag motors off with up %s at %s armed %s" % [drone.global_basis.y, drone.global_position - start, drone.is_armed()])
-	for i in 55:
+	for i in (42 if brisk else 55):
 		aim = aim.lerp(drone.global_position, 0.2)
 		camera.look_at_from_position(eye, aim)
 		await frame()
@@ -858,7 +864,7 @@ func take_turtle(height := 1.4) -> bool:
 		return false
 	drone.set_turtle(true)
 	drone.toggle_arm()
-	for i in 30:
+	for i in (14 if brisk else 30):
 		camera.look_at_from_position(eye, aim)
 		await frame()
 	var took := -1
@@ -871,13 +877,18 @@ func take_turtle(height := 1.4) -> bool:
 			took = i + 1
 			break
 	sticks(0.0)
-	for i in 35:
+	# Until it stands still on its feet, and a moment more.
+	var still := 0
+	for i in 90:
 		aim = aim.lerp(drone.global_position, 0.2)
 		camera.look_at_from_position(eye, aim)
 		await frame()
+		still = still + 1 if drone.global_basis.y.y > 0.97 else 0
+		if still >= (10 if brisk else 25):
+			break
 	var stands: float = drone.global_basis.y.y
 	print("film: turtle: stick held %d frames, then up.y %.2f with the mode still on, armed %s" % [took, stands, drone.is_armed()])
-	if took < 0 or stands < 0.9:
+	if took < 8 or stands < 0.9:
 		discard()
 		radio.get("_player").seek(music)
 		return false
@@ -885,7 +896,7 @@ func take_turtle(height := 1.4) -> bool:
 	var p := drone.global_position
 	var h := heading_of()
 	pilot_for("builtin")
-	for i in 75:
+	for i in (48 if brisk else 75):
 		steer(p + Vector3(0, 1.0, 0), Vector3.ZERO, h)
 		aim = aim.lerp(drone.global_position, 0.2)
 		camera.look_at_from_position(eye, aim)
@@ -953,7 +964,7 @@ func shot_radio() -> void:
 
 func shot_end() -> void:
 	await scene(VALLEY, "racer", "builtin", "noon", "classic")
-	title("droneSim")
+	title("POLOT")
 	caption("")
 	roll()
 	await fly_camera([Vector3(260, 110, -360), Vector3(230, 80, -330)], [Vector3(80, 0, -80), Vector3(90, 10, -90)], 3.2)
@@ -997,5 +1008,331 @@ func part_turtlevariants() -> void:
 
 
 func part_t() -> void:
+	tune("Jazz Electro")
+	await shot_turtle()
+
+
+func part_scout2() -> void:
+	await scene(VALLEY, "racer", "builtin", "noon", "classic")
+	var c := Vector3(104, 8, 34)
+	for a in 8:
+		var ang := a * TAU / 8.0
+		look_from(c + Vector3(sin(ang) * 55.0, 12.0, cos(ang) * 55.0), c, 60.0)
+		caption("from angle %d deg (x+ = 90)" % roundi(rad_to_deg(ang)))
+		roll()
+		await frames(20)
+		cut()
+	look_from(c + Vector3(0, 160, 1), c, 60.0)
+	caption("from above, north (-z) up")
+	roll()
+	await frames(20)
+	cut()
+
+
+# --- The second cut: 40 seconds ------------------------------------------------------
+
+## The dive tower of the valley's course, at the edge of the wood, and the
+## half circle flown round it on its open side: from the north by the west
+## to the south, a fifth of it by each multirotor.
+const TOWER := Vector3(104.0, 0.0, 34.0)
+const ORBIT_RADIUS := 30.0
+const ORBIT_HEIGHT := 13.5
+const ORBIT_FROM := 170.0
+const ORBIT_SHARE := 36.0
+const ORBIT_TIME := 3.0
+
+
+func orbit_point(angle: float) -> Vector3:
+	return TOWER + Vector3(sin(angle) * ORBIT_RADIUS, ORBIT_HEIGHT, cos(angle) * ORBIT_RADIUS)
+
+
+## How many frames have been kept so far.
+func kept_frames() -> int:
+	var total := 0
+	for part in _kept:
+		total += part.y - part.x
+	if _rolling:
+		total += _frame - 1 - _from
+	return total
+
+
+## Fly in a straight line to `to` at `speed`, speeding up and slowing down
+## gently, nose to `heading`.
+func glide_to(to: Vector3, speed: float, heading: float) -> void:
+	var from := drone.global_position
+	var way := to - from
+	var length := way.length()
+	if length < 0.5:
+		return
+	var dir := way / length
+	const ACC := 2.5
+	var gone := 0.0
+	var v := 0.0
+	while gone < length:
+		var brake := sqrt(2.0 * ACC * maxf(length - gone, 0.0))
+		v = minf(minf(v + ACC / FPS, speed), maxf(brake, 0.3))
+		gone += v / FPS
+		steer(from + dir * minf(gone, length), dir * v, heading, 0.5)
+		await frame()
+	await fly_to(to, heading, 1.0)
+
+
+func shot_orbit(index: int, craft: String, text: String, distance: float) -> void:
+	await scene(VALLEY, craft, "builtin", "noon", "classic")
+	var ok: bool = await arm()
+	var from := deg_to_rad(ORBIT_FROM + ORBIT_SHARE * index)
+	var pace := deg_to_rad(ORBIT_SHARE) / ORBIT_TIME * ORBIT_RADIUS
+	var enter := from - deg_to_rad(22.0)
+	var heading_at := func(angle: float) -> float: return atan2(-cos(angle), sin(angle))
+	var start := drone.global_position
+	var h0 := heading_of()
+	# Up, over to where it joins the circle, and round.
+	await glide_to(start + Vector3(0, 17.0, 0), 5.0, h0)
+	var join := orbit_point(enter)
+	var over := atan2(-(join.x - start.x), -(join.z - start.z))
+	await glide_to(join, 10.0, over)
+	await fly_to(join, heading_at.call(enter), 2.0)
+	print("film: orbit %s armed %s, joins the circle at %s, %.2f m from the place, %.1f m above the ground" % [craft, ok, drone.global_position, drone.global_position.distance_to(join), drone.get_height()])
+	caption(text)
+	main.call("_set_view", 1)
+	film_camera(true)
+	camera.fov = 55.0
+	var shot := roundi(ORBIT_TIME * FPS)
+	var worst := 0.0
+	var lowest := 1000.0
+	var angle_first := 0.0
+	var trim := 0.0
+	var rolled := -1
+	for i in 20 * FPS:
+		var t := i / float(FPS)
+		var p := drone.global_position
+		var v: Vector3 = drone.get_velocity()
+		# Where it is on the circle; it is held to the circle and to its
+		# height there, and to its pace along it.
+		var angle := atan2(p.x - TOWER.x, p.z - TOWER.z)
+		var along := Vector3(cos(angle), 0.0, -sin(angle))
+		var out := Vector3(sin(angle), 0.0, cos(angle))
+		var going := v.dot(along)
+		var wanted := pace * minf(t / 1.5, 1.0)
+		if t > 0.8:
+			trim = clampf(trim + 0.04 * (wanted - going), -3.0, 3.0)
+		steer(orbit_point(angle), along * (wanted + trim), heading_at.call(angle), 0.5, 2.2, 2.6, -out * going * going / ORBIT_RADIUS)
+		# The camera: outside the circle and behind the craft, the tower beyond.
+		var eye := p + out * distance * 0.75 - along * distance * 0.65 + Vector3(0, distance * 0.22, 0)
+		var top := TOWER + Vector3(0, 8.0, 0)
+		var look := ((p - eye).normalized() * 0.7 + (top - eye).normalized() * 0.3).normalized()
+		camera.look_at_from_position(eye, eye + look)
+		if rolled < 0 and wrapf(angle - from, -PI, PI) >= 0.0:
+			roll()
+			rolled = i
+			angle_first = angle
+			print("film: orbit %s rolls %.1f s after joining, at %.1f degrees and %.2f m/s (wanted %.2f)" % [craft, t, rad_to_deg(angle), going, pace])
+		if rolled >= 0:
+			worst = maxf(worst, absf(Vector2(p.x - TOWER.x, p.z - TOWER.z).length() - ORBIT_RADIUS))
+			lowest = minf(lowest, drone.get_height())
+			if i - rolled >= shot:
+				break
+		await frame()
+	cut()
+	var q := drone.global_position
+	var swept := rad_to_deg(wrapf(atan2(q.x - TOWER.x, q.z - TOWER.z) - angle_first, -PI, PI))
+	print("film: orbit %s flew %.1f degrees of the circle from %.1f, at most %.2f m off its radius, never lower than %.1f m above what is below" % [craft, swept, rad_to_deg(angle_first), worst, lowest])
+
+
+func part_orbits() -> void:
+	tune("Jazz Electro")
+	await shot_orbits()
+
+
+func shot_orbits() -> void:
+	await shot_orbit(0, "racer", "5\" racer, 0.65 kg", 1.2)
+	await shot_orbit(1, "heavy", "Heavy quad, 15\" props, 8 kg", 3.4)
+	await shot_orbit(2, "hexa", "Hexacopter, 2.8 kg", 2.6)
+	await shot_orbit(3, "x8", "Coaxial quad, 14 kg", 3.4)
+	await shot_orbit(4, "x12", "Coaxial hexa, 24 kg", 4.2)
+
+
+func part_film2() -> void:
+	brisk = true
+	tune("Jazz Electro")
+	await shot2_title()
+	await shot_orbits()
+	await shot2_plane()
+	await shot2_controller("builtin", "Flight controller: built-in", "noon")
+	await shot2_controller("betaflight", "Flight controller: Betaflight, in-process", "morning")
+	await shot2_controller("betaflight-sitl", "Flight controller: Betaflight SITL", "noon")
+	await shot2_controller("ardupilot-sitl", "Flight controller: ArduPilot SITL", "golden")
+	await shot2_controller("px4-sitl", "Flight controller: PX4 SITL", "noon")
+	await shot2_lap()
+	await shot_turtle()
+	await shot2_radio()
+	await shot2_end()
+
+
+func part_rest2() -> void:
+	brisk = true
+	tune("Jazz Electro")
+	await shot2_title()
+	await shot2_plane()
+	await shot2_controller("builtin", "Flight controller: built-in", "noon")
+	await shot2_controller("betaflight", "Flight controller: Betaflight, in-process", "morning")
+	await shot2_controller("betaflight-sitl", "Flight controller: Betaflight SITL", "noon")
+	await shot2_controller("ardupilot-sitl", "Flight controller: ArduPilot SITL", "golden")
+	await shot2_controller("px4-sitl", "Flight controller: PX4 SITL", "noon")
+	await shot2_lap()
+	await shot_turtle()
+	await shot2_radio()
+	await shot2_end()
+
+
+func shot2_title() -> void:
+	await scene(VALLEY, "racer", "builtin", "", "classic")
+	title("POLOT")
+	caption("Multirotor and fixed-wing flight simulator")
+	roll()
+	await fly_camera([Vector3(-170, 70, -170), Vector3(-135, 52, -156)], [Vector3(100, 0, -100), Vector3(108, 0, -108)], 2.0, 70.0, false)
+	cut()
+	title("")
+
+
+func shot2_plane() -> void:
+	await scene(VALLEY, "plane", "builtin", "", "classic")
+	# The open end of the field, nose to the south.
+	drone.respawn_at(Vector3(0, 0.3, 30), PI)
+	await seconds(1.5)
+	await arm()
+	var start := drone.global_position
+	caption("Plane, 1.5 m trainer: off the catapult")
+	drone.set_sound_volume(PROPS * 0.6)
+	sticks(1.0)
+	await seconds(0.8)
+	main.call("_set_view", 1)
+	var eye := start + Vector3(-6, 1.0, 9)
+	look_from(eye, start + Vector3(0, 0.3, 0), 55.0)
+	roll()
+	await seconds(0.3)
+	drone.launch()
+	for i in 62:
+		camera.look_at_from_position(eye, drone.global_position)
+		await frame()
+	chase(4.5, 0.2, 0.5)
+	for i in 88:
+		main.set("chase_yaw", 0.5 + i * 0.004)
+		await frame()
+	print("film: plane ends %s from where it stood, %.1f m above the ground" % [drone.global_position - start, drone.get_height()])
+	cut()
+
+
+func shot2_controller(fc: String, text: String, time: String) -> void:
+	for take in 3:
+		var good: bool = await take2_controller(fc, text, time, take)
+		print("film: controller %s: take %d %s" % [fc, take + 1, "kept" if good else "dropped"])
+		if good:
+			return
+
+
+func take2_controller(fc: String, text: String, time: String, take: int) -> bool:
+	await scene(VALLEY, "racer", fc, time, "classic")
+	var name: String = drone.get_flight_controller()
+	var t0 := _frame
+	var ok: bool = await arm_really(90.0)
+	print("film: controller %s is '%s' error '%s' armed %s after %.1f s" % [fc, name, main.get("fc_error"), ok, (_frame - t0) / 60.0])
+	if not ok:
+		return false
+	# A firmware that has only just armed gets a moment more each take.
+	sticks(0.0)
+	await seconds(1.0 if fc != "builtin" else 0.2)
+	var start := drone.global_position
+	display(2)
+	chase(1.3, 0.25, 0.0)
+	caption(text)
+	var path := gate_path(0, 1)
+	path_at = 0
+	# Off the ground first; the shot is of it flying.
+	await fly_path(path, 9.0, 0.7, 0.7)
+	if drone.global_position.y < start.y + 0.25:
+		print("film: controller %s did not lift: motors %s, throttle %.2f" % [fc, drone.get_motor_commands(), drone.get_sticks().x])
+		return false
+	roll()
+	await fly_path(path, 9.0, 1.3, 0.7)
+	var went := drone.global_position.distance_to(start)
+	print("film: controller %s went %.1f m to %s, unanswered %.2f, armed %s, throttle %.2f" % [fc, went, drone.global_position, drone.get_fc_missed_fraction(), drone.is_armed(), drone.get_sticks().x])
+	if went < 4.0 or drone.global_position.y < start.y + 0.5:
+		discard()
+		return false
+	cut()
+	return true
+
+
+func shot2_lap() -> void:
+	await scene(VALLEY, "racer", "builtin", "", "classic")
+	await arm()
+	var race = main.get("race")
+	var path := gate_path(0, 2)
+	path_at = 0
+	main.call("_set_view", 0)
+	readouts(true, true, false)
+	var steps := [
+		[0, "Lap timing  ·  flight display: plain text", 1.4],
+		[1, "Flight display: analog", 1.4],
+		[2, "Flight display: digital", 1.4],
+		[3, "Flight display: glass cockpit", 1.5],
+	]
+	display(0)
+	await fly_path(path, 12.5, 0.6)
+	roll()
+	for step in steps:
+		display(step[0])
+		caption(step[1])
+		await fly_path(path, 12.5, step[2])
+		print("film: lap %s: at %s, next gate %d, %s" % [step[1], drone.global_position, race.get("next"), race.call("readout").split("\n")[0]])
+	cut()
+
+
+func shot2_radio() -> void:
+	await scene(VALLEY, "racer", "builtin", "golden", "classic")
+	await arm()
+	var start := drone.global_position
+	var h0 := heading_of()
+	chase(1.3, 0.2, 2.6)
+	await fly_to(start + Vector3(0, 12, -20), h0, 3.0)
+	caption("Radio: folders of your own music are the stations")
+	var now: Dictionary = radio.get("stations")[radio.get("station")]
+	radio.call("_say", "%s  (%d of %d)\n%s" % [now["name"], now["at"] + 1, now["songs"].size(), radio.call("_title", now["songs"][now["at"]])])
+	radio_line(true)
+	roll()
+	for i in 170:
+		if i == 72:
+			tune("Rave")
+			radio_line(true)
+			print("film: station changes at %.3f" % (kept_frames() / float(FPS)))
+		main.set("chase_yaw", 2.6 + i * 0.006)
+		steer(start + Vector3(0, 12, -20 - i * 0.08), Vector3(0, 0, -4.8), h0, 0.4)
+		await frame()
+	cut()
+	radio_line(false)
+
+
+func shot2_end() -> void:
+	await scene(VALLEY, "racer", "builtin", "noon", "classic")
+	title("POLOT")
+	caption("")
+	roll()
+	await fly_camera([Vector3(260, 110, -360), Vector3(240, 90, -340)], [Vector3(80, 0, -80), Vector3(86, 6, -86)], 2.0, 70.0, false)
+	cut()
+	title("")
+
+
+func part_fc2() -> void:
+	brisk = true
+	tune("Jazz Electro")
+	await shot2_controller("betaflight", "Flight controller: Betaflight, in-process", "morning")
+	await shot2_controller("betaflight-sitl", "Flight controller: Betaflight SITL", "noon")
+	await shot2_controller("px4-sitl", "Flight controller: PX4 SITL", "noon")
+	await shot2_lap()
+
+
+func part_t2() -> void:
+	brisk = true
 	tune("Jazz Electro")
 	await shot_turtle()

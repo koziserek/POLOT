@@ -30,7 +30,7 @@ sleep 2
 	flock 9
 	printf '[display]\n\nwindow/size/viewport_width=%s\nwindow/size/viewport_height=%s\n' "$W" "$H" >"$ROOT/godot/override.cfg"
 	# No stick device is read; the film's script holds the sticks.
-	env -u DISPLAY WAYLAND_DISPLAY=$SOCK DRONESIM_INPUT=off DRONESIM_RECEIVER=off FILM_SEGMENTS="$OUT/$NAME.segments" \
+	env -u DISPLAY WAYLAND_DISPLAY=$SOCK POLOT_INPUT=off POLOT_RECEIVER=off FILM_SEGMENTS="$OUT/$NAME.segments" \
 		godot --path "$ROOT/godot" --display-driver wayland --fullscreen --fixed-fps 60 \
 		--write-movie "$OUT/$NAME.avi" -s "$SCRIPT" -- --aa=8x >"$OUT/$NAME.full.log" 2>&1 9>&- &
 	echo $! >"$OUT/$NAME.pid"

@@ -1,6 +1,6 @@
 [package]
-name = "dronesim-godot"
-description = "Godot 4 GDExtension exposing the dronesim flight model"
+name = "polot-godot"
+description = "Godot 4 GDExtension exposing the POLOT flight model"
 version.workspace = true
 edition.workspace = true
 
@@ -8,6 +8,6 @@ edition.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-dronesim-core = { path = "../core" }
-dronesim-runtime = { path = "../runtime" }
+polot-core = { path = "../core" }
+polot-runtime = { path = "../runtime" }
 godot = "0.5"

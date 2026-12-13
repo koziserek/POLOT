@@ -21,7 +21,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use dronesim_core::{
+use polot_core::{
     DroneParams, FcInput, FcLinkStats, FlightController, Layout, Outputs, PerRotor, Surfaces,
     AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
@@ -197,7 +197,7 @@ pub struct ArduPilotConfig {
     /// (`Tools/autotest/default_params/copter.parm` in its tree).
     pub defaults: PathBuf,
     /// Where the firmware keeps its saved parameters and logs, in a folder
-    /// for each airframe. Ours are written to `dronesim.parm` there on
+    /// for each airframe. Ours are written to `polot.parm` there on
     /// first run, to be edited at will.
     pub workdir: PathBuf,
     /// The airframe it is to fly.
@@ -249,7 +249,7 @@ impl ArduPilotSitl {
         }
         let workdir = config.workdir.join(config.params.airframe.key());
         fs::create_dir_all(&workdir)?;
-        let ours = workdir.join("dronesim.parm");
+        let ours = workdir.join("polot.parm");
         if !ours.exists() {
             fs::write(&ours, settings_for(&config.params))?;
         }

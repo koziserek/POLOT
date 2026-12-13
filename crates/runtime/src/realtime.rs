@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use dronesim_core::glam::Vec3;
-use dronesim_core::{Controls, FcLinkStats, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use polot_core::glam::Vec3;
+use polot_core::{Controls, FcLinkStats, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -123,7 +123,7 @@ impl Runtime {
         let thread = {
             let (shared, hub) = (shared.clone(), hub.clone());
             thread::Builder::new()
-                .name("dronesim-loop".into())
+                .name("polot-loop".into())
                 .spawn(move || run(sim, &shared, &hub, spawn, spawn_yaw))
                 .expect("spawn sim thread")
         };
@@ -378,7 +378,7 @@ fn wait_until(deadline: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dronesim_core::DroneParams;
+    use polot_core::DroneParams;
 
     #[test]
     fn pause_freezes_the_sim_and_release_carries_on() {

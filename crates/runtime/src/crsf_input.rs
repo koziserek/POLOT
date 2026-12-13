@@ -14,11 +14,11 @@
 //! A board in passthrough is in its command line mode and will not arm, so
 //! an aircraft it is fitted to stays still.
 //!
-//! `DRONESIM_RECEIVER` chooses the port: a path, `off`, or (the default)
+//! `POLOT_RECEIVER` chooses the port: a path, `off`, or (the default)
 //! the first Betaflight board found under `/dev/serial/by-id`.
 //!
 //! A receiver that has never met the radio has to be bound to it once. With
-//! `DRONESIM_RECEIVER_BIND=1` the receiver is told to go into its bind mode
+//! `POLOT_RECEIVER_BIND=1` the receiver is told to go into its bind mode
 //! as soon as the bridge is up (an ExpressLRS receiver then blinks twice,
 //! pauses, and so on); then choose Bind in the radio's ExpressLRS script.
 //! The receiver remembers the radio from then on.
@@ -48,13 +48,13 @@ const TICKS_MID: f32 = 992.0;
 const TICKS_HALF: f32 = 819.5;
 
 pub fn spawn(hub: &Arc<InputHub>) {
-    let choice = std::env::var("DRONESIM_RECEIVER").unwrap_or_default();
+    let choice = std::env::var("POLOT_RECEIVER").unwrap_or_default();
     if choice == "off" {
         return;
     }
     let hub = Arc::downgrade(hub);
     thread::Builder::new()
-        .name("dronesim-receiver".into())
+        .name("polot-receiver".into())
         .spawn(move || {
             crate::sched::make_responsive();
             while hub.strong_count() > 0 {
@@ -208,13 +208,13 @@ fn read(port: Port, hub: &Weak<InputHub>) {
     if !bridge(&port) {
         return;
     }
-    if std::env::var_os("DRONESIM_RECEIVER_BIND").is_some_and(|v| v != "0") {
+    if std::env::var_os("POLOT_RECEIVER_BIND").is_some_and(|v| v != "0") {
         // More than once: a single frame has been seen to go unheeded.
         for _ in 0..3 {
             port.write(&BIND);
             thread::sleep(Duration::from_millis(150));
         }
-        eprintln!("dronesim: receiver told to go into bind mode; now choose Bind on the radio");
+        eprintln!("polot: receiver told to go into bind mode; now choose Bind on the radio");
     }
     let mut parser = Parser::default();
     let mut buf = [0u8; 256];

@@ -28,6 +28,8 @@ const SETTLE := 40
 ## is the movie's frame `_frame - 1`.
 
 var _fade: ColorRect
+## A line of praise from the press, high on the screen.
+var _quote: Label
 var _time := ""
 
 
@@ -38,10 +40,15 @@ func shoot() -> void:
 	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_layer.add_child(_fade)
 	_layer.move_child(_fade, 0)
-	# The rig sets the scale of the words when it starts, before the window
-	# has its size: at 4K they came out half as large as meant. Set it again.
-	root.content_scale_factor = maxf(1.0, root.size.y / 1080.0)
+	# Words are laid out for a screen 1080 high at every size of picture, so
+	# that a small test render shows them as the 4K film will (the rig only
+	# scales them up, never down).
+	root.content_scale_factor = root.size.y / 1080.0
 	print("film: picture ", root.size, ", words scaled by ", root.content_scale_factor)
+	_quote = _label(40, Control.PRESET_CENTER_TOP, 70.0)
+	_quote.add_theme_constant_override("outline_size", 12)
+	_quote.add_theme_color_override("font_color", Color(1.0, 0.93, 0.70))
+	_quote.add_theme_constant_override("line_spacing", 6)
 	_caption.add_theme_font_size_override("font_size", 40)
 	_caption.add_theme_constant_override("outline_size", 12)
 	# The name stands over the city, not on it.
@@ -146,6 +153,7 @@ func _shot(shot: Dictionary) -> void:
 	var count := roundi(float(shot["secs"]) * FPS)
 	caption("")
 	title("")
+	_quote.text = ""
 	_fade.color.a = 0.0
 	_aim(_pose(shot, 0.0))
 	await _settle()
@@ -171,6 +179,15 @@ func _shot(shot: Dictionary) -> void:
 		_caption.modulate.a = clampf(edge / 20.0 - 0.3, 0.0, 1.0)
 		_title.text = big
 		_title.modulate.a = clampf((minf(i - 30.0, count - 20.0 - i)) / 40.0, 0.0, 1.0)
+		# The press: [from, to (parts of the shot), words, who said so].
+		var press: Array = shot.get("quote", [])
+		if press.is_empty():
+			_quote.text = ""
+		else:
+			var q0 := float(press[0]) * (count - 1)
+			var q1 := float(press[1]) * (count - 1)
+			_quote.text = "\u201c%s\u201d\n\u2014 %s" % [press[2], press[3]]
+			_quote.modulate.a = clampf(minf(i - q0, q1 - i) / 18.0, 0.0, 1.0)
 		var dark := 0.0
 		if fade_in > 0:
 			dark = maxf(dark, 1.0 - float(i) / fade_in)
@@ -193,6 +210,9 @@ func _still(name: String) -> void:
 func _sample(shot: Dictionary, samples: int) -> void:
 	for k in samples:
 		caption(_words(shot, float(k) / maxf(1.0, samples - 1.0)))
+		var press: Array = shot.get("quote", [])
+		_quote.text = "" if press.is_empty() else "\u201c%s\u201d\n\u2014 %s" % [press[2], press[3]]
+		_quote.modulate.a = 1.0
 		_aim(_pose(shot, float(k) / maxf(1.0, samples - 1.0)))
 		await _settle(14)
 		await _still("%s_%d" % [shot["name"], k])
@@ -255,49 +275,64 @@ static func sm(along: float, inward: float, y: float) -> Vector3:
 	return Vector3(-23.565 - 0.99866 * along + 0.05179 * inward, y, -454.389 + 0.05179 * along + 0.99866 * inward)
 
 
+## Every figure in the captions is quoted from the design brief
+## (godot/maps/citadel/design/DESIGN_BRIEF.md), as it gives it.
 func shots() -> Array:
 	return [
-		{"name": "title", "time": "morning", "secs": 5.5, "fov": 45.0, "title": "Cake Citadel City", "fade_in": 1.0,
-			"eyes": [Vector3(1500, 260, 520), Vector3(1000, 190, 330)],
+		{"name": "title", "time": "morning", "secs": 4.5, "fov": 45.0, "title": "Cake Citadel City", "fade_in": 1.0,
+			"cap": "Seven tiers, room for about 15,263 people",
+			"eyes": [Vector3(1500, 260, 520), Vector3(1050, 196, 350)],
 			"looks": [Vector3(0, 130, 0), Vector3(0, 125, 0)]},
-		{"name": "barbican", "secs": 5.0, "fov": 65.0, "cap": "The barbican and the main gate",
+		{"name": "barbican", "secs": 4.3, "fov": 65.0, "cap": "The barbican: the only way in to the main gate",
+			"quote": [0.12, 0.95, "Relatively safe from barbarian raids", "Druidstalker Monthly"],
 			"eyes": [Vector3(590, 12, 8), Vector3(535, 5, 1), Vector3(490, 4.5, 0), Vector3(452, 5, 0), Vector3(434, 8, -6)],
 			"looks": [Vector3(520, 6, 0), Vector3(490, 4.5, 0), Vector3(450, 5, 0), Vector3(415, 9, -30), Vector3(412, 12, -80)]},
-		{"name": "walk", "secs": 4.0, "fov": 60.0, "cap": "The outer wall: machicolations and the wall-walk",
+		{"name": "wall", "secs": 3.3, "fov": 60.0, "cap": "The outer wall, 10 m thick: machicolations, and a wall-walk at 28 m",
+			"quote": [0.1, 0.95, "Machicolations!!!", "Standard Deviant"],
 			"eyes": [at(16, 505, 20), at(20, 490, 34), at(24, 468, 33), at(27, 465, 31)],
 			"looks": [at(22, 470, 26), at(26, 468, 29), at(30, 465, 30), at(33, 465, 30)]},
-		{"name": "forge", "secs": 7.0, "fov": 70.0,
-			"caps": [[0.0, "A smithy against the outer wall"], [0.55, "Three galleries inside the wall, a water trough on the lowest sills"]],
-			"eyes": [sm(-12, 10, 3), sm(2, 9, 2.5), sm(4, 9, 7), sm(2, 14, 16), sm(0, 24, 22)],
-			"looks": [sm(4, 0, 2), sm(5, 0, 2), sm(4, -3, 8), sm(0, -5.6, 12.5), sm(0, -6, 15)]},
-		{"name": "gallery", "secs": 4.0, "fov": 70.0, "cap": "The lowest gallery: slits to the field, arches to the city",
-			"eyes": arc(94, 101, 464.3, 12.4, 12.4, 7),
-			"looks": arc(95.5, 102.5, 464.3, 12.2, 12.2, 7)},
-		{"name": "rise", "secs": 6.0, "fov": 60.0, "cap": "Gatehouses, aqueducts and water towers",
-			"eyes": [at(-52, 440, 22), at(-49.5, 437, 52), at(-41, 372, 97), at(-36, 352, 106)],
-			"looks": [at(-45, 400, 42), at(-45, 400, 44), at(-40, 333, 84), at(-30, 333, 90)]},
-		{"name": "cistern", "secs": 4.5, "fov": 70.0, "cap": "Cisterns under the squares",
-			"eyes": [cis(30, 40), cis(21, 37.5), cis(16.5, 35), cis(12, 31.8), cis(5, 30.6), cis(-3, 30.4)],
-			"looks": [cis(15, 33), cis(12, 31), cis(8, 30), cis(0, 30), cis(-9.5, 30), cis(-9.5, 30)]},
-		{"name": "sewer", "secs": 5.0, "fov": 75.0, "ease": 0.2,
-			"caps": [[0.0, "A barred inlet in the street"], [0.4, "Sewers under every main street"]],
-			"eyes": [at(6.9, 364, 40.5), at(7.45, 364, 37.5), at(7.66, 364, 34.5), at(7.66, 364, 27), at(7.66, 364, 23.6), at(7.85, 364, 22.9), at(8.6, 364, 22.85),
-				at(9.6, 364, 22.8), at(10.6, 364, 22.75), at(11.6, 364, 22.7), at(12.6, 364, 22.65)],
-			"looks": [at(7.7, 364, 35), at(7.72, 364, 30), at(7.74, 364, 26), at(7.8, 364, 21.5), at(8.3, 364, 21.6), at(9.2, 364, 22.3), at(10.2, 364, 22.6),
-				at(11.2, 364, 22.55), at(12.2, 364, 22.5), at(13.2, 364, 22.45), at(14.2, 364, 22.4)]},
-		{"name": "cavern", "secs": 3.5, "fov": 75.0, "cap": "The cavern where the sewers end",
-			"eyes": [Vector3(-670, -44, 6), Vector3(-620, -38, -6)],
-			"looks": [Vector3(-580, -30, 0), Vector3(-580, -28, 0)]},
-		{"name": "gate7", "secs": 5.5, "fov": 70.0, "cap": "The seventh gate: a tunnel up to the citadel",
+		{"name": "fall", "secs": 4.2, "fov": 60.0, "cap": "The source: a waterfall into a basin at the head of the saddle\n4 m wide at the top, 13 m at the foot",
+			"eyes": [Vector3(-690, 250, 40), Vector3(-712, 180, 30)],
+			"looks": [Vector3(-800, 270, 0), Vector3(-752, 157, 0)]},
+		{"name": "canal", "secs": 4.0, "fov": 60.0, "cap": "The canal: 6 m wide and 0.6 m deep, falling 1 in 200\non the order of 1 m3 a second, 283 times the city's need",
+			"eyes": [Vector3(-730, 164, 31), Vector3(-640, 163, 31), Vector3(-550, 163, 31), Vector3(-470, 170, 40)],
+			"looks": [Vector3(-500, 157, 31), Vector3(-420, 158, 28), Vector3(-300, 160, 20), Vector3(-100, 190, 0)]},
+		{"name": "ledges", "secs": 3.3, "fov": 60.0, "cap": "The hanging gardens: 44 planted ledges on the sunny south face\nabout 0.7 ha of vegetables and salad",
+			"eyes": [Vector3(-280, 165, 130), Vector3(-340, 148, 72)],
+			"looks": [Vector3(-400, 70, 42), Vector3(-425, 40, 41)]},
+		{"name": "glass", "secs": 3.3, "fov": 65.0, "cap": "On the shaded north face, the same 44 ledges under glass\nabout 0.7 ha: mushrooms, seedlings and winter greens",
+			"eyes": [Vector3(-445, 28, -58), Vector3(-415, 45, -62)],
+			"looks": [Vector3(-380, 60, -41), Vector3(-340, 75, -41)]},
+		{"name": "trough", "secs": 3.3, "fov": 60.0, "cap": "The high channel on tier 5's wall: a trough 1.8 m wide\nfalling 1 in 200 from 155.7 m to 152.8 m",
+			"eyes": arc(-134, -117, 214, 159, 159, 4),
+			"looks": arc(-122, -103, 207.4, 153.5, 153.3, 4)},
+		{"name": "healing", "secs": 3.8, "fov": 65.0, "cap": "The houses of healing on tier 6, and their garden\nlawn and trees, and herb beds for the healers",
+			"eyes": [Vector3(17, 205, 113), Vector3(-3, 201, 106)],
+			"looks": [Vector3(-50, 180, 120), Vector3(-60, 180, 118)]},
+		{"name": "aqueduct", "secs": 4.0, "fov": 60.0, "cap": "The south aqueduct on tier 3's wall: 142 arches of 5.2 m span\nwater towers above the fountains of tiers 2 and 3",
+			"eyes": [at(-50, 395, 80), at(-42, 372, 97), at(-34, 350, 106)],
+			"looks": [at(-42, 333, 86), at(-36, 333, 88), at(-26, 333, 90)]},
+		{"name": "cistern", "secs": 5.0, "fov": 70.0,
+			"caps": [[0.0, "The craft market square on tier 2"], [0.42, "Under it, a cistern: about 2,480 m3\n60 days at 10 litres a head for the 4,133 people of this tier"]],
+			"eyes": [cis(31, 41.5), cis(26, 39.6), cis(21, 37.5), cis(16.5, 35), cis(12, 31.8), cis(5, 30.6), cis(-3, 30.4)],
+			"looks": [cis(10, 35), cis(13, 33.5), cis(12, 31), cis(8, 30), cis(0, 30), cis(-9.5, 30), cis(-9.5, 30)]},
+		{"name": "gutter", "secs": 3.5, "fov": 60.0, "cap": "Street gutters fall 1 in 200 to a barred inlet every 48 m\nover a covered sewer in the rock",
+			"quote": [0.08, 0.96, "The cleanest city in Bottomearth,\nremember this new term - sewers!", "Popular Séance"],
+			"eyes": [at(4.2, 364, 37.3), at(7.1, 364, 36.6)],
+			"looks": [at(7.66, 364, 35.6), at(7.66, 364, 35.6)]},
+		{"name": "market", "secs": 5.4, "fov": 65.0,
+			"caps": [[0.0, "Tier 1's canal: a channel 0.8 m wide on a stone bench"], [0.36, "The great market square, just inside the gate"]],
+			"quote": [0.3, 0.97, "Never seen such big melons.\nThe markets and services of CCC are unmatched.", "Advancements in Staring at Things"],
+			"eyes": [at(11.6, 405, 4.5), at(12, 409, 9), at(12, 418, 18)],
+			"looks": [at(17, 402.3, 1.8), at(15.5, 410, 1), Vector3(420, 0, -112)]},
+		{"name": "galleries", "secs": 3.5, "fov": 70.0, "cap": "Three galleries inside the outer wall\na water trough on the lowest sills, filled at every tower",
+			"eyes": [sm(4, 9, 7), sm(2, 14, 16), sm(0, 24, 22)],
+			"looks": [sm(4, -3, 8), sm(0, -5.6, 12.5), sm(0, -6, 15)]},
+		{"name": "gate7", "secs": 4.4, "fov": 70.0, "cap": "The seventh gate: a tunnel up to the citadel and the white tower",
 			"eyes": [Vector3(112, 183.3, 0), Vector3(85, 198.5, 0), Vector3(56, 214.9, 0), Vector3(40, 218.5, 0)],
 			"looks": [Vector3(-15, 245, 0), Vector3(-15, 248, 0), Vector3(-15, 246, 0), Vector3(-15, 243, 0)]},
-		{"name": "tower", "secs": 4.0, "fov": 60.0, "cap": "The white tower and the fountain court",
-			"eyes": [Vector3(60, 222, 40), Vector3(70, 232, 0), Vector3(58, 240, -40)],
-			"looks": [Vector3(-5, 245, 0), Vector3(-5, 245, 0), Vector3(-5, 245, 0)]},
-		{"name": "country", "secs": 4.0, "fov": 60.0, "cap": "Stone bridges and villages in the townlands",
-			"eyes": [Vector3(1930, 22, -880), Vector3(1990, 16, -935), Vector3(2060, 24, -1000), Vector3(2150, 34, -1085)],
-			"looks": [Vector3(2012, 2, -969), Vector3(2100, 0, -1045), Vector3(2200, 0, -1130), Vector3(2282, 2, -1199)]},
-		{"name": "end", "time": "golden", "secs": 5.5, "fov": 45.0, "title": "Cake Citadel City", "fade_out": 1.2,
-			"eyes": [Vector3(600, 140, 560), Vector3(1050, 280, 980)],
+		{"name": "end", "time": "golden", "secs": 4.8, "fov": 45.0, "title": "Cake Citadel City", "fade_out": 1.2,
+			"cap": "305 m3 of water a day at 20 litres a head\na siege reserve of 9,158 m3 for 60 days at 10 litres a head",
+			"eyes": [Vector3(600, 140, 560), Vector3(1000, 265, 935)],
 			"looks": [Vector3(0, 110, 0), Vector3(0, 110, 0)]},
 	]

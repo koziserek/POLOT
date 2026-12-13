@@ -464,6 +464,7 @@ func _cistern_head(work: Dictionary) -> bool:
 		for hand: float in [-1.0, 1.0]:
 			# A lamp at the foot of each ramp.
 			things.box(frame * Vector3(hand * (float(hall["hall"]) - 0.4), -float(hall["deep"]) + 3.4, float(hall["half_wide"]) - 0.15), Vector3(0.3, 0, 0), Vector3(0, 0.4, 0), Vector3(0, 0, 0.3), LAMP, Soup.lamp(1.0))
+			_light(frame * Vector3(hand * (float(hall["hall"]) - 1.2), -float(hall["deep"]) + 3.4, float(hall["half_wide"]) - 1.0), 16.0, 2.0)
 	var out := Vector3(want.x, 0.0, want.z).normalized()
 	var along := Vector3.UP.cross(out)
 	var spot := Vector3.INF
@@ -765,6 +766,7 @@ func _seventh_gate() -> void:
 			var on_wall := p + Vector3(0.0, 2.7, hand * 4.9)
 			things.box(on_wall, Vector3(0.24, 0, 0), Vector3(0, 0.34, 0), Vector3(0, 0, 0.2), LAMP, Soup.lamp(1.0))
 			things.box(on_wall + Vector3(0.0, -0.24, hand * 0.05), Vector3(0.3, 0, 0), Vector3(0, 0.08, 0), Vector3(0, 0, 0.3), IRON)
+		_light(p + Vector3(0.0, 3.2, 0.0), 13.0, 1.8)
 	# The mouth in the court: the floor is open from x = 54.4 to where the
 	# tunnel's roof comes up through it.
 	var court := 6.0 * STEP
@@ -1088,6 +1090,21 @@ func _drawn_forge(holder: Node3D, forge: Transform3D) -> void:
 
 # --- Sewers and street drains ------------------------------------------------
 
+## Light for a place the sun does not reach: a lamp's glow that really
+## lights what is round it. No shadows, and not drawn from far off.
+func _light(at: Vector3, reach: float, strength := 1.6) -> void:
+	var lamp := OmniLight3D.new()
+	lamp.position = at
+	lamp.omni_range = reach
+	lamp.light_energy = strength
+	lamp.light_color = LAMP
+	lamp.shadow_enabled = false
+	lamp.distance_fade_enabled = true
+	lamp.distance_fade_begin = 140.0
+	lamp.distance_fade_length = 40.0
+	root.add_child(lamp)
+
+
 ## A barred inlet in the paving: a stone kerb and steel bars. `open` if
 ## there is a real shaft under it (then nothing dark is laid beneath).
 func _inlet(p: Vector3, wide: float, open: bool) -> void:
@@ -1172,6 +1189,7 @@ func _sewer(work: Dictionary) -> void:
 		var on_wall := Ramparts._p(bearing, radius + float(work["wide"]) * 0.5 - 0.12, float(floor_at.call(bearing)) + 2.3)
 		var out := Ramparts._p(bearing, 1.0, 0.0)
 		grates.box(on_wall, Vector3.UP.cross(out) * 0.26, Vector3(0, 0.34, 0), out * 0.2, LAMP, Soup.lamp(1.0))
+		_light(on_wall - out * 0.5, 14.0)
 	for bearing: float in work["inlets"]:
 		_inlet(Ramparts._p(bearing, radius, top), 1.4, true)
 	if work["link_turn"] != null:
@@ -1210,3 +1228,17 @@ func _sewer_main(work: Dictionary) -> void:
 	for k in 6:
 		var at := Vector3(-lerpf(float(work["cavern_from"]) + 20.0, float(work["cavern_to"]) - 20.0, k / 5.0), pool + 9.0, 21.0 if k % 2 == 0 else -21.0)
 		things.box(at, Vector3(0.4, 0, 0), Vector3(0, 0.5, 0), Vector3(0, 0, 0.4), LAMP, Soup.lamp(1.0))
+		_light(at - Vector3(0.0, 0.0, signf(at.z) * 2.0), 45.0, 2.6)
+	for k in 5:
+		_light(from.lerp(bend, (k + 0.5) / 5.0) + Vector3.UP * 2.4, 14.0)
+	# The cavern lies under the plain, and the plain casts no shadow: a
+	# sheet just under the ground, never seen, keeps the sun out of it (and
+	# out of the main) whatever the hour.
+	var lid := MeshInstance3D.new()
+	var sheet := BoxMesh.new()
+	sheet.size = Vector3(1500.0, 0.2, 1500.0)
+	lid.mesh = sheet
+	lid.position = Vector3(middle.x, -0.8, 0.0)
+	lid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	lid.add_to_group("no_collision")
+	root.add_child(lid)

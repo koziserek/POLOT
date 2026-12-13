@@ -11,7 +11,7 @@
 
 use std::f32::consts::TAU;
 
-use dronesim_core::DroneParams;
+use polot_core::DroneParams;
 
 /// Relative level of the blade-pass tone and its harmonics.
 const HARMONICS: [f32; 4] = [1.0, 0.55, 0.3, 0.15];

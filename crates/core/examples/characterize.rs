@@ -1,8 +1,8 @@
 //! Prints the headline performance numbers the current parameters produce:
-//! `cargo run --release -p dronesim-core --example characterize`
+//! `cargo run --release -p polot-core --example characterize`
 
-use dronesim_core::glam::{Quat, Vec3};
-use dronesim_core::{Controls, DroneParams, SensorNoise, Sim, State, Surroundings};
+use polot_core::glam::{Quat, Vec3};
+use polot_core::{Controls, DroneParams, SensorNoise, Sim, State, Surroundings};
 
 fn main() {
     let p = DroneParams::default();
@@ -19,7 +19,7 @@ fn main() {
         let mut t63 = None;
         let target = p.steady_rotor_speed(signal, p.open_circuit_voltage(0.0));
         for i in 0..(seconds * 1000.0) as u32 {
-            s.integrate(&p, [signal; dronesim_core::MAX_ROTORS], [0.0; 4], &Surroundings::default(), 0.001);
+            s.integrate(&p, [signal; polot_core::MAX_ROTORS], [0.0; 4], &Surroundings::default(), 0.001);
             (s.velocity, s.position, s.angular_velocity, s.rotation) =
                 (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY);
             if t63.is_none() && s.rotor_speed[0] > 0.63 * target {

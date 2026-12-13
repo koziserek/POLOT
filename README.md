@@ -1,4 +1,4 @@
-# droneSim
+# POLOT
 
 FPV drone simulator with a Rust core and a Godot 4 front end, built around a
 low-latency control loop and real Betaflight firmware.
@@ -52,7 +52,7 @@ The default parameters describe a generic 5" quad on 6S and are estimates, not
 fitted to a real aircraft. To see what they add up to:
 
 ```sh
-cargo run --release -p dronesim-core --example characterize
+cargo run --release -p polot-core --example characterize
 ```
 
 ## Loop timing and real-time priority
@@ -394,7 +394,7 @@ lamps, and gives the drone something to hit. The packs collide with their
 full meshes, millions of triangles; each collision shape is coarsened to
 suit its size (`Drone.simplify_faces`), grass and flowers are left out,
 trees keep a post for a trunk, and small things become boxes. The result is
-saved beside the level as `dronesim_colliders.bin`. Spawn points are found
+saved beside the level as `polot_colliders.bin`. Spawn points are found
 on open, level ground near the middle of the scenery. Start one directly
 with `--map=res://fab_assets/<pack>/L_<level>.tscn`.
 
@@ -465,7 +465,7 @@ takes effect in the in-process build.
 Betaflight keeps its settings in `eeprom.bin` under Godot's user data folder
 (`betaflight/`). While either Betaflight option is running, Betaflight
 Configurator can connect to `tcp://127.0.0.1:5761` to change rates, PIDs and
-modes. On first run dronesim sets up arming on AUX1 and nothing else, so you
+modes. On first run POLOT sets up arming on AUX1 and nothing else, so you
 fly Betaflight's defaults.
 
 Betaflight needs about six seconds after starting before it will arm.
@@ -480,7 +480,7 @@ scripts/build-ardupilot.sh    # ArduCopter 4.7.3, and ArduPlane from the same so
 scripts/build-px4.sh          # PX4 1.18.0
 ```
 
-dronesim plays the simulator to them: ArduPilot through its JSON interface
+POLOT plays the simulator to them: ArduPilot through its JSON interface
 for outside simulators, PX4 through its MAVLink simulator link. Both take
 their clock from the sim, so they run exactly in step with it. They get a
 gyro, accelerometer, compass, barometer and GPS (the map's origin is put near
@@ -491,7 +491,7 @@ switch, no failsafes that take the sticks away, the frame type that matches
 the airframe (PX4 is given the rotors' positions outright), and rate gains
 worked out for it from the ones that fly the racer cleanly; their stock tunes
 shake an airframe that small and strong. ArduPilot's settings are written to
-`dronesim.parm` in a folder for each airframe under Godot's user data
+`polot.parm` in a folder for each airframe under Godot's user data
 (`ardupilot/<name>/`) on first run and can be edited there; PX4's are given
 on every start (`settings_for` in `crates/runtime/src/px4.rs`).
 
@@ -525,8 +525,8 @@ Godot 4.6 or newer, the standard build (not .NET). Checked with Rust 1.99 and
 Godot 4.7.2 on Linux.
 
 ```sh
-git clone https://github.com/koziserek/droneSim.git
-cd droneSim
+git clone https://github.com/koziserek/POLOT.git
+cd POLOT
 
 # Build the flight core and the Godot extension
 cargo build
@@ -593,15 +593,15 @@ the radio link's packet rate, channel 5 to arm. When the link is lost for
   to the radio, and the radio has to be on with that model chosen, sending
   by radio and not as a USB joystick.
 - A receiver that has never been bound to the radio: start once with
-  `DRONESIM_RECEIVER_BIND=1`. The sim then tells the receiver to go into
+  `POLOT_RECEIVER_BIND=1`. The sim then tells the receiver to go into
   bind mode (an ExpressLRS receiver blinks twice, pauses, and so on); choose
   Bind in the radio's ExpressLRS script. It is remembered from then on.
 - An ExpressLRS receiver that finds no radio within a minute of power-up
   goes into its Wi-Fi mode (its LED blinks fast) and is then deaf to the
   bridge and to the bind command. Switch the radio on first, or unplug the
   board and plug it in again.
-- `DRONESIM_RECEIVER=off` leaves every board alone;
-  `DRONESIM_RECEIVER=/dev/ttyACM1` names the port.
+- `POLOT_RECEIVER=off` leaves every board alone;
+  `POLOT_RECEIVER=/dev/ttyACM1` names the port.
 
 The HUD names it "radio receiver over USB bridge" with the link quality.
 
@@ -638,7 +638,7 @@ hide the flight readout, the race readout and the settings lines, Y goes through
 ## Radio
 
 Music of your own while you fly. Make a folder `Music` beside `run.sh` (it is
-git-ignored), or point `DRONESIM_MUSIC` at one; without either `~/Music` is
+git-ignored), or point `POLOT_MUSIC` at one; without either `~/Music` is
 used. Every folder in it is a station, named after the folder, holding MP3,
 Ogg Vorbis or WAV files (folders inside it count as part of it); songs lying
 loose in `Music` make one more station.
@@ -699,18 +699,18 @@ keep flying or it falls for ever. `R` brings it back.
 
 ```sh
 cargo test                                            # flight model
-cargo test -p dronesim-runtime -- --ignored           # everything below
-cargo test -p dronesim-runtime --test virtual_pad -- --ignored   # stick input, needs /dev/uinput
-cargo test -p dronesim-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
-cargo test -p dronesim-runtime --test autopilots -- --ignored --test-threads=1   # every airframe on ArduPilot and PX4; needs scripts/build-ardupilot.sh, build-px4.sh
-cargo run --release -p dronesim-runtime --example monitor        # loop timing and stick readout
+cargo test -p polot-runtime -- --ignored           # everything below
+cargo test -p polot-runtime --test virtual_pad -- --ignored   # stick input, needs /dev/uinput
+cargo test -p polot-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
+cargo test -p polot-runtime --test autopilots -- --ignored --test-threads=1   # every airframe on ArduPilot and PX4; needs scripts/build-ardupilot.sh, build-px4.sh
+cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 ```
 
 ## Licensing note
 
 Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` is a modification
 of Betaflight and is under the same licence. Loading the in-process library
-makes Betaflight part of the running program, so a build of dronesim
+makes Betaflight part of the running program, so a build of POLOT
 distributed together with it has to be GPL-3.0 compatible.
 ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as separate
-programs that dronesim only talks to.
+programs that POLOT only talks to.

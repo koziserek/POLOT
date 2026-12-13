@@ -1,14 +1,14 @@
 //! End-to-end input test with a virtual gamepad. Needs write access to
-//! /dev/uinput, so it is opt-in: `cargo test -p dronesim-runtime -- --ignored`
+//! /dev/uinput, so it is opt-in: `cargo test -p polot-runtime -- --ignored`
 #![cfg(target_os = "linux")]
 
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use dronesim_core::glam::Vec3;
-use dronesim_core::Sim;
-use dronesim_runtime::{spawn_device_reader, InputHub, Runtime};
+use polot_core::glam::Vec3;
+use polot_core::Sim;
+use polot_runtime::{spawn_device_reader, InputHub, Runtime};
 use evdev::uinput::VirtualDevice;
 use evdev::{
     AbsInfo, AbsoluteAxisCode as Abs, AttributeSet, EventType, InputEvent, KeyCode, UinputAbsSetup,
@@ -30,7 +30,7 @@ fn gamepad_arms_and_flies() {
     keys.insert(KeyCode::BTN_EAST);
     let mut builder = VirtualDevice::builder()
         .unwrap()
-        .name("dronesim test pad")
+        .name("polot test pad")
         .with_keys(&keys)
         .unwrap();
     for code in [Abs::ABS_X, Abs::ABS_Y, Abs::ABS_RX, Abs::ABS_RY] {
@@ -48,7 +48,7 @@ fn gamepad_arms_and_flies() {
         assert!(Instant::now() < until, "virtual pad was never picked up");
         sleep(Duration::from_millis(50));
     }
-    assert_eq!(hub.device().as_deref(), Some("dronesim test pad"));
+    assert_eq!(hub.device().as_deref(), Some("polot test pad"));
 
     // Centred left stick is 50 % throttle: the arm switch must not arm yet.
     pad.emit(&[key(KeyCode::BTN_SOUTH, 1), key(KeyCode::BTN_SOUTH, 0)])
