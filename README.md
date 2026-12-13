@@ -81,8 +81,8 @@ Elsewhere add `yourname - rtprio 20` to `/etc/security/limits.conf`.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are five (`crates/core/src/airframe.rs`), picked on
-the start screen or with `-- --drone=<name>`:
+motors and battery. There are five, and a plane (`crates/core/src/airframe.rs`),
+picked on the start screen or with `-- --drone=<name>`:
 
 | Name | What | Weight | Thrust to weight |
 | --- | --- | --- | --- |
@@ -91,6 +91,7 @@ the start screen or with `-- --drone=<name>`:
 | `hexa` | hexacopter, 10" props, 4S | 2.8 kg | 2.6 |
 | `x8` | coaxial quad, eight 15" rotors on four arms | 14 kg | 3.0 |
 | `x12` | coaxial hexa ("6x2"), twelve 15" rotors on six arms | 24 kg | 2.7 |
+| `plane` | 1.5 m high-wing trainer on three wheels, 10" prop, 3S | 1.8 kg | 0.9 |
 
 All are estimates of typical builds, as the racer is. The built-in controller,
 ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
@@ -98,6 +99,29 @@ by how much less hard an airframe's rotors can turn it and how much more
 slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
 is set up for the racer only. Spawn points, the drawn model, the on-board
 camera and the prop sound follow the airframe.
+
+### The plane
+
+A plane's wing, tail and fuselage are flat panels (`Panel`), eight of them
+here. Each makes lift and drag from the air it meets where it sits, the
+turning of the airframe and the propeller's wash included: lift in
+proportion to the angle of attack up to the stall, a flat plate broadside to
+the air beyond it. Roll and pitch damping, the dihedral's effect, adverse yaw,
+the stall and a dropped wing come out of that by themselves. Ailerons,
+elevator and rudder change the angle of attack of the panels they are on. The
+propeller is the multirotors' rotor model pointing forward, so thrust falls
+off with airspeed. The wheels roll fore and aft and grip sideways.
+
+It cruises level at about 14 m/s on two-thirds throttle, glides at about 12
+to 1 with the motor off, and leaves the ground after some 20 m. Where there is no room for that, `T` sends it off a catapult: 0.4 s
+up a short ramp, leaving it at 16 m/s, which its sensors feel like any other
+part of the flight. Give it throttle first.
+
+The built-in controller, ArduPilot (as ArduPlane, built by the same script)
+and PX4 fly it by rates: the sticks ask for a rate of roll and of pitch, the
+throttle is the motor's and the rudder is the pilot's. The firmwares are on
+their stock plane gains and get an airspeed reading. Race tracks and spawn
+points are laid out for multirotors; a plane needs open ground.
 
 ## Collisions
 
@@ -327,7 +351,7 @@ Each needs its own one-off build, which downloads about 1 GB and takes some
 minutes (on NixOS the scripts fetch their tools themselves):
 
 ```sh
-scripts/build-ardupilot.sh    # ArduCopter 4.7.3
+scripts/build-ardupilot.sh    # ArduCopter 4.7.3, and ArduPlane from the same source
 scripts/build-px4.sh          # PX4 1.18.0
 ```
 
@@ -432,6 +456,7 @@ only the keyboard works for now.
 | Pitch / roll | right stick | channels 2 / 1 | arrow keys |
 | Arm | A toggles | channel 5 high, or the radio's first button | Space toggles |
 | Reset | B | R key | R |
+| Catapult (plane) | T key | T key | T |
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.

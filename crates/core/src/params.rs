@@ -8,6 +8,45 @@ pub const MAX_ROTORS: usize = 12;
 /// the airframe's last rotor are zero.
 pub type PerRotor = [f32; MAX_ROTORS];
 
+/// The most control surface channels an airframe can have.
+pub const MAX_SURFACES: usize = 4;
+/// Control surface channels, each -1..1: [`AILERON`] (positive rolls right),
+/// [`ELEVATOR`] (positive pitches the nose up), [`RUDDER`] (positive swings
+/// the nose right) and a spare.
+pub type Surfaces = [f32; MAX_SURFACES];
+pub const AILERON: usize = 0;
+pub const ELEVATOR: usize = 1;
+pub const RUDDER: usize = 2;
+
+/// One flat piece of wing, tail or fuselage. The air's force on it is worked
+/// out from the air it meets there, so a wing in pieces rolls, damps, stalls
+/// and drops a tip by itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Panel {
+    /// Where its lift acts (a quarter of the chord back from the leading
+    /// edge), relative to the centre of mass, body frame, m.
+    pub position: Vec3,
+    /// Unit vector its lift points along when the air meets it from below:
+    /// up for a wing, sideways for a fin. Its chord lies along body Z.
+    pub normal: Vec3,
+    /// Area, m².
+    pub area: f32,
+    /// Aspect ratio of the whole surface it is a piece of (span² / area).
+    pub aspect: f32,
+    /// Angle of attack it makes lift at when the body flies level, rad:
+    /// how it is set on the fuselage plus what its camber is worth.
+    pub incidence: f32,
+    /// Angle of attack at which it stalls, rad.
+    pub stall: f32,
+    /// Drag coefficient at zero lift.
+    pub drag: f32,
+    /// The control surface on it, if any: its channel, and the change in
+    /// angle of attack full deflection is worth, rad (signed).
+    pub control: Option<(usize, f32)>,
+    /// How much of the propeller's wash blows over it, 0..1.
+    pub wash: f32,
+}
+
 /// One motor/propeller on the airframe.
 #[derive(Clone, Copy, Debug)]
 pub struct MotorMount {
@@ -20,6 +59,9 @@ pub struct MotorMount {
     /// one for the lower rotor of a coaxial pair, working in the wash of
     /// the one above.
     pub efficiency: f32,
+    /// Unit vector its thrust points along, body frame: up on a
+    /// multirotor, forward on a plane.
+    pub axis: Vec3,
 }
 
 /// Physical description of a multirotor. Defaults model a typical 5" quad on
@@ -37,6 +79,8 @@ pub struct DroneParams {
     /// The rotors, at most [`MAX_ROTORS`]. A quad's are in Betaflight's
     /// order: rear-right, front-right, rear-left, front-left.
     pub motors: Vec<MotorMount>,
+    /// Wing, tail and fuselage, on a plane; none on a multirotor.
+    pub panels: Vec<Panel>,
     /// Drag area (Cd·A) of the frame seen along each body axis, m².
     pub drag_area: Vec3,
     /// Rotational drag, N·m per rad/s.
@@ -103,6 +147,9 @@ pub struct DroneParams {
     /// centred on these body-frame points: its feet, its body, and on the
     /// big airframes its rotors.
     pub contact_points: Vec<Vec3>,
+    /// How many of them, from the first, are wheels: they roll freely fore
+    /// and aft and grip sideways.
+    pub wheels: usize,
     /// Radius of each contact sphere, m.
     pub collision_radius: f32,
     /// Fraction of impact speed kept after bouncing off something.
@@ -124,23 +171,28 @@ impl Default for DroneParams {
                     position: Vec3::new(a, h, a),
                     reaction: 1.0,
                     efficiency: 1.0,
+                    axis: Vec3::Y,
                 },
                 MotorMount {
                     position: Vec3::new(a, h, -a),
                     reaction: -1.0,
                     efficiency: 1.0,
+                    axis: Vec3::Y,
                 },
                 MotorMount {
                     position: Vec3::new(-a, h, a),
                     reaction: -1.0,
                     efficiency: 1.0,
+                    axis: Vec3::Y,
                 },
                 MotorMount {
                     position: Vec3::new(-a, h, -a),
                     reaction: 1.0,
                     efficiency: 1.0,
+                    axis: Vec3::Y,
                 },
             ],
+            panels: Vec::new(),
             drag_area: Vec3::new(0.010, 0.015, 0.008),
             angular_drag: 0.0005,
 
@@ -178,6 +230,7 @@ impl Default for DroneParams {
                 Vec3::new(-a, -0.01, -a),
                 Vec3::new(0.0, 0.01, 0.0),
             ],
+            wheels: 0,
             collision_radius: 0.05,
             restitution: 0.25,
             friction: 0.6,
@@ -250,6 +303,11 @@ impl DroneParams {
             }
         }
         0.5 * (lo + hi)
+    }
+
+    /// Whether it flies on a wing.
+    pub fn is_plane(&self) -> bool {
+        !self.panels.is_empty()
     }
 
     /// How many rotors the airframe has.

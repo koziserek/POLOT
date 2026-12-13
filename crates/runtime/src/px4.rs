@@ -20,7 +20,10 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use dronesim_core::{DroneParams, FcInput, FcLinkStats, FlightController, PerRotor, MAX_ROTORS};
+use dronesim_core::{
+    DroneParams, FcInput, FcLinkStats, FlightController, Outputs, PerRotor, Surfaces, AILERON,
+    ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
+};
 
 use crate::betaflight::die_with_parent;
 use crate::frames::{geodetic, magnetometer, ned, pressure_at};
@@ -88,12 +91,39 @@ const RACER_YAW_GAIN: f32 = 0.8;
 /// turn, its rates, and the racer's gains scaled by how much less hard its
 /// rotors can turn it and how much more slowly they answer.
 pub fn settings_for(p: &DroneParams) -> Vec<(String, String)> {
-    let racer = DroneParams::default();
-    let weaker = racer.authority() / p.authority();
-    let quicker = (racer.motor_lag() / p.motor_lag()).min(1.0);
     let mut out: Vec<(String, String)> =
         PARAMS.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
     let mut set = |name: String, value: f32| out.push((name, value.to_string()));
+    if p.is_plane() {
+        // A plane, on top of PX4's own simulated one: the motor on output
+        // 1, then one servo each for ailerons, elevator and rudder, a
+        // positive signal rolling right, raising the nose, swinging it right.
+        set("CA_AIRFRAME".into(), 1.0);
+        set("CA_ROTOR_COUNT".into(), 1.0);
+        set("CA_SV_CS_COUNT".into(), 3.0);
+        for (i, (kind, torque)) in [(2.0, "TRQ_R"), (3.0, "TRQ_P"), (4.0, "TRQ_Y")].into_iter().enumerate() {
+            set(format!("CA_SV_CS{i}_TYPE"), kind);
+            for other in ["TRQ_R", "TRQ_P", "TRQ_Y"] {
+                set(format!("CA_SV_CS{i}_{other}"), if other == torque { 1.0 } else { 0.0 });
+            }
+        }
+        for (output, function) in [101.0, 201.0, 202.0, 203.0, 0.0, 0.0, 0.0, 0.0, 0.0].into_iter().enumerate() {
+            set(format!("PWM_MAIN_FUNC{}", output + 1), function);
+        }
+        set("PWM_MAIN_REV".into(), 0.0);
+        // Acro: the sticks ask for rates.
+        set("FW_ACRO_X_MAX".into(), p.max_rate);
+        set("FW_ACRO_Y_MAX".into(), 0.5 * p.max_rate);
+        set("FW_ACRO_Z_MAX".into(), 45.0);
+        set("FW_AIRSPD_STALL".into(), 8.0);
+        set("FW_AIRSPD_MIN".into(), 10.0);
+        set("FW_AIRSPD_TRIM".into(), 15.0);
+        set("FW_AIRSPD_MAX".into(), 24.0);
+        return out;
+    }
+    let racer = DroneParams::default();
+    let weaker = racer.authority() / p.authority();
+    let quicker = (racer.motor_lag() / p.motor_lag()).min(1.0);
 
     // The airframe, in PX4's body axes (forward, right, down), with the
     // rotors in our own order on outputs 1 and up.
@@ -141,6 +171,9 @@ pub struct Px4Sitl {
     /// Last motor signals received, 0..1, in our order.
     motors: PerRotor,
     rotors: usize,
+    /// Control surface positions, on a plane.
+    surfaces: Surfaces,
+    plane: bool,
     /// Our own clock for the firmware: sim time starts again on a reset.
     time: f64,
     steps: u64,
@@ -177,7 +210,7 @@ impl Px4Sitl {
             .args(["-s", "etc/init.d-posix/rcS"])
             .arg("-w")
             .arg(&workdir)
-            .env("PX4_SIM_MODEL", "none_iris")
+            .env("PX4_SIM_MODEL", if config.params.is_plane() { "gazebo-classic_plane" } else { "none_iris" })
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -194,6 +227,8 @@ impl Px4Sitl {
             pending: Vec::with_capacity(4096),
             motors: [0.0; MAX_ROTORS],
             rotors: config.params.rotors(),
+            surfaces: [0.0; MAX_SURFACES],
+            plane: config.params.is_plane(),
             time: 1.0,
             steps: 0,
             sequence: 0,
@@ -243,6 +278,12 @@ impl Px4Sitl {
                     let signal = control(i);
                     *motor = if signal.is_finite() { signal.clamp(0.0, 1.0) } else { 0.0 };
                 }
+                if self.plane {
+                    for (surface, output) in [(AILERON, 1), (ELEVATOR, 2), (RUDDER, 3)] {
+                        let signal = control(output);
+                        self.surfaces[surface] = if signal.is_finite() { signal.clamp(-1.0, 1.0) } else { 0.0 };
+                    }
+                }
                 got = true;
             }
             at = next;
@@ -274,14 +315,18 @@ impl Px4Sitl {
         for value in values.iter().flatten() {
             p.extend_from_slice(&value.to_le_bytes());
         }
-        // Pressure in hectopascal, none across a pitot tube, the height the
-        // pressure stands for, and the air's temperature.
-        for value in [(pressure_at(altitude) / 100.0) as f32, 0.0, altitude as f32, 25.0] {
+        // Pressure in hectopascal, the pressure across a pitot tube at this
+        // airspeed, the height the pressure stands for, and the air's
+        // temperature.
+        let pitot = 0.5 * 1.225 * input.airspeed.max(0.0).powi(2) / 100.0;
+        for value in [(pressure_at(altitude) / 100.0) as f32, pitot, altitude as f32, 25.0] {
             p.extend_from_slice(&value.to_le_bytes());
         }
         // Which of them are fresh: accelerometer and gyro always, compass
-        // and barometer (pressure, its height, temperature) now and then.
-        let fresh: u32 = if slow { 0b1_1011_1111_1111 } else { 0b11_1111 };
+        // and barometer (pressure, its height, temperature) now and then,
+        // and on a plane the pitot tube with them.
+        let pitot_too = if self.plane { 0b100_0000_0000 } else { 0 };
+        let fresh: u32 = if slow { 0b1_1011_1111_1111 | pitot_too } else { 0b11_1111 };
         p.extend_from_slice(&fresh.to_le_bytes());
         p.push(0);
         self.send(HIL_SENSOR, 108, &p);
@@ -325,7 +370,7 @@ impl Px4Sitl {
 }
 
 impl FlightController for Px4Sitl {
-    fn step(&mut self, input: &FcInput) -> PerRotor {
+    fn step(&mut self, input: &FcInput) -> Outputs {
         self.time += input.dt as f64;
         self.steps += 1;
         if self.link_to.is_none() {
@@ -343,7 +388,7 @@ impl FlightController for Px4Sitl {
             }
         }
         self.send_sensors(input);
-        self.motors
+        Outputs { motors: self.motors, surfaces: self.surfaces }
     }
 
     fn reset(&mut self) {

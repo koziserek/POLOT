@@ -213,9 +213,11 @@ fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> Pe
         imu,
         state,
         on_ground: false,
+        airspeed: 0.0,
         time: 0.0,
         dt: Sim::DT,
     })
+    .motors
 }
 
 /// Hold the quad still at a known tilt and check the firmware's own attitude

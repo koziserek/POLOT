@@ -22,6 +22,8 @@ var _layout: PackedVector4Array = []
 var _meshes: Array[MeshInstance3D] = []
 ## Where the helpers below put what they make.
 var _into: Node3D = self
+## The plane's control surfaces: left aileron, right aileron, elevator, rudder.
+var _hinges: Array[Node3D] = []
 var _blur_speed := BLUR_SPEED
 ## Where a camera in the nose looks out from, and how far it is tilted up.
 var camera_at := Vector3(0.0, 0.03, -0.04)
@@ -103,18 +105,31 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> voi
 	_into = self
 
 	# Motors and props.
+	_rotors(layout, prop_radius, big, blades, metal, false)
+
+
+## A motor with its prop for each rotor of `layout`. A plane's points along
+## the nose; the others' point up.
+func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades: int, metal: Material, forward: bool) -> void:
 	for i in layout.size():
 		var at := Vector3(layout[i].x, layout[i].y, layout[i].z)
 		var front := at.z < 0.0
+		# What turns with the prop's axis: up, or along the nose.
+		var mount := Node3D.new()
+		mount.position = at
+		if forward:
+			mount.rotation_degrees.x = -90.0
+		add_child(mount)
+		_into = mount
 		# The motor under its prop; over it on the lower rotor of a pair.
-		var side := 1.0 if at.y < 0.0 else -1.0
-		_cylinder(0.0135 * big, 0.016 * big, at + Vector3(0.0, 0.011 * big * side, 0.0), metal)
-		_cylinder(0.0045 * big, 0.008 * big, at + Vector3(0.0, -0.001 * big * side, 0.0), metal)
+		var side := 1.0 if at.y < 0.0 and not forward else -1.0
+		_cylinder(0.0135 * big, 0.016 * big, Vector3(0.0, 0.011 * big * side, 0.0), metal)
+		_cylinder(0.0045 * big, 0.008 * big, Vector3(0.0, -0.001 * big * side, 0.0), metal)
 		var colour := Color(1.0, 0.42, 0.05) if front else Color(0.12, 0.12, 0.13)
 
 		var prop := Node3D.new()
-		prop.position = at
-		add_child(prop)
+		mount.add_child(prop)
+
 		var blade_mat := _mat(colour, 0.5, 0.0)
 		blade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		# Blades are pitched against the way they turn.
@@ -141,14 +156,86 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> voi
 		disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		disc_mat.roughness = 0.6
-		var disc := _cylinder(prop_radius, 0.0015, at, disc_mat)
+		var disc := _cylinder(prop_radius, 0.0015, Vector3.ZERO, disc_mat)
 		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_meshes.erase(disc)
 		_discs.append(disc_mat)
 		_disc_nodes.append(disc)
+	_into = self
 	_turns.resize(layout.size())
 	_turns.fill(0.0)
 	_layout = layout
+
+
+## The plane: a high-wing trainer on three wheels, drawn to the measures of
+## `plane()` in crates/core/src/airframe.rs. Its control surfaces move, see
+## `set_surfaces`.
+func setup_plane(layout: PackedVector4Array, prop_radius: float) -> void:
+	var foam := _mat(Color(0.92, 0.92, 0.90), 0.7, 0.0)
+	var trim := _mat(Color(0.85, 0.20, 0.10), 0.6, 0.0)
+	var dark := _mat(Color(0.06, 0.06, 0.07), 0.6, 0.2)
+	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
+	size = 0.75 / RACER_REACH
+	_blur_speed = BLUR_SPEED / sqrt(2.0)
+	camera_at = Vector3(0.0, 0.17, -0.02)
+	camera_tilt = 0.0
+
+	# Fuselage: a body, a tail boom, a canopy.
+	_box(Vector3(0.10, 0.11, 0.62), Vector3(0.0, 0.0, 0.0), foam)
+	_box(Vector3(0.06, 0.06, 0.55), Vector3(0.0, 0.01, 0.56), foam)
+	_box(Vector3(0.08, 0.05, 0.18), Vector3(0.0, 0.075, -0.12), dark)
+	_box(Vector3(0.102, 0.03, 0.20), Vector3(0.0, 0.0, -0.20), trim)
+	# The wing in two halves with their dihedral; the ailerons on hinges
+	# along the outer half of the trailing edge.
+	for side in [-1.0, 1.0]:
+		var half := Node3D.new()
+		half.position = Vector3(0.0, 0.07, 0.0)
+		half.rotation_degrees.z = 4.0 * side
+		add_child(half)
+		_into = half
+		_box(Vector3(0.75, 0.022, 0.17), Vector3(0.375 * side, 0.0, -0.02), foam)
+		_box(Vector3(0.75, 0.023, 0.03), Vector3(0.375 * side, 0.0, -0.09), trim)
+		_box(Vector3(0.37, 0.022, 0.05), Vector3(0.185 * side, 0.0, 0.09), foam)
+		_hinges.append(_hinge(half, Vector3(0.56 * side, 0.0, 0.065), Vector3(0.36, 0.014, 0.05), trim, Vector3(side, 0.0, 0.0)))
+		_into = self
+	# Tailplane with the elevator, fin with the rudder.
+	_box(Vector3(0.46, 0.012, 0.08), Vector3(0.0, 0.02, 0.76), foam)
+	_hinges.append(_hinge(self, Vector3(0.0, 0.02, 0.80), Vector3(0.46, 0.010, 0.06), trim, Vector3(1.0, 0.0, 0.0)))
+	_box(Vector3(0.012, 0.19, 0.09), Vector3(0.0, 0.13, 0.76), foam)
+	_hinges.append(_hinge(self, Vector3(0.0, 0.13, 0.805), Vector3(0.010, 0.19, 0.06), trim, Vector3(0.0, 1.0, 0.0)))
+	# Three wheels on their legs.
+	for wheel in [Vector3(0.0, -0.16, -0.26), Vector3(-0.16, -0.16, 0.06), Vector3(0.16, -0.16, 0.06)]:
+		var tyre := _cylinder(0.03, 0.016, wheel, dark)
+		tyre.rotation_degrees.z = 90.0
+		var leg := _cylinder(0.004, 0.13, Vector3(wheel.x * 0.7, -0.10, wheel.z), metal)
+		leg.rotation.z = atan2(wheel.x * 0.3, 0.13)
+	_rotors(layout, prop_radius, 2.0, 2, metal, true)
+
+
+## A control surface: a flat piece hanging behind its hinge line at `at`,
+## which turns about `axis`.
+func _hinge(parent: Node3D, at: Vector3, piece: Vector3, mat: Material, axis: Vector3) -> Node3D:
+	var hinge := Node3D.new()
+	hinge.position = at
+	hinge.set_meta("axis", axis)
+	parent.add_child(hinge)
+	_into = hinge
+	_box(piece, Vector3(0.0, 0.0, 0.5 * piece.z), mat)
+	_into = self
+	return hinge
+
+
+## Move the plane's control surfaces: `surfaces` is `Drone.get_surfaces()`.
+func set_surfaces(surfaces: PackedFloat32Array) -> void:
+	if _hinges.size() < 4:
+		return
+	# Left aileron, right aileron, elevator, rudder; full throw is 25 degrees.
+	# Rolling right raises the right aileron's trailing edge; a raised nose
+	# wants the elevator's raised; the rudder's swings right.
+	var throws := [-surfaces[0], -surfaces[0], -surfaces[1], surfaces[2]]
+	for i in 4:
+		var axis: Vector3 = _hinges[i].get_meta("axis")
+		_hinges[i].basis = Basis(axis.normalized(), deg_to_rad(25.0) * throws[i])
 
 
 ## Turn the props by `delta` seconds at `speeds` (rad/s per rotor).

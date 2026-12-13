@@ -208,7 +208,7 @@ impl Drone {
         }
         self.start(None);
         Some(GString::from(
-            "Betaflight here flies the 5-inch racer only: pick ArduPilot or PX4 for this airframe",
+            "Betaflight here flies the 5-inch racer only: pick the built-in controller, ArduPilot or PX4 for this airframe",
         ))
     }
 
@@ -392,7 +392,8 @@ impl Drone {
         best
     }
 
-    /// Which airframe to fly: "racer", "heavy", "hexa", "x8" or "x12". Best
+    /// Which airframe to fly: "racer", "heavy", "hexa", "x8", "x12" or
+    /// "plane". Best
     /// called before the node enters the tree; later it restarts the flight
     /// on the built-in controller. False if there is no such airframe.
     #[func]
@@ -505,6 +506,29 @@ impl Drone {
     #[func]
     fn set_sticks(&self, throttle: f32, roll: f32, pitch: f32, yaw: f32) {
         self.hub.set_sticks(throttle, roll, pitch, yaw);
+    }
+
+    /// Send a plane standing on the ground into the air as a catapult
+    /// would: for where there is no room to take off. Nothing happens to a
+    /// multirotor or in flight.
+    #[func]
+    fn launch(&self) {
+        self.hub.request_launch();
+    }
+
+    /// Whether the airframe flies on a wing.
+    #[func]
+    fn is_plane(&self) -> bool {
+        self.params.is_plane()
+    }
+
+    /// Where the control surfaces are, each -1..1: aileron (positive rolls
+    /// right), elevator (positive raises the nose), rudder (positive swings
+    /// the nose right), and a spare.
+    #[func]
+    fn get_surfaces(&self) -> PackedFloat32Array {
+        let s = self.last.map_or([0.0; 4], |s| s.surface_commands);
+        PackedFloat32Array::from(&s[..])
     }
 
     /// Flip the arm switch. The quad arms once throttle is below 10 %.

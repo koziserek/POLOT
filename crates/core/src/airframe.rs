@@ -2,7 +2,7 @@
 
 use glam::Vec3;
 
-use crate::params::{DroneParams, MotorMount};
+use crate::params::{DroneParams, MotorMount, Panel, AILERON, ELEVATOR, RUDDER};
 
 /// Thrust the lower rotor of a coaxial pair keeps, working in the wash of
 /// the upper one.
@@ -20,6 +20,9 @@ pub enum Airframe {
     X8,
     /// Twelve 15" rotors in coaxial pairs on six arms ("6x2"): 24 kg.
     X12,
+    /// A 1.5 m high-wing trainer with a propeller in the nose, ailerons,
+    /// elevator and rudder, on three wheels: 1.8 kg.
+    Plane,
 }
 
 /// How the rotors are arranged, as the autopilots name it. All have a pair
@@ -30,15 +33,18 @@ pub enum Layout {
     HexaX,
     OctoQuadX,
     DodecaHexaX,
+    /// A plane: one motor, ailerons, elevator and rudder.
+    Plane,
 }
 
 impl Airframe {
-    pub const ALL: [Airframe; 5] = [
+    pub const ALL: [Airframe; 6] = [
         Airframe::Racer,
         Airframe::Heavy,
         Airframe::Hexa,
         Airframe::X8,
         Airframe::X12,
+        Airframe::Plane,
     ];
 
     /// Short name, for the command line and for file names.
@@ -49,6 +55,7 @@ impl Airframe {
             Airframe::Hexa => "hexa",
             Airframe::X8 => "x8",
             Airframe::X12 => "x12",
+            Airframe::Plane => "plane",
         }
     }
 
@@ -62,6 +69,7 @@ impl Airframe {
             Airframe::Hexa => Layout::HexaX,
             Airframe::X8 => Layout::OctoQuadX,
             Airframe::X12 => Layout::DodecaHexaX,
+            Airframe::Plane => Layout::Plane,
         }
     }
 
@@ -72,6 +80,7 @@ impl Airframe {
             Airframe::Hexa => hexa(),
             Airframe::X8 => x8(),
             Airframe::X12 => x12(),
+            Airframe::Plane => plane(),
         }
     }
 }
@@ -84,6 +93,7 @@ fn mount(bearing: f32, radius: f32, height: f32, clockwise: bool, efficiency: f3
         position: Vec3::new(radius * sin, height, -radius * cos),
         reaction: if clockwise { 1.0 } else { -1.0 },
         efficiency,
+        axis: Vec3::Y,
     }
 }
 
@@ -243,6 +253,121 @@ fn x12() -> DroneParams {
     })
 }
 
+fn plane() -> DroneParams {
+    // Wing: 1.5 m span, 0.22 m chord, set at 3 degrees with a cambered
+    // section, 4 degrees of dihedral. In four pieces, the outer two with the
+    // ailerons and twisted 2 degrees nose-down, so that the wing stalls from
+    // the root and the ailerons keep working. Its lift acts a little ahead
+    // of the centre of mass; the tail more than makes up for it.
+    let dihedral = 4.0f32.to_radians();
+    let wing = |x: f32, aileron: Option<f32>| Panel {
+        position: Vec3::new(x, 0.07 + x.abs() * dihedral.tan(), -0.05),
+        normal: Vec3::new(-x.signum() * dihedral.sin(), dihedral.cos(), 0.0),
+        area: 0.0825,
+        aspect: 6.8,
+        incidence: if aileron.is_some() { 0.055 } else { 0.09 },
+        stall: 0.26,
+        drag: 0.012,
+        control: aileron.map(|worth| (AILERON, worth)),
+        wash: 0.0,
+    };
+    // Tailplane and fin sit in the propeller's wash, which is what steers
+    // the plane on the ground and at the stall.
+    let tailplane = |x: f32| Panel {
+        position: Vec3::new(x, 0.02, 0.75),
+        normal: Vec3::Y,
+        area: 0.03,
+        aspect: 4.0,
+        // Set to carry a little: hands off, the plane trims at a speed
+        // well clear of the stall.
+        incidence: 0.012,
+        stall: 0.24,
+        drag: 0.012,
+        control: Some((ELEVATOR, -0.22)),
+        wash: 0.35,
+    };
+    let fin = Panel {
+        position: Vec3::new(0.0, 0.11, 0.78),
+        normal: Vec3::X,
+        area: 0.035,
+        aspect: 2.5,
+        incidence: 0.0,
+        stall: 0.24,
+        drag: 0.012,
+        control: Some((RUDDER, -0.30)),
+        wash: 0.35,
+    };
+    // The fuselage's side: a poor wing, but it resists a sideslip.
+    let fuselage = Panel {
+        position: Vec3::new(0.0, 0.0, 0.10),
+        normal: Vec3::X,
+        area: 0.07,
+        aspect: 0.3,
+        incidence: 0.0,
+        stall: 0.5,
+        drag: 0.0,
+        control: None,
+        wash: 0.0,
+    };
+    DroneParams {
+        airframe: Airframe::Plane,
+        mass: 1.8,
+        inertia: Vec3::new(0.12, 0.20, 0.09),
+        motors: vec![MotorMount {
+            position: Vec3::new(0.0, 0.0, -0.32),
+            reaction: 1.0,
+            efficiency: 1.0,
+            axis: Vec3::NEG_Z,
+        }],
+        panels: vec![
+            wing(-0.56, Some(0.2)),
+            wing(-0.19, None),
+            wing(0.19, None),
+            wing(0.56, Some(-0.2)),
+            tailplane(-0.15),
+            tailplane(0.15),
+            fin,
+            fuselage,
+        ],
+        drag_area: Vec3::new(0.02, 0.03, 0.006),
+        angular_drag: 0.002,
+        // An 800 KV motor on 3S turning a 10x7 propeller: thrust a little
+        // under the plane's weight.
+        prop_radius: 0.127,
+        thrust_coeff: 2.27e-5,
+        torque_coeff: 0.032,
+        pitch_per_radian: 0.0283,
+        rotor_drag_coeff: 6.1e-4,
+        rotor_inertia: 5.0e-5,
+        motor_kv: 800.0 * std::f32::consts::TAU / 60.0,
+        motor_resistance: 0.06,
+        max_current: 50.0,
+        brake_current: 10.0,
+        rotor_friction: 2.0e-5,
+        cells: 3,
+        capacity_ah: 4.0,
+        battery_resistance: 0.02,
+        max_rate: 180.0,
+        // Three wheels, the main pair just behind the centre of mass; then
+        // nose, wing tips, tail and belly.
+        contact_points: vec![
+            Vec3::new(0.0, -0.16, -0.26),
+            Vec3::new(-0.16, -0.16, 0.06),
+            Vec3::new(0.16, -0.16, 0.06),
+            Vec3::new(0.0, 0.0, -0.33),
+            Vec3::new(-0.75, 0.12, -0.05),
+            Vec3::new(0.75, 0.12, -0.05),
+            Vec3::new(0.0, 0.22, 0.82),
+            Vec3::new(0.0, -0.02, 0.80),
+            Vec3::new(0.0, -0.04, 0.20),
+        ],
+        wheels: 3,
+        collision_radius: 0.03,
+        restitution: 0.15,
+        ..DroneParams::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +381,9 @@ mod tests {
             let p = airframe.params();
             let key = airframe.key();
             assert_eq!(p.airframe, airframe);
+            if p.is_plane() {
+                continue;
+            }
             assert_eq!(Airframe::from_key(key), Some(airframe));
             // As many props turning one way as the other, and thrust
             // centred on the centre of mass.
@@ -284,6 +412,9 @@ mod tests {
         for airframe in Airframe::ALL {
             let key = airframe.key();
             let p = airframe.params();
+            if p.is_plane() {
+                continue;
+            }
             let mut sim = Sim::new(p.clone());
             sim.sensor_noise = SensorNoise::none();
             sim.reset(Vec3::new(0.0, p.stance(), 0.0), 0.0);
@@ -319,5 +450,137 @@ mod tests {
                 assert!(w.length() < 0.05, "{key} after axis {axis}: {w}");
             }
         }
+    }
+
+    fn run(sim: &mut Sim, seconds: f32, c: &Controls, mut each: impl FnMut(&Sim, f32)) {
+        for step in 0..(seconds * Sim::RATE_HZ) as u32 {
+            sim.step(c);
+            each(sim, step as f32 * Sim::DT);
+        }
+    }
+
+    fn plane_on_the_runway() -> Sim {
+        let p = Airframe::Plane.params();
+        let mut sim = Sim::new(p.clone());
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, p.stance(), 0.0), 0.0);
+        sim
+    }
+
+    /// Prints how the plane flies, hands off, across its speeds.
+    #[test]
+    fn the_plane_takes_off_flies_level_and_turns() {
+        let mut sim = plane_on_the_runway();
+        let mut c = Controls { armed: true, ..Controls::default() };
+        run(&mut sim, 1.0, &c, |_, _| {});
+        assert!(sim.on_ground);
+        let up = sim.state.rotation * Vec3::Y;
+        assert!(up.y > 0.99, "not standing on its wheels: up = {up}");
+        assert!(sim.state.velocity.length() < 0.05, "rolling away: {}", sim.state.velocity);
+
+        // A pilot who holds the nose at a given height above the horizon.
+        let hold_nose = |sim: &Sim, wanted: f32| {
+            let nose = sim.state.rotation * Vec3::NEG_Z;
+            ((nose.y - wanted) * 2.0).clamp(-0.3, 0.3)
+        };
+        // Full throttle, and the nose up once it is fast enough to fly: it
+        // runs straight, lifts off and climbs away.
+        c.throttle = 1.0;
+        let mut lift_off = None;
+        for step in 0..6000 {
+            c.pitch = if sim.state.velocity.length() > 11.0 { hold_nose(&sim, 0.25) } else { 0.0 };
+            sim.step(&c);
+            if lift_off.is_none() && sim.state.position.y > 1.0 {
+                let t = step as f32 * Sim::DT;
+                lift_off = Some((t, -sim.state.position.z, sim.state.velocity.length()));
+            }
+        }
+        let (t, run_length, speed) = lift_off.expect("never left the ground");
+        println!("lift-off after {t:.1} s and {run_length:.0} m at {speed:.1} m/s");
+        println!("six seconds on: {:.0} m up, {:.1} m/s", sim.state.position.y, sim.state.velocity.length());
+        assert!(run_length < 60.0, "ground run {run_length} m");
+        assert!(sim.state.position.x.abs() < 15.0, "swung off the runway: {}", sim.state.position);
+        assert!(sim.state.position.y > 8.0, "y = {}", sim.state.position.y);
+
+        // Levelled off at two-thirds throttle, then hands off: it flies on.
+        c.throttle = 0.65;
+        for _ in 0..6000 {
+            c.pitch = hold_nose(&sim, 0.02);
+            sim.step(&c);
+        }
+        c.pitch = 0.0;
+        let before = sim.state.position.y;
+        run(&mut sim, 4.0, &c, |_, _| {});
+        let speed = sim.state.velocity.length();
+        let up = sim.state.rotation * Vec3::Y;
+        let climb = (sim.state.position.y - before) / 4.0;
+        println!("cruise: {speed:.1} m/s, climbing {climb:.2} m/s, up {up}");
+        assert!(!sim.on_ground);
+        assert!((10.0..30.0).contains(&speed), "speed {speed}");
+        assert!(climb.abs() < 1.5, "climbing {climb} m/s");
+        assert!(up.y > 0.97, "up = {up}");
+        assert!(sim.state.angular_velocity.length() < 0.1, "{}", sim.state.angular_velocity);
+
+        // Each stick turns it the right way: +X nose-up, +Y nose-left, +Z roll-left.
+        for (sticks, axis) in [((0.5, 0.0, 0.0), 2), ((0.0, 0.3, 0.0), 0), ((0.0, 0.0, 0.5), 1)] {
+            (c.roll, c.pitch, c.yaw) = sticks;
+            run(&mut sim, 0.4, &c, |_, _| {});
+            let w = sim.state.angular_velocity;
+            println!("sticks {sticks:?}: rates {w}");
+            assert!(w[axis] < -0.15, "axis {axis}: {w}");
+            (c.roll, c.pitch, c.yaw) = (-sticks.0, -sticks.1, -sticks.2);
+            run(&mut sim, 0.4, &c, |_, _| {});
+            (c.roll, c.pitch, c.yaw) = (0.0, 0.0, 0.0);
+            run(&mut sim, 1.0, &c, |_, _| {});
+        }
+    }
+
+    /// With nobody flying it: the surfaces fixed a touch nose-up, the motor off. A stable
+    /// plane settles into a glide and neither tumbles nor dives in.
+    #[test]
+    fn the_plane_glides_by_itself() {
+        let p = Airframe::Plane.params();
+        let mut s = crate::dynamics::State {
+            position: Vec3::new(0.0, 500.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, -14.0),
+            ..Default::default()
+        };
+        let around = crate::dynamics::Surroundings::default();
+        let surfaces = [0.0, 0.1, 0.0, 0.0];
+        let mut log = Vec::new();
+        for step in 0..40_000 {
+            s.integrate(&p, [0.0; crate::MAX_ROTORS], surfaces, &around, 0.001);
+            if step % 1000 == 999 {
+                log.push((s.velocity.length(), -s.velocity.y, (s.rotation * Vec3::Y).y));
+            }
+        }
+        // It porpoises gently: take the last twenty seconds together.
+        let late = &log[20..];
+        let mean = |f: fn(&(f32, f32, f32)) -> f32| late.iter().map(f).sum::<f32>() / late.len() as f32;
+        let (speed, sink) = (mean(|l| l.0), mean(|l| l.1));
+        let upright = late.iter().map(|l| l.2).fold(1.0, f32::min);
+        println!("glide: {speed:.1} m/s, sinking {sink:.2} m/s, glide ratio {:.1}", speed / sink);
+        assert!(upright > 0.95, "rolled over: {log:?}");
+        assert!((8.0..20.0).contains(&speed), "speed {speed}: {log:?}");
+        assert!(speed / sink > 4.0, "glide ratio {}", speed / sink);
+    }
+
+    /// Off the catapult at full throttle with the sticks alone, it climbs
+    /// away.
+    #[test]
+    fn the_plane_flies_away_from_the_catapult() {
+        let mut sim = plane_on_the_runway();
+        let c = Controls { armed: true, throttle: 1.0, ..Controls::default() };
+        run(&mut sim, 0.5, &c, |_, _| {});
+        assert!(sim.on_ground);
+        sim.launch();
+        run(&mut sim, 0.4, &c, |_, _| {});
+        println!("off the catapult: {:.1} m up at {:.1} m/s", sim.state.position.y, sim.state.velocity.length());
+        let mut lowest = f32::MAX;
+        run(&mut sim, 6.0, &c, |sim, _| lowest = lowest.min(sim.state.position.y));
+        let s = &sim.state;
+        println!("lowest {lowest:.1} m, after 6 s {:.1} m up at {:.1} m/s", s.position.y, s.velocity.length());
+        assert!(lowest > 0.5, "sank to {lowest} m");
+        assert!(s.position.y > 8.0 && (s.rotation * Vec3::Y).y > 0.9, "{s:?}");
     }
 }

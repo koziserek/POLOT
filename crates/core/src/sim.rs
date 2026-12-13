@@ -2,8 +2,8 @@ use glam::{Quat, Vec3};
 
 use crate::control::Controls;
 use crate::dynamics::{State, Surroundings};
-use crate::fc::{BuiltinFc, FcInput, FlightController};
-use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
+use crate::fc::{BuiltinFc, FcInput, FlightController, Outputs};
+use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 use crate::sensors::{Disturbances, SensorNoise};
 use crate::world::{Hit, World};
 use std::sync::Arc;
@@ -21,12 +21,16 @@ pub struct Sim {
     pub sensor_noise: SensorNoise,
     /// ESC signals from the most recent step, 0..1.
     pub motor_commands: PerRotor,
+    /// Control surface positions from the most recent step, -1..1.
+    pub surface_commands: Surfaces,
     pub on_ground: bool,
     /// Simulated time since the last reset, s.
     pub time: f64,
     dt: f32,
     hits: Vec<Hit>,
     disturbances: Disturbances,
+    /// On the catapult: for how long so far, and the heading it points along.
+    launching: Option<(f32, f32)>,
 }
 
 impl Default for Sim {
@@ -56,11 +60,13 @@ impl Sim {
             wind: Vec3::ZERO,
             sensor_noise: SensorNoise::default(),
             motor_commands: [0.0; MAX_ROTORS],
+            surface_commands: [0.0; MAX_SURFACES],
             on_ground: false,
             time: 0.0,
             dt: Self::DT,
             hits: Vec::new(),
             disturbances: Disturbances::default(),
+            launching: None,
         }
     }
 
@@ -75,9 +81,45 @@ impl Sim {
         };
         self.fc.reset();
         self.disturbances = Disturbances::default();
+        self.launching = None;
         self.motor_commands = [0.0; MAX_ROTORS];
+        self.surface_commands = [0.0; MAX_SURFACES];
         self.on_ground = false;
         self.time = 0.0;
+    }
+
+    /// Send a plane that is standing on the ground into the air as a
+    /// catapult would, for where there is no room to take off: up a short
+    /// ramp along its heading, leaving it at flying speed. Does nothing to a
+    /// multirotor or to a plane already flying.
+    pub fn launch(&mut self) {
+        if self.params.is_plane() && self.on_ground && self.launching.is_none() {
+            self.launching = Some((0.0, self.state.yaw()));
+        }
+    }
+
+    /// One step of the catapult run. The plane is carried, not flown, but
+    /// its sensors feel every bit of it, so a flight controller's idea of
+    /// where it is stays true.
+    fn ride_the_catapult(&mut self, elapsed: f32, yaw: f32, dt: f32) {
+        // The nose comes up to the ramp's slope in the first tenth of a
+        // second; the push lasts four tenths.
+        const SLOPE: f32 = 0.2;
+        const PUSH: f32 = 32.0;
+        let raise = (elapsed / 0.1).min(1.0);
+        let pitch = SLOPE * raise * raise * (3.0 - 2.0 * raise);
+        let pitch_rate = if raise < 1.0 { SLOPE * 6.0 * raise * (1.0 - raise) / 0.1 } else { 0.0 };
+        let s = &mut self.state;
+        s.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+        s.angular_velocity = Vec3::new(pitch_rate, 0.0, 0.0);
+        let push = s.rotation * Vec3::NEG_Z * PUSH;
+        s.velocity += push * dt;
+        s.position += s.velocity * dt;
+        // What the accelerometer reads: the push, and the ramp holding
+        // the plane up.
+        s.accel_body = s.rotation.inverse() * (push + Vec3::Y * self.params.gravity);
+        self.on_ground = false;
+        self.launching = (elapsed + dt < 0.4).then_some((elapsed + dt, yaw));
     }
 
     /// Run exactly one fixed step of flight controller + physics.
@@ -86,18 +128,28 @@ impl Sim {
         let imu = self
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
-        self.motor_commands = self.fc.step(&FcInput {
+        let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
+        let Outputs { motors, surfaces } = self.fc.step(&FcInput {
             controls,
             imu,
             state: &self.state,
             on_ground: self.on_ground,
+            airspeed: -through_air.z,
             time: self.time,
             dt,
         });
 
+        self.motor_commands = motors;
+        self.surface_commands = surfaces;
+
+        if let Some((elapsed, yaw)) = self.launching {
+            self.ride_the_catapult(elapsed, yaw, dt);
+            self.time += dt as f64;
+            return;
+        }
         let around = self.surroundings(dt);
         self.state
-            .integrate(&self.params, self.motor_commands, &around, dt);
+            .integrate(&self.params, motors, surfaces, &around, dt);
         self.collide(dt);
         self.time += dt as f64;
     }
@@ -141,7 +193,7 @@ impl Sim {
         // A few passes let simultaneous contacts (all feet on the ground)
         // settle against each other.
         for pass in 0..4 {
-            for &local in &p.contact_points {
+            for (point, &local) in p.contact_points.iter().enumerate() {
                 let arm = rotation * local;
                 self.hits.clear();
                 self.world
@@ -182,7 +234,14 @@ impl Sim {
                     if speed > 1e-4 {
                         let t = slide / speed;
                         let kt = inv_mass + t.dot(inv_inertia(r.cross(t)).cross(r));
-                        let jt = (speed / kt).min(p.friction * jn);
+                        // A wheel rolls fore and aft and grips sideways.
+                        let grip = if point < p.wheels {
+                            let along = t.dot(rotation * Vec3::NEG_Z);
+                            p.friction * (0.04 + 0.96 * (1.0 - along * along))
+                        } else {
+                            p.friction
+                        };
+                        let jt = (speed / kt).min(grip * jn);
                         velocity -= t * (jt * inv_mass);
                         spin -= inv_inertia(r.cross(t * jt));
                     }
@@ -457,7 +516,7 @@ mod tests {
                 clearance: [clearance; MAX_ROTORS],
                 ..Surroundings::default()
             };
-            s.integrate(&p, [0.2; MAX_ROTORS], &around, 0.001);
+            s.integrate(&p, [0.2; MAX_ROTORS], [0.0; 4], &around, 0.001);
             s.accel_body.y
         };
         let (free, near) = (lift(f32::INFINITY), lift(0.04));

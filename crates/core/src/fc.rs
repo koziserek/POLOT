@@ -2,7 +2,7 @@
 
 use crate::control::{mix, Controls, RateController, Rates};
 use crate::dynamics::State;
-use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
+use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER};
 use crate::sensors::Reading;
 
 /// Everything a flight controller gets to see on one step.
@@ -14,6 +14,8 @@ pub struct FcInput<'a> {
     /// (attitude, altitude, velocity).
     pub state: &'a State,
     pub on_ground: bool,
+    /// Speed through the air along the nose, m/s: what a pitot tube reads.
+    pub airspeed: f32,
     /// Simulated time at the start of this step, s.
     pub time: f64,
     /// Step length, s.
@@ -30,11 +32,31 @@ pub struct FcLinkStats {
     pub missed: u32,
 }
 
-/// Turns pilot input and sensor readings into an ESC signal for each rotor
-/// (0..1: the fraction of battery voltage driving the motor), in the order
-/// of the airframe's [`DroneParams::motors`].
+/// What a flight controller puts out on one step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outputs {
+    /// An ESC signal for each rotor (0..1: the fraction of battery voltage
+    /// driving the motor), in the order of the airframe's
+    /// [`DroneParams::motors`].
+    pub motors: PerRotor,
+    /// Where the control surfaces are, each -1..1. Unused on a multirotor.
+    pub surfaces: Surfaces,
+}
+
+impl Outputs {
+    pub const OFF: Outputs = Outputs { motors: [0.0; MAX_ROTORS], surfaces: [0.0; MAX_SURFACES] };
+}
+
+impl From<PerRotor> for Outputs {
+    fn from(motors: PerRotor) -> Self {
+        Outputs { motors, ..Outputs::OFF }
+    }
+}
+
+/// Turns pilot input and sensor readings into motor signals and control
+/// surface positions.
 pub trait FlightController: Send {
-    fn step(&mut self, input: &FcInput) -> PerRotor;
+    fn step(&mut self, input: &FcInput) -> Outputs;
     fn reset(&mut self);
     /// Short label for the HUD.
     fn name(&self) -> &str;
@@ -51,10 +73,53 @@ pub struct BuiltinFc {
     pub rates: Rates,
     pub pid: RateController,
     params: DroneParams,
+    /// Elevator the plane has been found to need to hold its pitch.
+    plane_trim: f32,
+    /// Aileron it has been found to need to hold its bank.
+    plane_bank: f32,
 }
 
+/// Airspeed the plane's gains are right at, m/s: the surfaces bite with the
+/// square of the speed, so their throws go with its inverse.
+const PLANE_REFERENCE_SPEED: f32 = 15.0;
+
 impl BuiltinFc {
+    /// A plane flown by rates: the sticks ask for a rate of roll and of
+    /// pitch, the rudder is the stick's with a little damping, and the
+    /// throttle is the motor's.
+    fn fly_plane(&mut self, input: &FcInput) -> Outputs {
+        let c = input.controls;
+        let gyro = input.imu.gyro;
+        let roll_rate = self.params.max_rate.to_radians();
+        let scale = (PLANE_REFERENCE_SPEED / input.airspeed.max(6.0)).powi(2).min(2.5);
+        // Rates as the pilot counts them: roll right, nose up, nose right.
+        let (p, q, r) = (-gyro.z, gyro.x, -gyro.y);
+        let p_wanted = c.roll * roll_rate;
+        let q_wanted = -c.pitch * 0.5 * roll_rate;
+        // The rates' errors add up to how far the attitude is from where
+        // the sticks have put it: holding that against the trim the plane
+        // needs and the propeller's torque is what keeps it where it is left.
+        let (p_error, q_error) = (p_wanted - p, q_wanted - q);
+        if !input.on_ground {
+            self.plane_trim = (self.plane_trim + 0.8 * q_error * input.dt).clamp(-0.5, 0.5);
+            self.plane_bank = (self.plane_bank + 1.2 * p_error * input.dt).clamp(-0.4, 0.4);
+        }
+        let mut out = Outputs::OFF;
+        out.surfaces[AILERON] = scale * (0.22 * p_wanted + 0.10 * p_error + self.plane_bank);
+        out.surfaces[ELEVATOR] = scale * (0.30 * q_wanted + 0.20 * q_error + self.plane_trim);
+        out.surfaces[RUDDER] = 0.7 * c.yaw - scale * 0.25 * r;
+        for s in &mut out.surfaces {
+            *s = s.clamp(-1.0, 1.0);
+        }
+        out.motors[0] = c.throttle.clamp(0.0, 1.0);
+        out
+    }
+
     pub fn new(params: DroneParams) -> Self {
+        if params.is_plane() {
+            let (rates, pid) = (Rates::default(), RateController::default());
+            return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0 };
+        }
         // The rates and gains are the racer's. Another airframe turns as
         // fast as it is built to, and its gains go with how hard its rotors
         // can turn it and how quickly they answer.
@@ -73,16 +138,19 @@ impl BuiltinFc {
             gains.i *= weaker * quicker * quicker;
             gains.d *= weaker;
         }
-        Self { rates, pid, params }
+        Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0 }
     }
 }
 
 impl FlightController for BuiltinFc {
-    fn step(&mut self, input: &FcInput) -> PerRotor {
+    fn step(&mut self, input: &FcInput) -> Outputs {
         let c = input.controls;
         if !c.armed {
             self.pid.reset();
-            return [0.0; MAX_ROTORS];
+            return Outputs::OFF;
+        }
+        if self.params.is_plane() {
+            return self.fly_plane(input);
         }
         if input.on_ground && c.throttle < 0.03 {
             self.pid.reset_integral();
@@ -91,10 +159,12 @@ impl FlightController for BuiltinFc {
         let demand = self.pid.update(setpoint, input.imu.gyro, input.dt);
         // The mixer works in thrust; thrust goes roughly with the square of
         // the ESC signal.
-        mix(&self.params, c.throttle, demand).map(f32::sqrt)
+        mix(&self.params, c.throttle, demand).map(f32::sqrt).into()
     }
 
     fn reset(&mut self) {
+        self.plane_trim = 0.0;
+        self.plane_bank = 0.0;
         self.pid.reset();
     }
 

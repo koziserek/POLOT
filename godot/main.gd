@@ -11,7 +11,8 @@ extends Node3D
 ## A = arm, B = reset; on a radio, channel 5 arms).
 ## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
 ## arrow keys pitch + roll.
-## Always: Space = arm / disarm, R = reset, 1-9 = jump to a spawn point, F2 = next flight
+## Always: Space = arm / disarm, R = reset, T = catapult the plane into the air
+## (where there is no room to take off), 1-9 = jump to a spawn point, F2 = next flight
 ## controller, J / K = tilt the camera down / up by 5 degrees, H / L = narrow /
 ## widen its field of view by 5 degrees, F = fisheye lens on / off, B = the
 ## look of a small camera on / off (see `camera_look.gdshader`), G = richer
@@ -34,8 +35,8 @@ extends Node3D
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 ##
-## Airframes: `-- --drone=racer` (the default), `heavy`, `hexa`, `x8` or
-## `x12`, see the README. Betaflight flies the racer only.
+## Airframes: `-- --drone=racer` (the default), `heavy`, `hexa`, `x8`, `x12`
+## or `plane`, see the README. Betaflight flies the racer only.
 
 const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
@@ -233,7 +234,10 @@ func _ready() -> void:
 
 	model = preload("res://drone_model.gd").new()
 	drone.add_child(model)
-	model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
+	if drone.is_plane():
+		model.setup_plane(drone.get_rotor_layout(), drone.get_prop_radius())
+	else:
+		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
 	# A bigger airframe is watched from further back.
 	chase_distance = CHASE_DISTANCE * maxf(1.0, 0.6 * model.size)
 	outside = Camera3D.new()
@@ -314,6 +318,7 @@ func _process(delta: float) -> void:
 			KEY_STICK * (float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))),
 		)
 	model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta)
+	model.set_surfaces(drone.get_surfaces())
 	if race:
 		race.advance(drone.global_position, 0.0 if drone.is_paused() else delta, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
 	_update_outside(delta)
@@ -403,6 +408,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_SPACE:
 				drone.toggle_arm()
+			KEY_T:
+				drone.launch()
 			KEY_R:
 				key_throttle = 0.0
 				drone.reset()

@@ -16,8 +16,11 @@ pub mod world;
 pub use airframe::{Airframe, Layout};
 pub use control::{AxisGains, AxisRate, Controls, RateController, Rates};
 pub use dynamics::{State, Surroundings};
-pub use fc::{BuiltinFc, FcInput, FcLinkStats, FlightController};
-pub use params::{DroneParams, MotorMount, PerRotor, MAX_ROTORS};
+pub use fc::{BuiltinFc, FcInput, FcLinkStats, FlightController, Outputs};
+pub use params::{
+    DroneParams, MotorMount, Panel, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS,
+    MAX_SURFACES, RUDDER,
+};
 pub use sensors::{Reading, SensorNoise};
 pub use sim::Sim;
 pub use world::{Hit, World};

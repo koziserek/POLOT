@@ -1,6 +1,6 @@
 use glam::{Quat, Vec3};
 
-use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
+use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS};
 
 /// Full rigid-body, motor and battery state of the aircraft.
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +63,46 @@ impl Default for Surroundings {
     }
 }
 
+/// The air's force on a panel moving through it at `v` (body frame), with
+/// its control surface adding `deflection` to the angle of attack.
+///
+/// Below the stall, lift grows in proportion to the angle of attack, at the
+/// slope a wing of its aspect ratio has, with the drag that making lift
+/// costs. Beyond it the panel is a flat plate broadside to the air; the two
+/// are blended over a few degrees.
+fn panel_force(panel: &crate::params::Panel, v: Vec3, deflection: f32, air_density: f32) -> Vec3 {
+    let chord = Vec3::NEG_Z;
+    let span = chord.cross(panel.normal);
+    // Air sliding along the span does nothing.
+    let v = v - span * v.dot(span);
+    let speed = v.length();
+    if speed < 0.05 {
+        return Vec3::ZERO;
+    }
+    let heading = v / speed;
+    let alpha = (-v.dot(panel.normal)).atan2(v.dot(chord)) + panel.incidence + deflection;
+    // Past a right angle the panel flies backwards: fold the angle back.
+    let alpha = if alpha > std::f32::consts::PI {
+        alpha - std::f32::consts::TAU
+    } else if alpha < -std::f32::consts::PI {
+        alpha + std::f32::consts::TAU
+    } else {
+        alpha
+    };
+    let slope = std::f32::consts::TAU * panel.aspect / (panel.aspect + 2.0);
+    let stalled = smoothstep(panel.stall - 0.035, panel.stall + 0.07, alpha.abs());
+    let attached = slope * alpha.clamp(-panel.stall, panel.stall);
+    let lift = (1.0 - stalled) * attached + stalled * (2.0 * alpha).sin();
+    let induced = attached * attached / (std::f32::consts::PI * panel.aspect * 0.8);
+    let drag = panel.drag
+        + (1.0 - stalled) * induced
+        + stalled * 2.0 * alpha.sin() * alpha.sin();
+    // Lift is square to the motion, on the side the normal is.
+    let across = panel.normal - heading * panel.normal.dot(heading);
+    let across = across.normalize_or_zero();
+    0.5 * air_density * speed * speed * panel.area * (across * lift - heading * drag)
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -91,12 +131,14 @@ impl State {
     }
 
     /// Advance the state by `dt` seconds. `signals` are the ESC inputs, 0..1:
-    /// the fraction of battery voltage each motor is driven with.
+    /// the fraction of battery voltage each motor is driven with; `surfaces`
+    /// where the control surfaces are, -1..1.
     /// Semi-implicit Euler; intended for dt around 1 ms.
     pub fn integrate(
         &mut self,
         p: &DroneParams,
         signals: PerRotor,
+        surfaces: Surfaces,
         around: &Surroundings,
         dt: f32,
     ) {
@@ -104,8 +146,6 @@ impl State {
         let air_velocity = to_body * (self.velocity - around.wind);
         let spin = self.angular_velocity;
         let disc_area = std::f32::consts::PI * p.prop_radius * p.prop_radius;
-        // How level the rotor discs are; ground effect needs them facing down.
-        let levelness = (self.rotation * Vec3::Y).y.max(0.0);
 
         let signals = signals.map(|s| s.clamp(0.0, 1.0));
         let volts = self.battery_voltage_for(p, signals);
@@ -113,7 +153,10 @@ impl State {
 
         let mut force = Vec3::ZERO;
         let mut torque = Vec3::ZERO;
-        let mut rotor_momentum = 0.0;
+        let mut rotor_momentum = Vec3::ZERO;
+        // Speed of the air the first propeller throws back, for what sits
+        // in its wash.
+        let mut wash = Vec3::ZERO;
         let mut battery_current = 0.0;
         for (i, mount) in p.motors.iter().enumerate() {
             let w = self.rotor_speed[i];
@@ -129,8 +172,11 @@ impl State {
 
             // --- Rotor aerodynamics, from the air's velocity at this hub.
             let hub = air_velocity + spin.cross(mount.position);
-            let axial = hub.y; // positive: climbing along the thrust axis
-            let edge_on = Vec3::new(hub.x, 0.0, hub.z);
+            let axis = mount.axis;
+            let axial = hub.dot(axis); // positive: climbing along the thrust axis
+            let edge_on = hub - axis * axial;
+            // How level the disc is; ground effect needs it facing down.
+            let levelness = (self.rotation * axis).y.max(0.0);
             let static_thrust = p.thrust_coeff * w * w;
 
             // Thrust fades as the air comes down through the disc (climbing),
@@ -168,7 +214,17 @@ impl State {
             // A spinning rotor dragged edge-on through the air resists it.
             let rotor_drag = -p.rotor_drag_coeff * w * edge_on;
 
-            let rotor_force = Vec3::new(0.0, thrust, 0.0) + rotor_drag;
+            let rotor_force = axis * thrust + rotor_drag;
+            if i == 0 {
+                // Momentum theory: far behind the disc the air has gained
+                // this much speed.
+                let through = axial.max(0.0);
+                let gained = (through * through
+                    + 2.0 * thrust.max(0.0) / (p.air_density * disc_area))
+                    .sqrt()
+                    - through;
+                wash = -axis * gained;
+            }
             force += rotor_force;
             torque += mount.position.cross(rotor_force);
 
@@ -177,10 +233,10 @@ impl State {
             let new_w = (w + (shaft_torque - load_torque) / p.rotor_inertia * dt).max(0.0);
             // The frame feels the opposite of what the motor does to the rotor:
             // holding it against prop drag, and spinning it up or down.
-            torque.y += mount.reaction * (load_torque + p.rotor_inertia * (new_w - w) / dt);
+            torque += axis * (mount.reaction * (load_torque + p.rotor_inertia * (new_w - w) / dt));
             self.rotor_speed[i] = new_w;
-            // Clockwise props (reaction +1) spin about -Y.
-            rotor_momentum -= mount.reaction * p.rotor_inertia * new_w;
+            // Clockwise props (reaction +1) spin about the axis backwards.
+            rotor_momentum -= axis * (mount.reaction * p.rotor_inertia * new_w);
         }
 
         self.battery_current = battery_current;
@@ -192,7 +248,19 @@ impl State {
         force -= 0.5 * p.air_density * p.drag_area * air_velocity.length() * air_velocity;
         torque -= p.angular_drag * spin;
         // Gyroscopic reaction of the spinning rotors to the frame turning.
-        torque -= spin.cross(Vec3::new(0.0, rotor_momentum, 0.0));
+        torque -= spin.cross(rotor_momentum);
+
+        // Wing, tail and fuselage.
+        for panel in &p.panels {
+            // The panel's own velocity through the air it sits in.
+            let v = air_velocity + spin.cross(panel.position) - wash * panel.wash;
+            let deflection = panel.control.map_or(0.0, |(channel, worth)| {
+                worth * surfaces[channel].clamp(-1.0, 1.0)
+            });
+            let f = panel_force(panel, v, deflection, p.air_density);
+            force += f;
+            torque += panel.position.cross(f);
+        }
 
         self.accel_body = force / p.mass;
         let accel = self.rotation * self.accel_body - Vec3::Y * p.gravity;

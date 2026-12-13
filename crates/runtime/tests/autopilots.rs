@@ -223,6 +223,190 @@ flies! {
     px4_flies_the_x12: Px4, X12;
 }
 
+/// The plane: arm, take off from the runway, level off, and check it flies
+/// on hands off and every stick turns it the right way.
+fn fly_plane(firmware: Firmware) {
+    let _one = exclusive();
+    let params = Airframe::Plane.params();
+    let dir = Workdir::new("plane");
+    let fc = firmware.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    println!("--- {} flying the plane", rt.fc_name());
+
+    // An armed plane's motor is still until the throttle comes up: cycle
+    // the switch and try the throttle until it turns.
+    let start = Instant::now();
+    loop {
+        hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+        hub.set_arm_switch(true);
+        sleep(Duration::from_millis(3500));
+        hub.set_sticks(1.0, 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(300));
+        if rt.snapshot().motor_commands[0] > 0.5 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(90), "never armed");
+        hub.set_arm_switch(false);
+        sleep(Duration::from_millis(500));
+    }
+    println!("armed after {:.1?}", start.elapsed());
+
+    // A pilot who holds the nose at a given height above the horizon, for
+    // so long, at this throttle.
+    let hold_nose = |wanted: f32, throttle: f32, seconds: f32, until: &dyn Fn(&Snapshot) -> bool| {
+        let began = Instant::now();
+        while began.elapsed().as_secs_f32() < seconds {
+            let s = rt.snapshot();
+            if until(&s) {
+                break;
+            }
+            let nose = s.state.rotation * Vec3::NEG_Z;
+            let fast_enough = s.state.velocity.length() > 11.0;
+            let pitch = if fast_enough { ((nose.y - wanted) * 2.0).clamp(-0.3, 0.3) } else { 0.0 };
+            hub.set_sticks(throttle, 0.0, pitch, 0.0);
+            sleep(Duration::from_millis(20));
+        }
+        rt.snapshot()
+    };
+    let s = hold_nose(0.25, 1.0, 15.0, &|s| s.state.position.y > 12.0);
+    println!(
+        "after take-off: {:.0} m up, {:.0} m down the runway, {:.0} m to the side, {:.1} m/s",
+        s.state.position.y,
+        -s.state.position.z,
+        s.state.position.x,
+        s.state.velocity.length(),
+    );
+    assert!(s.state.position.y > 12.0, "did not climb away: {:?}", s.state.position);
+
+    hold_nose(0.02, 0.65, 6.0, &|_| false);
+    hub.set_sticks(0.65, 0.0, 0.0, 0.0);
+    let before = rt.snapshot().state.position.y;
+    sleep(Duration::from_millis(3000));
+    let s = rt.snapshot();
+    let up = s.state.rotation * Vec3::Y;
+    let w = mean_rates(&rt);
+    let speed = s.state.velocity.length();
+    println!(
+        "hands off: {speed:.1} m/s, climbing {:.2} m/s, up {up}, rates {w}, surfaces {:?}",
+        (s.state.position.y - before) / 3.0,
+        &s.surface_commands[..3],
+    );
+    assert!(!s.on_ground && (9.0..30.0).contains(&speed), "speed {speed}");
+    assert!(up.y > 0.9, "not flying level: up = {up}");
+    assert!(w.length() < 0.2, "not holding still: {w}");
+
+    // Our body axes: +X nose-up, +Y nose-left, +Z roll-left.
+    let turn = |roll: f32, pitch: f32, yaw: f32| {
+        hub.set_sticks(0.65, roll, pitch, yaw);
+        sleep(Duration::from_millis(400));
+        let w = mean_rates(&rt);
+        println!("  surfaces {:?}", &rt.snapshot().surface_commands[..3]);
+        hub.set_sticks(0.65, -roll, -pitch, -yaw);
+        sleep(Duration::from_millis(500));
+        hub.set_sticks(0.65, 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(1000));
+        w
+    };
+    let asked = 0.5 * params.max_rate.to_radians();
+    let w = turn(0.5, 0.0, 0.0);
+    println!("roll right 50%: {w}");
+    assert!(w.z < -0.3 * asked && w.z > -1.5 * asked, "roll: {w}");
+    let w = turn(0.0, 0.3, 0.0);
+    println!("pitch forward 30%: {w}");
+    assert!(w.x < -0.1 && w.z.abs() < 0.3, "pitch: {w}");
+    let w = turn(0.0, 0.0, 0.5);
+    println!("rudder right 50%: {w}");
+    // The rudder swings the nose right, and the dihedral then rolls the
+    // plane the same way.
+    assert!(w.y < -0.05 || w.z < -0.1, "yaw: {w}");
+
+    let s = rt.snapshot();
+    let up = s.state.rotation * Vec3::Y;
+    println!("after the turns: up = {up}, {:.0} m up, loop {:?}", s.state.position.y, s.stats);
+    assert!(up.y > 0.7 && !s.on_ground, "lost it: up = {up}");
+    assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
+
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    hub.set_arm_switch(false);
+    wait_for("motor stops", Duration::from_secs(3), &rt, |s| s.motor_commands == [0.0; MAX_ROTORS]);
+}
+
+/// The plane off the catapult at full throttle, sticks alone: it climbs
+/// away.
+fn catapult_plane(firmware: Firmware) {
+    let _one = exclusive();
+    let params = Airframe::Plane.params();
+    let dir = Workdir::new("catapult");
+    let fc = firmware.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    println!("--- {} flying the plane off the catapult", rt.fc_name());
+    let start = Instant::now();
+    loop {
+        hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+        hub.set_arm_switch(true);
+        sleep(Duration::from_millis(3500));
+        hub.set_sticks(1.0, 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(300));
+        if rt.snapshot().motor_commands[0] > 0.5 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(90), "never armed");
+        hub.set_arm_switch(false);
+        sleep(Duration::from_millis(500));
+    }
+    hub.request_launch();
+    sleep(Duration::from_millis(450));
+    let mut lowest = f32::MAX;
+    for tenth in 0..60 {
+        sleep(Duration::from_millis(100));
+        let s = rt.snapshot();
+        lowest = lowest.min(s.state.position.y);
+        if tenth % 5 == 4 {
+            let nose = s.state.rotation * Vec3::NEG_Z;
+            println!(
+                "  {:.1} s: {:5.1} m up, {:4.1} m/s, nose {:5.2}, surfaces {:?}",
+                (tenth + 1) as f32 / 10.0,
+                s.state.position.y,
+                s.state.velocity.length(),
+                nose.y,
+                &s.surface_commands[..3],
+            );
+        }
+    }
+    let s = rt.snapshot();
+    let up = s.state.rotation * Vec3::Y;
+    assert!(lowest > 0.5, "sank to {lowest} m");
+    assert!(s.state.position.y > 4.0 && up.y > 0.9, "did not fly away: {:?}, up {up}", s.state.position);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_flies_the_plane_off_the_catapult() {
+    catapult_plane(Firmware::ArduPilot);
+}
+
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_flies_the_plane_off_the_catapult() {
+    catapult_plane(Firmware::Px4);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_flies_the_plane() {
+    fly_plane(Firmware::ArduPilot);
+}
+
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_flies_the_plane() {
+    fly_plane(Firmware::Px4);
+}
+
 /// Not a check: prints what the aircraft does on a gentle take-off, for
 /// tuning. `TRACE_FC` is `ardupilot` or `px4`, `TRACE_FRAME` an airframe,
 /// `TRACE_LEVEL` the thrust as a multiple of the hover's, `TRACE_STICK`

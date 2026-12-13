@@ -22,7 +22,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use dronesim_core::glam::{Mat3, Quat, Vec3};
-use dronesim_core::{FcInput, FcLinkStats, FlightController, PerRotor, MAX_ROTORS};
+use dronesim_core::{FcInput, FcLinkStats, FlightController, Outputs, PerRotor, MAX_ROTORS};
 
 const PORT_MOTORS: u16 = 9002; // SITL -> us
 const PORT_STATE: u16 = 9003; // us -> SITL
@@ -150,7 +150,7 @@ impl BetaflightSitl {
 }
 
 impl FlightController for BetaflightSitl {
-    fn step(&mut self, input: &FcInput) -> PerRotor {
+    fn step(&mut self, input: &FcInput) -> Outputs {
         self.time += input.dt as f64;
         self.steps += 1;
 
@@ -165,7 +165,7 @@ impl FlightController for BetaflightSitl {
         }
         self.send_state(input);
 
-        self.motors
+        self.motors.into()
     }
 
     fn reset(&mut self) {

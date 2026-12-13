@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fetch ArduPilot at a pinned release and build ArduCopter's SITL executable
-# into third_party/build/arducopter. dronesim starts it with `--model JSON`
+# Fetch ArduPilot at a pinned release and build ArduCopter's and ArduPlane's
+# SITL executables into third_party/build. dronesim starts it with `--model JSON`
 # and plays the simulator to it (crates/runtime/src/ardupilot.rs).
 #
 # Needs git, gcc, python3 (with venv) and rsync. With Nix installed and no
@@ -46,4 +46,9 @@ PATH="$VENV/bin:$PATH" ./waf copter -j"$JOBS" >>"$OUT/build-ardupilot.log" 2>&1 
     || { tail -30 "$OUT/build-ardupilot.log"; exit 1; }
 cp build/sitl/bin/arducopter "$OUT/arducopter"
 cp Tools/autotest/default_params/copter.parm "$OUT/arducopter-defaults.parm"
-echo "== Done: $OUT/arducopter"
+echo "== Building ArduPlane SITL"
+PATH="$VENV/bin:$PATH" ./waf plane -j"$JOBS" >>"$OUT/build-ardupilot.log" 2>&1 \
+    || { tail -30 "$OUT/build-ardupilot.log"; exit 1; }
+cp build/sitl/bin/arduplane "$OUT/arduplane"
+cp Tools/autotest/models/plane.parm "$OUT/arduplane-defaults.parm"
+echo "== Done: $OUT/arducopter, $OUT/arduplane"

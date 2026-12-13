@@ -14,6 +14,7 @@ const DRONES := {
 	"hexa": "Hexacopter, 10\" props, 2.8 kg",
 	"x8": "Coaxial quad (4x2), 15\" props, 14 kg",
 	"x12": "Coaxial hexa (6x2), 15\" props, 24 kg",
+	"plane": "Plane, 1.5 m trainer, 1.8 kg",
 }
 const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl"]
 const CONTROLLER_NAMES := {

@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dronesim_core::glam::Vec3;
-use dronesim_core::{Controls, FcLinkStats, Sim, State, PerRotor, MAX_ROTORS};
+use dronesim_core::{Controls, FcLinkStats, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -33,6 +33,8 @@ pub struct LoopStats {
 pub struct Snapshot {
     pub state: State,
     pub motor_commands: PerRotor,
+    /// Control surface positions, -1..1.
+    pub surface_commands: Surfaces,
     pub on_ground: bool,
     /// Height above whatever is straight below, m, as far as `HEIGHT_REACH`.
     /// For show (motion blur), not for flying: refreshed every 20 ms.
@@ -94,6 +96,7 @@ impl Runtime {
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
                 motor_commands: [0.0; MAX_ROTORS],
+                surface_commands: [0.0; MAX_SURFACES],
                 on_ground: false,
                 height: HEIGHT_REACH,
                 armed: false,
@@ -189,6 +192,9 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             sim.reset(spawn, spawn_yaw);
             armed = false;
         }
+        if hub.take_launch() {
+            sim.launch();
+        }
         let paused = shared.paused.load(Ordering::Relaxed);
         if paused {
             // Keep the beat, so the loop picks up on time when released.
@@ -235,6 +241,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
         *shared.snapshot.lock().unwrap() = Snapshot {
             state: sim.state,
             motor_commands: sim.motor_commands,
+            surface_commands: sim.surface_commands,
             on_ground: sim.on_ground,
             height,
             armed,

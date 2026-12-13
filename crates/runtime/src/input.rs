@@ -23,6 +23,7 @@ struct HubState {
     input: PilotInput,
     changed: Instant,
     reset_requested: bool,
+    launch_requested: bool,
     /// A new place to respawn at (position, heading), not yet picked up.
     move_spawn: Option<(Vec3, f32)>,
     device: Option<String>,
@@ -41,6 +42,7 @@ impl Default for InputHub {
                 input: PilotInput::default(),
                 changed: Instant::now(),
                 reset_requested: false,
+                launch_requested: false,
                 move_spawn: None,
                 device: None,
             }),
@@ -92,6 +94,15 @@ impl InputHub {
             s.reset_requested = true;
             s.input.arm_switch = false;
         });
+    }
+
+    /// Ask the sim to send the plane off its catapult (see `Sim::launch`).
+    pub fn request_launch(&self) {
+        self.update(|s| s.launch_requested = true);
+    }
+
+    pub(crate) fn take_launch(&self) -> bool {
+        std::mem::take(&mut self.state.lock().unwrap().launch_requested)
     }
 
     /// Latest input, and when it last changed.

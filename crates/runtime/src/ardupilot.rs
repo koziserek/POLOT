@@ -1,5 +1,5 @@
-//! Flies the aircraft with real ArduPilot firmware (ArduCopter), running as its
-//! SITL build in a child process.
+//! Flies the aircraft with real ArduPilot firmware (ArduCopter, or ArduPlane
+//! for a plane), running as its SITL build in a child process.
 //!
 //! ArduPilot is started with `--model JSON`, its interface for outside
 //! simulators (`libraries/SITL/SIM_JSON.cpp` in its tree): it sends its
@@ -22,7 +22,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use dronesim_core::{
-    DroneParams, FcInput, FcLinkStats, FlightController, Layout, PerRotor, MAX_ROTORS,
+    DroneParams, FcInput, FcLinkStats, FlightController, Layout, Outputs, PerRotor, Surfaces,
+    AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
 use crate::betaflight::die_with_parent;
@@ -67,6 +68,56 @@ SCHED_LOOP_RATE 400
 ATC_RATE_FF_ENAB 1
 ";
 
+/// Settings laid over ArduPlane's own defaults for a simulated plane: flown
+/// in acro (the sticks ask for rates of roll and pitch), armed by a switch, the throttle and the
+/// rudder the pilot's own.
+const PLANE_DEFAULTS: &str = "\
+# Every position of the mode switch is acro.
+FLTMODE1 4
+FLTMODE2 4
+FLTMODE3 4
+FLTMODE4 4
+FLTMODE5 4
+FLTMODE6 4
+# Rates alone: it does not steer back to an attitude it remembers, which
+# off a catapult would be the one it stood in on the ground.
+ACRO_LOCKING 0
+# Arm and disarm on channel 7.
+RC7_OPTION 153
+ARMING_RUDDER 0
+# The sim's sensors are ideal: no pre-arm checks to wait for.
+ARMING_SKIPCHK -1
+# Nothing turns the plane round or lands it on its own.
+THR_FAILSAFE 0
+FS_SHORT_ACTN 3
+FS_LONG_ACTN 0
+FS_GCS_ENABL 0
+STALL_PREVENTION 0
+# Aileron, elevator, throttle, rudder.
+SERVO1_FUNCTION 4
+SERVO2_FUNCTION 19
+SERVO3_FUNCTION 70
+SERVO4_FUNCTION 21
+THR_MIN 0
+THR_SLEWRATE 0
+";
+
+/// The parameters for a plane: its rates and the speeds it flies at.
+fn plane_settings(p: &DroneParams) -> String {
+    let mut s = String::from(PLANE_DEFAULTS);
+    let mut set = |name: &str, value: f32| {
+        let _ = writeln!(s, "{name} {value}");
+    };
+    set("ACRO_ROLL_RATE", p.max_rate);
+    set("ACRO_PITCH_RATE", 0.5 * p.max_rate);
+    set("AIRSPEED_MIN", 9.0);
+    set("AIRSPEED_CRUISE", 15.0);
+    set("AIRSPEED_MAX", 24.0);
+    // The speed its gains are right at; it scales them for others.
+    set("SCALING_SPEED", 15.0);
+    s
+}
+
 /// ArduCopter's stock tune is for a mid-sized camera quad. These are the
 /// rate gains found to fly the 5-inch racer cleanly; every other airframe's
 /// are worked out from them, see [`settings_for`].
@@ -85,6 +136,8 @@ fn frame(layout: Layout) -> (u8, &'static [usize]) {
         Layout::HexaX => (2, &[0, 1, 2, 3, 4, 5]),
         Layout::OctoQuadX => (4, &[0, 1, 2, 3, 4, 5, 6, 7]),
         Layout::DodecaHexaX => (12, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+        // ArduPlane: aileron, elevator, throttle, rudder.
+        Layout::Plane => (0, &[2]),
     }
 }
 
@@ -92,6 +145,9 @@ fn frame(layout: Layout) -> (u8, &'static [usize]) {
 /// gains scaled by how much less hard its rotors can turn it and how much
 /// more slowly they answer.
 pub fn settings_for(p: &DroneParams) -> String {
+    if p.is_plane() {
+        return plane_settings(p);
+    }
     let racer = DroneParams::default();
     let weaker = racer.authority() / p.authority();
     let quicker = (racer.motor_lag() / p.motor_lag()).min(1.0);
@@ -157,6 +213,11 @@ pub struct ArduPilotSitl {
     motors: PerRotor,
     /// Which of the firmware's outputs drives each of our rotors.
     outputs: &'static [usize],
+    /// Control surface positions, on a plane.
+    surfaces: Surfaces,
+    plane: bool,
+    /// Steps since the firmware last sent its outputs.
+    since_outputs: u32,
     /// Our own clock for the firmware: sim time starts again on a reset.
     time: f64,
     line: String,
@@ -165,7 +226,17 @@ pub struct ArduPilotSitl {
 
 impl ArduPilotSitl {
     pub fn launch(config: &ArduPilotConfig) -> io::Result<Self> {
-        for file in [&config.binary, &config.defaults] {
+        // A plane is flown by ArduPlane, built beside ArduCopter.
+        let plane = config.params.is_plane();
+        let (binary, defaults) = if plane {
+            (
+                config.binary.with_file_name("arduplane"),
+                config.defaults.with_file_name("arduplane-defaults.parm"),
+            )
+        } else {
+            (config.binary.clone(), config.defaults.clone())
+        };
+        for file in [&binary, &defaults] {
             if !file.is_file() {
                 return Err(io::Error::new(
                     ErrorKind::NotFound,
@@ -189,7 +260,7 @@ impl ArduPilotSitl {
         socket.set_nonblocking(true)?;
 
         let log = File::create(workdir.join("sitl.log"))?;
-        let mut command = Command::new(&config.binary);
+        let mut command = Command::new(&binary);
         command
             .current_dir(&workdir)
             .args(["--model", "JSON", "--sim-address", "127.0.0.1"])
@@ -202,7 +273,7 @@ impl ArduPilotSitl {
             .arg("--home")
             .arg(format!("{HOME_LATITUDE},{HOME_LONGITUDE},{HOME_ALTITUDE},0"))
             .arg("--defaults")
-            .arg(format!("{},{}", config.defaults.display(), ours.display()))
+            .arg(format!("{},{}", defaults.display(), ours.display()))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -215,6 +286,9 @@ impl ArduPilotSitl {
             firmware: None,
             motors: [0.0; MAX_ROTORS],
             outputs,
+            surfaces: [0.0; MAX_SURFACES],
+            plane,
+            since_outputs: 0,
             time: 0.0,
             line: String::with_capacity(512),
             link: FcLinkStats::default(),
@@ -238,6 +312,13 @@ impl ArduPilotSitl {
             for (motor, &output) in self.motors.iter_mut().zip(self.outputs) {
                 *motor = ((pwm(output) as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0);
             }
+            if self.plane {
+                // A high aileron signal rolls right, a high elevator signal
+                // raises the nose, a high rudder signal swings it right.
+                for (surface, output) in [(AILERON, 0), (ELEVATOR, 1), (RUDDER, 3)] {
+                    self.surfaces[surface] = ((pwm(output) as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0);
+                }
+            }
             got = true;
         }
         got
@@ -259,7 +340,7 @@ impl ArduPilotSitl {
             self.line,
             "\n{{\"timestamp\":{:.6},\"imu\":{{\"gyro\":[{},{},{}],\"accel_body\":[{},{},{}]}},\
              \"position\":[{},{},{}],\"quaternion\":[{},{},{},{}],\"velocity\":[{},{},{}],\
-             \"battery\":{{\"voltage\":{},\"current\":{}}},\"rc\":{{",
+             \"battery\":{{\"voltage\":{},\"current\":{}}},\"airspeed\":{},\"rc\":{{",
             self.time,
             gyro[0], gyro[1], gyro[2],
             accel[0], accel[1], accel[2],
@@ -267,6 +348,7 @@ impl ArduPilotSitl {
             q[0], q[1], q[2], q[3],
             velocity[0], velocity[1], velocity[2],
             s.battery_voltage, s.battery_current,
+            input.airspeed.max(0.0),
         );
         for (i, channel) in rc.iter().enumerate() {
             let comma = if i == 0 { "" } else { "," };
@@ -278,16 +360,23 @@ impl ArduPilotSitl {
 }
 
 impl FlightController for ArduPilotSitl {
-    fn step(&mut self, input: &FcInput) -> PerRotor {
+    fn step(&mut self, input: &FcInput) -> Outputs {
         self.time += input.dt as f64;
         // The firmware answers each line of sensors with one motor packet,
         // and until the first of ours keeps sending its own to say it is up.
+        // ArduPlane answers only every few of our steps: a step counts as
+        // missed when an answer is overdue.
         self.link.steps += 1;
-        if !self.receive_motors() {
-            self.link.missed += 1;
+        if self.receive_motors() {
+            self.since_outputs = 0;
+        } else {
+            self.since_outputs += 1;
+            if self.since_outputs > if self.plane { 10 } else { 1 } {
+                self.link.missed += 1;
+            }
         }
         self.send_state(input);
-        self.motors
+        Outputs { motors: self.motors, surfaces: self.surfaces }
     }
 
     fn reset(&mut self) {
@@ -296,6 +385,9 @@ impl FlightController for ArduPilotSitl {
     }
 
     fn name(&self) -> &str {
+        if self.plane {
+            return "ArduPilot SITL (ArduPlane)";
+        }
         "ArduPilot SITL"
     }
 
