@@ -236,6 +236,13 @@ the firmware paths and build scripts do not fit.
   kits and are git-ignored. They may be used in the game but not
   redistributed, and not used to train AI models. Anyone cloning the
   repository gets only the maps that do not need them.
+- **Scenery pack pictures** for the start screen are
+  `godot/fab_assets/<pack>/dronesim_thumb.jpg`, kept with the pack and so
+  not in the repository. `scripts/pack_thumb.gd` takes candidates for a new
+  pack. The built-in maps' pictures are in `godot/maps/thumbs/`.
+- **The radio** (`godot/radio.gd`) is an autoload in `godot/project.godot`.
+  It was tested with generated tones and a silent audio device: the keys,
+  the order of play and the skipping of a broken file, not how it sounds.
 - **Left out of commits on purpose:** local edits to
   `godot/addons/godotfab/unreal/install_commandlet.sh` and the untracked
   top-level `maps/` folder.

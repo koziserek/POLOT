@@ -19,6 +19,8 @@ extends Node3D
 
 ## Where converted packs live, one folder each.
 const PACKS_DIR := "res://fab_assets/"
+## The picture of a pack for the start screen, in the pack's folder.
+const THUMB := "dronesim_thumb.jpg"
 
 
 ## The demo level of every pack there is: [[name to show, scene path], ...].

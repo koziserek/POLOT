@@ -18,7 +18,9 @@ extends Node3D
 ## look of a small camera on / off (see `camera_look.gdshader`), G = richer
 ## light on / off (light bouncing between surfaces, and haze that the sun
 ## shines through; costs frame rate), V = next
-## view (on board, chase, from the ground), P = pause, M = sound on / off,
+## view (on board, chase, from the ground), P = pause, Shift+M = prop sound on / off,
+## M = music on / off, N = next radio station, comma / full stop = previous /
+## next song (see `radio.gd`),
 ## Esc = quit. On screen: U = flight readout, I = race readout and the pointer
 ## to the next gate, O = settings and system lines; each key shows or hides.
 ## On a map with a course, laps are timed (see `race.gd`) and Enter restarts
@@ -448,8 +450,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_P:
 				drone.set_paused(not drone.is_paused())
 			KEY_M:
-				muted = not muted
-				drone.set_sound_volume(0.0 if muted else 1.0)
+				# Plain M is the radio's, see radio.gd.
+				if event.shift_pressed:
+					muted = not muted
+					drone.set_sound_volume(0.0 if muted else 1.0)
 			KEY_ESCAPE:
 				if Settings.from_menu:
 					get_tree().change_scene_to_file("res://menu.tscn")
@@ -672,7 +676,7 @@ func _update_hud() -> void:
 	if track_name != "":
 		device += "  |  track: " + track_name
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
-	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, M sound, R reset, Esc quit" % [
+	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc quit  |  radio: %s (M, N station, , . song; Shift+M props)" % [
 		roundi(camera.rotation_degrees.x),
 		roundi(camera.fov),
 		"fisheye lens" if fisheye else "flat lens",
@@ -687,6 +691,7 @@ func _update_hud() -> void:
 		loop.y,
 		drone.get_late_step_fraction() * 100.0,
 		Engine.get_frames_per_second(),
+		Radio.status(),
 	]
 
 

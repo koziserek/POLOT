@@ -4,6 +4,8 @@ godot/.godot/
 /third_party/
 godot/fab_assets/
 godot/.godotfab/
+# Your own music for the radio (godot/radio.gd).
+/Music/
 
 # Import settings of the photographed surfaces matter (compression, mipmaps).
 !godot/maps/citadel/fancy/*.import

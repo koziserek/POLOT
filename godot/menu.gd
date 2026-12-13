@@ -247,6 +247,13 @@ func _show_map() -> void:
 		_about.text = "A scenery pack converted from Fab. The first start takes a minute or so while its colliders are worked out; after that it loads in some ten seconds."
 	var picture := MAPS_DIR + "thumbs/" + id + ".jpg"
 	_picture.texture = load(picture) if ResourceLoader.exists(picture) else null
+	if _maps[picked[0]].begins_with(FabMap.PACKS_DIR):
+		# A pack's picture lives in the pack's own folder, which like the
+		# pack is not part of the repository. Read as a plain file: it need
+		# not have been imported.
+		var file := ProjectSettings.globalize_path(_maps[picked[0]].get_base_dir().path_join(FabMap.THUMB))
+		var image := Image.load_from_file(file) if FileAccess.file_exists(file) else null
+		_picture.texture = ImageTexture.create_from_image(image) if image else null
 
 	# The tracks this map can be flown with; keep the one chosen if it has it.
 	var wanted := Settings.track if _tracks.is_empty() else _tracks[maxi(_track_list.get_selected_items()[0] if not _track_list.get_selected_items().is_empty() else 0, 0)]

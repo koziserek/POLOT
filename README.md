@@ -460,6 +460,8 @@ only the keyboard works for now.
 | Arm | A toggles | channel 5 high, or the radio's first button | Space toggles |
 | Reset | B | R key | R |
 | Catapult (plane) | T key | T key | T |
+| Music on / off, next station | M, N keys | M, N keys | M, N |
+| Previous / next song | , and . keys | , and . keys | , and . |
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
@@ -472,8 +474,30 @@ surfaces and haze the sun shines through, at a cost in frame rate), V changes
 the view (on board, chase, from the ground at the spawn point; in the chase
 view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
-hide the flight readout, the race readout and the settings lines, M turns the sound on and off, Esc quits. On maps with several spawn points
+hide the flight readout, the race readout and the settings lines, Shift+M turns the prop sound on and off, Esc quits. On maps with several spawn points
 (the citadel) the number keys jump between them.
+
+## Radio
+
+Music of your own while you fly. Make a folder `Music` beside `run.sh` (it is
+git-ignored), or point `DRONESIM_MUSIC` at one; without either `~/Music` is
+used. Every folder in it is a station, named after the folder, holding MP3,
+Ogg Vorbis or WAV files (folders inside it count as part of it); songs lying
+loose in `Music` make one more station.
+
+```
+Music/
+  Synthwave/    01 first.mp3  02 second.mp3 ...
+  Drum and bass/ ...
+```
+
+A station plays its songs in the order of their names, one after another,
+and starts again after the last. `M` switches the music on and off, `N` goes
+to the next station, `,` and `.` to the previous and next song. Each station
+is picked up at the song it was left at. Whether music was on, and which
+station, is remembered between starts; it keeps playing on the start screen.
+A file that will not play is passed over. The prop sound's switch moved to
+`Shift+M`.
 
 ## Test
 

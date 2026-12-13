@@ -22,6 +22,10 @@ window/vsync/vsync_mode=0
 
 enabled=PackedStringArray("res://addons/godotfab/plugin.cfg")
 
+[autoload]
+
+Radio="*res://radio.gd"
+
 [rendering]
 
 lights_and_shadows/directional_shadow/size=8192
