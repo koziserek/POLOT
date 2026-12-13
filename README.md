@@ -3,6 +3,9 @@
 FPV drone simulator with a Rust core and a Godot 4 front end, built around a
 low-latency control loop and real Betaflight firmware.
 
+What state it is all in, what has been checked, the caveats, and how to
+reach the firmwares' configurators: [docs/STATUS.md](docs/STATUS.md).
+
 ## How the loop works
 
 ```text

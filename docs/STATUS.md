@@ -1,0 +1,271 @@
+# Where droneSim stands
+
+Written 2026-12-13, describing the code as of the commit that added this page. The README describes how things work;
+this page says what state they are in, what has and has not been checked, and
+what to remember when coming back to it.
+
+## In one paragraph
+
+A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
+1 kHz on its own thread, drawn by Godot 4.7. Six airframes, four kinds of
+flight controller (a built-in one and three real firmwares running in the
+loop), several maps with generated race tracks. Developed and run on one
+Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
+multirotors, the plane) has been verified by automated flights, not by a
+pilot on the sticks.
+
+## What flies what
+
+| Airframe (`--drone=`) | Built-in | Betaflight | ArduPilot | PX4 |
+| --- | --- | --- | --- | --- |
+| `racer`, 5" quad, 0.65 kg | yes | yes | yes | yes |
+| `heavy`, quad on 15" props, 8 kg | yes | no | yes | yes |
+| `hexa`, 10" props, 2.8 kg | yes | no | yes | yes |
+| `x8`, coaxial quad, 14 kg | yes | no | yes | yes |
+| `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes |
+| `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes |
+
+- Betaflight is set up for the racer only. Asked to fly anything else it
+  hands over to the built-in controller and says so on the HUD. `run.sh`
+  defaults to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
+- Every firmware flies by rates (acro). Nothing self-levels, and no failsafe
+  takes the sticks away.
+- Every airframe's numbers are estimates of typical builds, not measurements.
+
+## Running it
+
+```sh
+./run.sh                                         # start screen
+./run.sh --drone=x12 --fc=ardupilot-sitl         # skip it
+./run.sh --drone=plane --fc=px4-sitl --map=res://maps/flat.tscn
+DRONESIM_WINDOW=960x540 DRONESIM_FPS=60 ./run.sh # 1920x1080 window for recording (200 % desktop)
+DRONESIM_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
+```
+
+Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
+`ardupilot-sitl`, `px4-sitl`. F2 cycles them in flight. Other switches:
+`--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
+`--aa=off|smaa|2x|4x|8x` (default `2x`).
+
+One-off firmware builds, all already done on this machine:
+
+```sh
+scripts/build-betaflight.sh   # SITL executable and the in-process library
+scripts/build-ardupilot.sh    # ArduCopter 4.7.3 and ArduPlane, about 1 GB
+scripts/build-px4.sh          # PX4 1.18.0, about 1 GB
+```
+
+What to expect on the sticks:
+
+| | Arms after | Throttle | Loop rate |
+| --- | --- | --- | --- |
+| Betaflight | about 6 s | straight to the motors | 1 kHz |
+| ArduCopter | about 10 s, then holds the motors still 2 s more | mid-stick hovers | 400 Hz |
+| ArduPlane | about 8 s | straight to the motor | answers every few ms |
+| PX4 | 8 to 50 s, while its estimator settles | straight to the motors | 250 Hz |
+
+Arming needs the throttle below 10 %. If a firmware will not arm yet, switch
+off and on again after a few seconds. An armed plane's propeller stays still
+until the throttle comes up.
+
+The plane takes off from its wheels in about 20 m. Where there is no room,
+open the throttle and press `T`: a catapult run of 0.4 s leaves it at 16 m/s.
+
+## Adjusting the firmwares
+
+Everything the firmwares save lives under Godot's user data folder,
+`~/.local/share/godot/app_userdata/droneSim/`. The firmware has to be running
+(the game started with that controller) for a configurator to reach it, and
+only one firmware runs at a time: their ports are fixed.
+
+### Betaflight
+
+- **Connect:** Betaflight Configurator, manual connection to
+  `tcp://127.0.0.1:5761`. This works with both Betaflight options.
+- **Saved in:** `betaflight/eeprom.bin`, shared by the in-process and the
+  SITL option.
+- **What dronesim sets:** on first run only, arming on AUX1 and two settings
+  the simulated board needs (`betaflight/dronesim-defaults.cli`). Rates, PIDs
+  and filters are Betaflight's defaults.
+- **Save and reboot** in the configurator restarts the firmware; the
+  in-process option boots a fresh copy that reads the new settings.
+- **Start again from scratch:** delete `betaflight/eeprom.bin`.
+
+### ArduPilot (ArduCopter and ArduPlane)
+
+- **Connect:** a ground station on this machine, listening on UDP 14550:
+  QGroundControl finds it by itself; Mission Planner the same; MAVProxy with
+  `mavproxy.py --master=udp:127.0.0.1:14550`.
+- **Folder per airframe:** `ardupilot/racer/`, `ardupilot/x12/`,
+  `ardupilot/plane/` and so on, each with its own `dronesim.parm`,
+  `eeprom.bin`, `sitl.log` and flight logs in `logs/`.
+- **Two layers of settings.** `dronesim.parm` holds dronesim's settings for
+  that airframe (frame type, acro, rates, gains) and is given to the firmware
+  as defaults. Anything changed from a ground station is saved in
+  `eeprom.bin` and wins over the file.
+- **To change a setting for good:** edit `dronesim.parm` and restart, or set
+  it from the ground station.
+- **To undo ground-station changes:** delete that airframe's `eeprom.bin`.
+- **Remember:** `dronesim.parm` is written once and never overwritten. After
+  a change to dronesim's own defaults (`settings_for` in
+  `crates/runtime/src/ardupilot.rs`), delete the file to get the new ones.
+- The older files directly in `ardupilot/` (not in an airframe's folder) are
+  left over from before the folders existed and are no longer read.
+
+### PX4
+
+- **Connect:** QGroundControl on this machine finds it by itself (UDP 14550).
+  Its MAVLink console gives the firmware's shell.
+- **Folder per airframe:** `px4/racer/`, `px4/hexa/`, `px4/plane/` and so on,
+  with saved parameters, `sitl.log` and flight logs.
+- **Remember:** dronesim gives PX4 its settings again on every start (frame
+  geometry, acro, rates, gains, failsafes off). A change made in
+  QGroundControl to one of those lasts until the game is restarted. Changes
+  to any other parameter are kept.
+- **To change one of dronesim's for good:** edit `PARAMS` or `settings_for`
+  in `crates/runtime/src/px4.rs` and rebuild.
+
+### Built-in controller
+
+Gains and rates are in `crates/core/src/control.rs` (multirotors) and
+`fly_plane` in `crates/core/src/fc.rs` (the plane). No configurator.
+
+### How the tunes came about
+
+- **Racer on ArduPilot and PX4:** gains brought down by hand from the stock
+  tunes, which shook it badly, until the automated flight was clean.
+- **Other multirotors:** the racer's gains scaled by rule, by how much less
+  hard the rotors can turn the airframe and how much more slowly its motors
+  answer (`DroneParams::authority`, `motor_lag`). Not adjusted by hand.
+- **Plane:** both firmwares' stock plane gains, untouched.
+
+Expect to retune all of them once they are flown by hand.
+
+## Tests
+
+```sh
+cargo test                                             # physics, no firmware needed
+cargo test -p dronesim-runtime --test betaflight -- --ignored --test-threads=1
+cargo test -p dronesim-runtime --test autopilots -- --ignored --test-threads=1 flies
+cargo test -p dronesim-runtime --test virtual_pad -- --ignored   # needs /dev/uinput
+cargo run --release -p dronesim-runtime --example monitor        # loop timing, stick readout
+```
+
+On NixOS prefix with `nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc -c`.
+The firmware tests use fixed ports, so run them one at a time
+(`--test-threads=1`) and not while the game is flying a firmware.
+
+| Suite | What it does | Last result |
+| --- | --- | --- |
+| Core (21 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult | pass |
+| Runtime units (10) | Frames, MAVLink framing, sound, loop | pass |
+| `betaflight` (6) | Both Betaflight options fly the racer; attitude estimate; reboot; determinism | pass |
+| `autopilots` (14) | ArduPilot and PX4 each fly all five multirotors and the plane, and fly the plane off the catapult | pass |
+
+A firmware flight test arms, climbs, checks each stick turns the aircraft
+the right way, checks it holds still with the sticks centred, checks the sim
+loop kept 1 kHz, and disarms. The `trace` test in the same file prints a
+take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
+
+### What has been checked, and how
+
+- **By automated flight in the test harness:** everything in the table above.
+- **In the game, by script:** every airframe draws correctly; ArduPilot
+  started with the x12 and PX4 with the hexa; the plane flew away off the
+  catapult on the built-in controller, ArduPlane and PX4.
+- **By a pilot with the radio:** the racer on Betaflight and the built-in
+  controller, on the maps.
+
+### What has not been checked
+
+- Flying ArduPilot, PX4, the big multirotors or the plane from the sticks.
+  How they feel is unknown.
+- Connecting an actual configurator or ground station. For ArduPilot and PX4
+  only that telemetry arrives on UDP 14550 was confirmed.
+- Landing the plane, flying it in wind, or anything beyond rate mode.
+- Any platform other than this Linux machine.
+
+## Caveats and known problems
+
+**The freeze.** Now and then, roughly one start in four to nine in tests, the
+picture freezes a few seconds into a flight and the window cannot be closed.
+The main thread is stuck in the NVIDIA driver waiting for a frame; the sim
+and firmware carry on. It is not video memory and not ComfyUI. It happened
+under XWayland and once under Wayland. Cause unknown. The next thing to try
+is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
+`~/nixos-config/hosts/xs/configuration.nix`). A stack trace needs
+`sudo gdb -p <pid> -batch -ex "thread apply all bt 25"`.
+
+**Flight.**
+- PX4 and ArduCopter run their control loops at 250 and 400 Hz against
+  Betaflight's 1 kHz, and will feel softer on the racer.
+- ArduCopter's throttle hovers at mid-stick; the others' is direct.
+- A reset carries the aircraft back with the firmware still running; its
+  position estimate takes a moment to catch up. Rate mode does not use it.
+- Half rudder on PX4's plane rolled it the right way but barely yawed it in
+  the short test; ArduPlane yawed clearly. Worth a look.
+- PX4's plane dips to about 1 m off the catapult before it climbs.
+- ArduPlane's acro attitude lock is off: with it on, the plane steered back
+  to the attitude it stood in on the ground and flew into it.
+- ArduPlane is built from the ArduCopter 4.7.3 release tag, not a Plane
+  release.
+- On the coaxial airframes the lower rotor of a pair simply makes 85 % of
+  its thrust; the wake is not modelled further.
+- The plane's model in the game is drawn to the same measures as the physics
+  but by hand: change one and the other has to follow.
+
+**Maps.**
+- Tracks and spawn points are laid out for multirotors. A plane wants open
+  ground: the flat map, or the catapult.
+- The citadel's cherry trees are costly to draw.
+- The towers' shadow shapes are in the built map but were never clearly
+  confirmed in pictures.
+
+**Input.** The radio or gamepad is read directly from Linux's input layer
+and needs read access to `/dev/input`. With a radio plugged in, scripted or
+keyboard sticks are ignored.
+
+**Other platforms.** Shelved. The code compiles for Windows, macOS, ARM Linux
+and Android, and a Windows library links, but nothing was run there. Off
+Linux there is no stick input (keyboard only), no real-time priority, and
+the firmware paths and build scripts do not fit.
+
+## Things to remember when working on it
+
+- **Licensed scenery.** `godot/fab_assets/` and `godot/.godotfab/` hold bought
+  kits and are git-ignored. They may be used in the game but not
+  redistributed, and not used to train AI models. Anyone cloning the
+  repository gets only the maps that do not need them.
+- **Left out of commits on purpose:** local edits to
+  `godot/addons/godotfab/unreal/install_commandlet.sh` and the untracked
+  top-level `maps/` folder.
+- **Commits go straight to `main`** and are pushed to GitHub
+  (`koziserek/droneSim`) only when asked.
+- **Tools come from Nix.** Godot, cargo and make are run through
+  `nix shell`; the firmware build scripts fetch their own tools.
+- **Headless Godot runs reorder `godot/project.godot`.** Put it back with
+  `git checkout godot/project.godot` before committing.
+- **Motor order.** A quad's rotors are in Betaflight's order (rear right,
+  front right, rear left, front left); the hexa, x8 and x12 are in
+  ArduPilot's order for their frame; PX4 is told every rotor's position, so
+  any order works there.
+- **Axes.** Godot's: X right, Y up, -Z forward. Positive body rates are
+  nose-up about X, nose-left about Y, roll-left about Z, the opposite of
+  each stick's positive direction. The firmwares get north-east-down
+  (`crates/runtime/src/frames.rs`).
+- **Adding an airframe** means a parameter set in
+  `crates/core/src/airframe.rs`, a name in `godot/settings.gd`, and for a
+  new rotor layout an entry in `frame()` in `ardupilot.rs`. The gains follow
+  by rule. Add it to the `flies!` list in the tests.
+- **Fixed ports, one firmware at a time:** Betaflight UDP 9002 to 9004 and
+  TCP 5761; ArduPilot UDP 9202; PX4 TCP 4560; ground stations UDP 14550.
+
+## Open
+
+1. Fly the new airframes and firmwares by hand and retune.
+2. The freeze: try the stable NVIDIA driver.
+3. Hardware in the loop: put off until SITL was done. Needs a decision on
+   which flight controller board.
+4. A setting for antialiasing on the start screen (command line only today).
+5. More planes (flying wing, V-tail), self-levelling modes, and landing are
+   untouched.
