@@ -32,6 +32,8 @@ extends RefCounted
 ## - in each village a well and a cross on a green, and garden plots
 ##   behind the houses;
 ## - field barns out among the plots;
+## - in the sewers the generator cuts under tiers 2 to 7, the water that
+##   runs along them and a lamp now and then;
 ## - three smithies in the town, each in a lot of tier 1's outer row that
 ##   the houses leave empty: the forge of the bought village kit where it
 ##   is installed (and the map is not the simple one), else one drawn here,
@@ -132,6 +134,8 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 					_barn(work)
 				"smithy":
 					_smithy(work)
+				"sewer":
+					_sewer(work)
 			continue
 		if id.begins_with("BRIDGE-"):
 			_bridge(work)
@@ -1129,3 +1133,49 @@ func _drawn_forge(holder: Node3D, forge: Transform3D) -> void:
 	things.box(forge * Vector3(0.48, 1.3, -1.7), x * 0.06, Vector3(0, 0.08, 0), z * 1.6, TIMBER)
 	for tool in 6:
 		things.box(forge * Vector3(0.5, 1.0, -2.35 + tool * 0.26), x * 0.04, Vector3(0, 0.6 + (tool % 3) * 0.1, 0), z * 0.04, IRON)
+
+
+# --- Sewers ------------------------------------------------------------------
+
+## The drain itself is cut in the model's rock (see the generator). Here it
+## gets a runnel of water down the middle of its floor, out along each way
+## through the cliff and down the chute to the tier below, and a lamp on
+## the wall every 30 degrees.
+func _sewer(work: Dictionary) -> void:
+	var radius: float = work["radius"]
+	var floor_y: float = work["floor"]
+	var count := maxi(24, roundi(TAU * radius / 5.0))
+	for n in count:
+		var a := 360.0 * n / count
+		var b := 360.0 * (n + 1) / count
+		var from := Ramparts._p(a, radius, floor_y + 0.04)
+		var to := Ramparts._p(b, radius, floor_y + 0.04)
+		var run := to - from
+		grates.box((from + to) * 0.5, run * 1.02, Vector3(0, 0.06, 0), run.normalized().cross(Vector3.UP) * 0.9, WATER)
+	for n in 12:
+		var bearing := 15.0 + 30.0 * n
+		var on_wall := Ramparts._p(bearing, radius + float(work["wide"]) * 0.5 - 0.12, floor_y + 2.3)
+		var out := Ramparts._p(bearing, 1.0, 0.0)
+		grates.box(on_wall, Vector3.UP.cross(out) * 0.26, Vector3(0, 0.34, 0), out * 0.2, LAMP, Soup.lamp(1.0))
+	for key: String in ["adit_a", "adit_b"]:
+		if work[key] == null:
+			continue
+		var bearing: float = work[key]
+		var from := Ramparts._p(bearing, radius, floor_y + 0.04)
+		var to := Ramparts._p(bearing, float(work["adit_to"]) - 2.2, floor_y + 0.04)
+		grates.box((from + to) * 0.5, to - from, Vector3(0, 0.06, 0), (to - from).normalized().cross(Vector3.UP) * 0.9, WATER)
+		# Where it comes out of the cliff: a stain of wet down the rock.
+		var lip := Ramparts._p(bearing, float(work["adit_to"]) - 1.95, floor_y - 6.0)
+		var face := Ramparts._p(bearing, 1.0, 0.0)
+		things.box(lip, Vector3.UP.cross(face) * 1.6, Vector3(0, 12.0, 0), face * 0.06, Color(0.20, 0.22, 0.19))
+	if work["link_bearing"] != null:
+		var bearing: float = work["link_bearing"]
+		var top := Ramparts._p(bearing, radius, floor_y + 0.04)
+		var turn := Ramparts._p(bearing, float(work["link_turn"]), float(work["link_to_floor"]) + 0.04)
+		var foot := Ramparts._p(bearing, float(work["link_to_radius"]), float(work["link_to_floor"]) + 0.04)
+		var across := Vector3.UP.cross(Ramparts._p(bearing, 1.0, 0.0))
+		for piece: Array in [[top, turn], [turn, foot]]:
+			var a: Vector3 = piece[0]
+			var b: Vector3 = piece[1]
+			var run := b - a
+			grates.box((a + b) * 0.5, run, run.normalized().cross(across) * 0.06, across * 0.9, WATER)

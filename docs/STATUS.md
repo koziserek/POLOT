@@ -261,8 +261,11 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
   village, one mill and one gate were looked at in pictures.
 - A house of tier 1 may stand in front of the passage into a tower.
 - The three smithies were looked at in pictures on `citadel` (kit forge)
-  and `citadel_simple` (drawn forge). The city has no sewers: gratings in
-  the streets and two outfalls under the outer wall, with nothing between.
+  and `citadel_simple` (drawn forge). Tiers 2 to 7 have sewers cut in the rock, checked by setting the drone
+  down in three of them, in a way out and at the head of a chute, and in
+  pictures of tier 3's; not flown. They are 3.4 m square: tight. Tier 1
+  has none, and nothing joins the street gratings or tier 1's outfalls to
+  them.
   Houses on tier 1 that are taller than 10 m stand in front of some arches
   of the lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly
@@ -345,8 +348,8 @@ the firmware paths and build scripts do not fit.
 6. Fly the citadel's galleries, stairs and bridges and the new displays;
    decide whether the limewashed gallery interiors stay.
 9. Citadel, still open: the brief asks for nothing more except a pond at
-   each mill. Not built: cisterns under tier 1 and the citadel, the drains
-   under the streets, the inside of the towers above the wall-walk, gates
+   each mill. Not built: cisterns under tier 1 and the citadel, a sewer
+   under tier 1 and shafts from the street gratings down to the sewers, the inside of the towers above the wall-walk, gates
    that move.
 7. Compare turtle mode's choice of motors with Betaflight's, and try it
    with each firmware flying.

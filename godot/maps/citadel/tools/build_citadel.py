@@ -455,8 +455,46 @@ for (pid, name, kind, level, bearing, rows, length, height, prio, notes) in PROG
         polar_box(node, rc, bearing, H[level - 1], length, rb - ra, height)
         item(pid, name, kind, level, (x, y, H[level - 1]), (length, rb - ra, height), bearing + 90, priority=prio, notes=notes, node=node)
 
+# ---- sewers, tiers 2 to 7
+# Under each tier's main street a drain runs right round in the rock, deep enough to pass under the
+# cistern; tier 7 has a smaller ring under the citadel court. Each falls to the next by a steep chute
+# and a level run, and has a way out through the cliff below its own wall: a vent, and for tier 2,
+# which has no sewer beneath it, the outfall. Tier 1's floor is not rock, so the sewers end there.
+SEWER_W, SEWER_H, SEWER_DEPTH = 3.4, 3.4, 14.0        # width and height of a drain, and its floor below the street
+SEWER_LINK = 30.0                                     # bearing of the chutes from tier to tier
+SEWER_ADITS = {2: (80.0, -80.0), 3: (-80.0,), 4: (80.0,), 5: (-80.0,), 6: (80.0,), 7: ()}
+SEWERS = {}
+for lv in range(2, 8):
+    rs = R[lv] + 29.0 if lv < 7 else 50.0
+    zf = H[lv - 1] - SEWER_DEPTH
+    cuts.append(m_ring(rs + SEWER_W / 2, SEWER_W, zf, zf + SEWER_H))
+    for b in SEWER_ADITS[lv]:
+        far = R[lv - 1] + 2.0
+        cuts.append(m_polar_box((rs + far) / 2, b, zf, SEWER_W, far - rs, SEWER_H))
+    SEWERS[lv] = dict(radius=float(rs), floor=float(zf), adits=list(SEWER_ADITS[lv]), link=None)
+for lv in range(3, 8):                                 # the chute from this tier's drain down to the one below
+    hi, lo = SEWERS[lv], SEWERS[lv - 1]
+    turn_r = R[lv - 1] - 5.0                           # as far out as the rock of this tier goes, less a wall's thickness
+    lift = SEWER_H / math.cos(math.atan2(hi["floor"] - lo["floor"], turn_r - hi["radius"]))
+    chute = m_prism_xz([(hi["radius"], hi["floor"]), (turn_r, lo["floor"]), (turn_r, lo["floor"] + lift),
+                        (hi["radius"], hi["floor"] + lift)], -SEWER_W / 2, SEWER_W / 2)
+    cuts.append(chute.rotate([0, 0, SEWER_LINK]))
+    cuts.append(m_polar_box((turn_r - 1.0 + lo["radius"]) / 2, SEWER_LINK, lo["floor"], SEWER_W, lo["radius"] - turn_r + 1.0, SEWER_H))
+    hi["link"] = dict(bearing=SEWER_LINK, turn=float(turn_r), to_radius=lo["radius"], to_floor=lo["floor"])
+
 rock = rock - Manifold.batch_boolean(cuts, OpType.Add)
 add_m("rock", rock)
+for lv, sw in SEWERS.items():
+    vents = ", ".join(f"{b:.0f}" for b in sw["adits"])
+    item(f"T{lv}-SEWER", f"Sewer, tier {lv}", "civic", lv, (*polar(sw["radius"], 0), sw["floor"]), (0, SEWER_W, SEWER_H), 90, priority=2,
+         node="rock",
+         notes=f"A drain {SEWER_W:.1f} m wide and {SEWER_H:.1f} m high cut in the rock right round the tier, radius {sw['radius']:.0f} m, "
+               f"its floor {SEWER_DEPTH:.0f} m under the " + ("main street" if lv < 7 else "citadel court") + ". "
+               + (f"Falls to tier {lv - 1}'s by a steep chute at bearing {SEWER_LINK:.0f}. " if sw["link"] else "The lowest: it has no sewer to fall to. ")
+               + (f"Opens through the cliff below the tier's wall at bearing {vents}"
+                  + (", where it spills down to tier 1 and the outfalls under the outer wall." if lv == 2 else ".") if sw["adits"] else
+                  "No way out but the chute.")
+               + " The gratings in the street above are drawn only: nothing joins them to it.")
 
 fountain_no = {}
 for (level, bearing, *frow) in FOUNTAINS:
@@ -1458,9 +1496,11 @@ if DESIGN:
              c="Faithful to the book, but a bottleneck: every cart, water-carrier and soldier uses the same seven gates."),
         dict(a="Gradient", b="Ramps are 20 to 25%",
              c="Too steep for loaded carts (about 10% is the limit). Goods must go up by pack animal, porter or hoist, which is why the carters' yard and granaries are on tier 1."),
-        dict(a="Waste", b="No sewers modelled",
-             c="The two outfalls under the outer wall and their ditches are built, and each tier's main street has a grating "
-               "every 24 m. The drains under the streets and a night-soil depot are not there. Needs proper design."),
+        dict(a="Waste", b="Sewers under tiers 2 to 7, none under tier 1",
+             c="Tiers 2 to 6 each have a sewer cut in the rock under the main street, and the citadel one under its court; "
+               "each falls to the next by a chute, and tier 2's opens through the cliff north and south, above tier 1. Tier 1 "
+               "has none (its floor is not rock): what comes down crosses it in the open to the two outfalls under the outer "
+               "wall. The gratings in the streets are not joined to the sewers. No night-soil depot."),
         dict(a="Fire", b="Stone city, shared ovens on tier 3, forges kept to the tier-1 wall",
              c="No fire-breaks. The channels on the walls of tiers 3 and 5 put running water above most of the south side."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
@@ -1600,6 +1640,12 @@ for it in ITEMS:
                       **{k: (_gl_dir(v) if k in ("road", "stream") else [float(v[0]), 0.0, float(-v[1])]) for k, v in extra.items()}))
     if it["id"].endswith("-CISTERN") and it["tier"] in CISTERNS:
         works[-1]["cistern"] = CISTERNS[it["tier"]]
+for lv, sw in SEWERS.items():
+    link = sw["link"] or {}
+    works.append(dict(id=f"T{lv}-SEWER", kind="sewer", tier=lv, radius=sw["radius"], floor=sw["floor"], wide=SEWER_W, high=SEWER_H,
+                      adit_a=sw["adits"][0] if len(sw["adits"]) > 0 else None, adit_b=sw["adits"][1] if len(sw["adits"]) > 1 else None,
+                      adit_to=float(R[lv - 1] + 2.0), link_bearing=link.get("bearing"), link_turn=link.get("turn"),
+                      link_to_radius=link.get("to_radius"), link_to_floor=link.get("to_floor")))
 for site in WORK_SITES:
     works.append({k: (_gl_dir(v) if isinstance(v, list) else v) for k, v in site.items()})
 json.dump(works, open(WORKS_FILE, "w"), indent=1)

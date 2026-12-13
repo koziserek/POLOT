@@ -287,6 +287,18 @@ of the 12 watermills, a well and a cross on a green and fenced garden plots
 in each of the 11 villages, and 70 field barns. Gatehouses, patrol posts,
 barns and the cisterns are solid; the rest is drawn only.
 
+Tiers 2 to 7 have sewers, cut into the model's rock by the generator like
+the cisterns. Under each main street of tiers 2 to 6 a drain 3.4 m wide and
+3.4 m high runs right round the tier, its floor 14 m down so that it passes
+under the cistern; the citadel has a smaller ring under its court. Each
+falls to the tier below by a chute of about 50 degrees at bearing 30,
+followed by a level run. Each of tiers 2 to 6 also opens through the cliff
+below its own wall, at bearing 80 or -80 (tier 2 at both): a square hole in
+the rock 21 m above the tier beneath, which is the way in from outside. The
+map adds a runnel of water and a lamp every 30 degrees. Tier 1 has no
+sewer, since its floor is not rock: tier 2's two openings are the end of
+the system. The gratings in the streets are not joined to it.
+
 The town has three smithies: a farrier's forge near the main gate on the
 north side, an armourer's by the garrison barracks on the south, and a
 blacksmith's further round to the north. Each takes a workshop lot of tier
