@@ -541,6 +541,38 @@ sudo usermod -aG input $USER
 On NixOS, add `"input"` to your user's `extraGroups` instead. On other systems
 only the keyboard works for now.
 
+### The radio without its cable
+
+A flight controller running Betaflight, plugged in by USB with an
+ExpressLRS or Crossfire receiver on it, serves as the radio's receiver for
+the sim (`crates/runtime/src/crsf_input.rs`). The sim finds the board under
+`/dev/serial/by-id`, asks its command line which UART the receiver is on,
+and gives the command `serialpassthrough`, which joins that UART to the USB
+port until the board is next powered up. Then it reads the receiver's own
+CRSF stream: channels in AETR order at the receiver's full 11 bits and at
+the radio link's packet rate, channel 5 to arm. When the link is lost for
+0.3 s the sticks go to failsafe, as when a cable is pulled.
+
+- Nothing is saved on the board. Unplug it and plug it in again to get
+  Betaflight back, for the configurator say.
+- While it is bridging, the board is in its command line and will not arm.
+- It needs read and write access to the serial port: the `dialout` group.
+- The receiver has to be powered from USB (on most boards it is) and bound
+  to the radio, and the radio has to be on with that model chosen, sending
+  by radio and not as a USB joystick.
+- A receiver that has never been bound to the radio: start once with
+  `DRONESIM_RECEIVER_BIND=1`. The sim then tells the receiver to go into
+  bind mode (an ExpressLRS receiver blinks twice, pauses, and so on); choose
+  Bind in the radio's ExpressLRS script. It is remembered from then on.
+- An ExpressLRS receiver that finds no radio within a minute of power-up
+  goes into its Wi-Fi mode (its LED blinks fast) and is then deaf to the
+  bridge and to the bind command. Switch the radio on first, or unplug the
+  board and plug it in again.
+- `DRONESIM_RECEIVER=off` leaves every board alone;
+  `DRONESIM_RECEIVER=/dev/ttyACM1` names the port.
+
+The HUD names it "radio receiver over USB bridge" with the link quality.
+
 ## Controls
 
 | | Gamepad (mode 2) | Radio over USB | Keyboard (no stick device) |

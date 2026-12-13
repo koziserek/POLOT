@@ -271,7 +271,16 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 - The towers' shadow shapes are in the built map but were never clearly
   confirmed in pictures.
 
-**Input.** The radio or gamepad is read directly from Linux's input layer
+**Input.** The radio over a flight controller's receiver
+(`crsf_input.rs`): on the Flywoo F405S AIO (Betaflight 4.5.1, CRSF on
+UART1, built-in ExpressLRS receiver) it was bound to the Radiomaster Boxer
+with the sim's bind command and the sticks were then read through the
+bridge in the `monitor` example. Not yet flown with in the game. The
+receiver goes into its Wi-Fi mode a minute after power-up if it finds no
+radio, and then answers nothing: switch the radio on first, or replug. Any Betaflight board plugged in while the sim
+runs is put into passthrough, unless `DRONESIM_RECEIVER=off`.
+
+The radio or gamepad is read directly from Linux's input layer
 and needs read access to `/dev/input`. With a radio plugged in, scripted or
 keyboard sticks are ignored.
 

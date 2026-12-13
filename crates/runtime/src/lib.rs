@@ -16,6 +16,8 @@ pub mod sched;
 pub mod sound;
 
 #[cfg(target_os = "linux")]
+mod crsf_input;
+#[cfg(target_os = "linux")]
 mod evdev_input;
 
 pub use ardupilot::{ArduPilotConfig, ArduPilotSitl};
@@ -36,6 +38,8 @@ pub fn spawn_device_reader(hub: &Arc<InputHub>) -> bool {
     #[cfg(target_os = "linux")]
     {
         evdev_input::spawn(hub);
+        // And a radio receiver behind a flight controller's USB port.
+        crsf_input::spawn(hub);
         true
     }
     #[cfg(not(target_os = "linux"))]
