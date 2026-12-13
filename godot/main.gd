@@ -162,6 +162,10 @@ func _ready() -> void:
 	# picture, nearly free), `2x` (the default: each edge also drawn at two
 	# points a pixel, which steadies thin things and leaves in flight), `4x`
 	# or `8x`. Given on the command line, it holds from the start screen too.
+	# `--borderless`: no title bar, so that a recording of the window is
+	# the picture alone.
+	if "--borderless" in args:
+		Settings.borderless(get_window())
 	var smoothing := "2x"
 	for arg in args:
 		if arg.begins_with("--aa="):

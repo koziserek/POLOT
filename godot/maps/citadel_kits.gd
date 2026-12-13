@@ -275,14 +275,41 @@ func _unit(origin: Vector3, r: Vector3, q: Vector3, length: float, across: float
 	return rise
 
 
+func _shade_at(at: Vector3) -> SurfaceTool:
+	var key := _key(at)
+	if not _shade.has(key):
+		var fresh := SurfaceTool.new()
+		fresh.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_shade[key] = fresh
+	return _shade[key]
+
+
+## The shadow of something round standing at `foot`: a drum `radius` wide
+## and `height` tall under a cone `roof` high (0 = flat).
+func shade_drum(foot: Vector3, radius: float, height: float, roof := 0.0) -> void:
+	var sh := _shade_at(foot)
+	var heart := foot + Vector3.UP * height * 0.5
+	var tip := foot + Vector3.UP * (height + roof)
+	for k in 8:
+		var a := Vector3(cos(k * TAU / 8.0), 0.0, sin(k * TAU / 8.0)) * radius
+		var b := Vector3(cos((k + 1) * TAU / 8.0), 0.0, sin((k + 1) * TAU / 8.0)) * radius
+		var up := Vector3.UP * height
+		_face(sh, heart, [foot + a, foot + a + up, foot + b + up, foot + b], true)
+		_face(sh, heart, [foot + a + up, tip, foot + b + up], true)
+
+
 ## A flat face of three or four corners, facing away from `heart`.
-static func _face(st: SurfaceTool, heart: Vector3, corners: Array) -> void:
+static func _face(st: SurfaceTool, heart: Vector3, corners: Array, both := false) -> void:
 	var normal: Vector3 = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalized()
 	if normal.dot(corners[1] - heart) < 0.0:
 		normal = -normal
 	st.set_normal(normal)
 	for k: int in ([0, 1, 2] if corners.size() == 3 else [0, 1, 2, 0, 2, 3]):
 		st.add_vertex(corners[k])
+	if both:
+		# Wound the other way too: seen (by the sun) from either side.
+		for k: int in ([0, 2, 1] if corners.size() == 3 else [0, 2, 1, 0, 3, 2]):
+			st.add_vertex(corners[k])
 
 
 static func _key(p: Vector3) -> Vector3i:
@@ -581,11 +608,12 @@ func commit(parent: Node3D) -> void:
 					inst.visibility_range_end_margin = MARGIN
 				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				group.add_child(inst)
-		if _shade.has(key):
-			var shade := MeshInstance3D.new()
-			shade.mesh = (_shade[key] as SurfaceTool).commit()
-			shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-			group.add_child(shade)
+	# Shadow casters, also where trees stand with no house near.
+	for key: Vector3i in _shade:
+		var shade := MeshInstance3D.new()
+		shade.mesh = (_shade[key] as SurfaceTool).commit()
+		shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		group.add_child(shade)
 	var roofs := Node3D.new()
 	roofs.name = "Kit_roofs"
 	roofs.set_meta("collision_faces", _solid)

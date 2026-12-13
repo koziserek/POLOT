@@ -98,6 +98,7 @@ func _turret(foot: Vector3, storeys: int, size: float, turn: float) -> void:
 	kits.landmark(Kits.GOTHIC + "Spire_Cone", frame * Transform3D(Basis(), Vector3(0.0, 5.0 * storeys + 1.1, 0.0)))
 	var tall := (5.0 * storeys + 1.8) * size
 	_solid_box(foot + Vector3(0.0, tall * 0.5, 0.0), Vector3(4.6 * size, tall, 4.6 * size), turn)
+	kits.shade_drum(foot, 2.45 * size, tall, 10.0 * size)
 	# The roof, roughly: two boxes inside the cone.
 	_solid_box(foot + Vector3(0.0, tall + 2.0 * size, 0.0), Vector3(3.0 * size, 4.0 * size, 3.0 * size), turn)
 	_solid_box(foot + Vector3(0.0, tall + 6.0 * size, 0.0), Vector3(1.2 * size, 4.0 * size, 1.2 * size), turn)
@@ -161,6 +162,7 @@ func _tower(k: int, bearing: float) -> bool:
 	kits.landmark(Kits.GOTHIC + "Spire_Cone", frame * Transform3D(Basis(), Vector3(0.0, 5.0 * storeys + 1.1, 0.0)))
 	var tall := (5.0 * storeys + 1.8) * TOWER_SIZE
 	var turn := atan2(out.x, out.z)
+	kits.shade_drum(foot, 2.45 * TOWER_SIZE, tall, 10.0 * TOWER_SIZE)
 	_solid_box(foot + Vector3(0.0, tall * 0.5, 0.0), Vector3(4.6 * TOWER_SIZE, tall, 4.6 * TOWER_SIZE), turn)
 	_solid_box(foot + Vector3(0.0, tall + 2.0 * TOWER_SIZE, 0.0), Vector3(3.0 * TOWER_SIZE, 4.0 * TOWER_SIZE, 3.0 * TOWER_SIZE), turn)
 	_solid_box(foot + Vector3(0.0, tall + 6.0 * TOWER_SIZE, 0.0), Vector3(1.2 * TOWER_SIZE, 4.0 * TOWER_SIZE, 1.2 * TOWER_SIZE), turn)

@@ -49,6 +49,8 @@ var _controller: OptionButton
 
 
 func _ready() -> void:
+	if "--borderless" in OS.get_cmdline_user_args():
+		Settings.borderless(get_window())
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--map="):
 			Settings.from_menu = false

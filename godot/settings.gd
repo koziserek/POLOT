@@ -71,3 +71,24 @@ static func save() -> void:
 static func wind_velocity() -> Vector3:
 	var from := deg_to_rad(wind_from)
 	return -Vector3(sin(from), 0.0, -cos(from)) * wind_kmh / 3.6
+
+
+## Takes the title bar off `window`, keeping the picture the size it was.
+## The desktop settles the window's size a little after it opens, and gives
+## the bar's height to the picture a little after the bar goes: both are
+## waited for.
+static var _bar_taken := false
+
+static func borderless(window: Window) -> void:
+	if _bar_taken:
+		return
+	_bar_taken = true
+	var tree := window.get_tree()
+	for wait in 40:
+		await tree.process_frame
+	var size := window.size
+	window.borderless = true
+	for wait in 240:
+		await tree.process_frame
+		if window.size != size:
+			window.size = size
