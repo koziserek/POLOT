@@ -19,8 +19,9 @@ extends Node3D
 ## light on / off (light bouncing between surfaces, and haze that the sun
 ## shines through; costs frame rate), V = next
 ## view (on board, chase, from the ground), P = pause, Shift+M = prop sound on / off,
-## M = music on / off, N = next radio station, comma / full stop = previous /
-## next song (see `radio.gd`),
+## - / = = props quieter / louder, M = music on / off, N = next radio station,
+## comma / full stop = previous / next song, [ / ] = music quieter / louder
+## (see `radio.gd`), F1 or ? = what every key does, alone on the screen,
 ## Esc = quit. On screen: U = flight readout, I = race readout and the pointer
 ## to the next gate, O = settings and system lines; each key shows or hides.
 ## On a map with a course, laps are timed (see `race.gd`) and Enter restarts
@@ -231,6 +232,9 @@ func _ready() -> void:
 	if not drone.set_airframe(airframe):
 		push_warning("No airframe '%s': flying the racer (there are %s)" % [airframe, ", ".join(Settings.DRONES.keys())])
 	add_child(drone)
+	_apply_prop_volume(Radio.prop_volume)
+	Radio.prop_volume_changed.connect(_apply_prop_volume)
+	Radio.set_hidden(false)
 	# Run after the drone each frame, so cameras here see where it is now.
 	process_priority = 1
 
@@ -407,6 +411,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				chase_distance = minf(chase_distance * 1.15, CHASE_DISTANCE_MAX)
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.unicode == 63 or event.keycode == KEY_QUESTION:
+			# A question mark, wherever the keyboard has it.
+			_show_help(help_layer == null or not help_layer.visible)
+			return
+		if help_layer and help_layer.visible and event.keycode in [KEY_U, KEY_I, KEY_O]:
+			# The readouts are off while the help is up.
+			return
 		match event.keycode:
 			KEY_SPACE:
 				drone.toggle_arm()
@@ -453,9 +464,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				# Plain M is the radio's, see radio.gd.
 				if event.shift_pressed:
 					muted = not muted
-					drone.set_sound_volume(0.0 if muted else 1.0)
+					_apply_prop_volume(Radio.prop_volume)
+					Radio.say("Prop sound off" if muted else "Prop sound on")
+			KEY_MINUS:
+				Radio.change_prop_volume(-Radio.VOLUME_STEP)
+			KEY_EQUAL:
+				Radio.change_prop_volume(Radio.VOLUME_STEP)
+			KEY_F1:
+				_show_help(help_layer == null or not help_layer.visible)
 			KEY_ESCAPE:
-				if Settings.from_menu:
+				if help_layer and help_layer.visible:
+					_show_help(false)
+				elif Settings.from_menu:
 					get_tree().change_scene_to_file("res://menu.tscn")
 				else:
 					get_tree().quit()
@@ -463,6 +483,131 @@ func _unhandled_input(event: InputEvent) -> void:
 				var number: int = event.keycode - KEY_1
 				if number >= 0 and number < spawns.size() and spawns.size() > 1:
 					_go_to_spawn(number)
+
+
+func _apply_prop_volume(volume: float) -> void:
+	drone.set_sound_volume(0.0 if muted else volume)
+
+
+## What every key does, in the order of `HELP`: [heading, [[keys, what], ...]].
+## Two columns: the sections before the empty entry on the left.
+const HELP := [
+	["Flying", [
+		["Space", "arm / disarm (throttle below 10 %)"],
+		["R", "reset to the spawn point"],
+		["1 - 9", "jump to a spawn point"],
+		["T", "catapult the plane into the air"],
+		["F2", "next flight controller"],
+		["P", "pause"],
+		["W / S", "keyboard: throttle up / down"],
+		["A / D", "keyboard: yaw left / right"],
+		["Arrows", "keyboard: pitch and roll"],
+	]],
+	["Race", [
+		["Enter", "restart the race at its start"],
+	]],
+	["Screen", [
+		["U", "flight readout"],
+		["I", "race readout and the pointer to the next gate"],
+		["O", "settings and system lines"],
+		["F1 or ?", "this help"],
+		["Esc", "close this help; back to the start screen, or quit"],
+	]],
+	[],
+	["Camera", [
+		["V", "next view: on board, chase, from the ground"],
+		["J / K", "tilt the camera down / up"],
+		["H / L", "narrow / widen the field of view"],
+		["F", "fisheye lens"],
+		["B", "the look of a small camera"],
+		["G", "richer light (costs frame rate)"],
+		["Mouse", "chase view: drag to look round, wheel for distance"],
+	]],
+	["Sound", [
+		["- / =", "props quieter / louder"],
+		["Shift+M", "prop sound on / off"],
+	]],
+	["Radio", [
+		["M", "music on / off"],
+		["N", "next station"],
+		[", / .", "previous / next song"],
+		["[ / ]", "music quieter / louder"],
+	]],
+]
+
+var help_layer: CanvasLayer
+## What was on screen when the help came up: flight, race, settings readouts.
+var _shown_before := [true, true, true]
+
+
+## Put the list of keys up, alone on a darkened screen, or take it down and
+## bring back what was showing. The flight goes on underneath.
+func _show_help(on: bool) -> void:
+	if help_layer == null:
+		help_layer = CanvasLayer.new()
+		help_layer.layer = 30
+		help_layer.visible = false
+		add_child(help_layer)
+		var shade := ColorRect.new()
+		shade.color = Color(0.02, 0.03, 0.05, 0.82)
+		shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		help_layer.add_child(shade)
+		var centre := CenterContainer.new()
+		centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		help_layer.add_child(centre)
+		var columns := HBoxContainer.new()
+		columns.add_theme_constant_override("separation", 70)
+		centre.add_child(columns)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 6)
+		columns.add_child(column)
+		for section: Array in HELP:
+			if section.is_empty():
+				column = VBoxContainer.new()
+				column.add_theme_constant_override("separation", 6)
+				columns.add_child(column)
+				continue
+			var heading := Label.new()
+			heading.text = section[0]
+			heading.modulate = Color(0.62, 0.78, 1.0)
+			heading.add_theme_font_size_override("font_size", 22)
+			column.add_child(heading)
+			var grid := GridContainer.new()
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation", 24)
+			grid.add_theme_constant_override("v_separation", 3)
+			column.add_child(grid)
+			for line: Array in section[1]:
+				var keys := Label.new()
+				keys.text = line[0]
+				keys.custom_minimum_size.x = 110
+				keys.modulate = Color(1.0, 0.86, 0.45)
+				keys.add_theme_font_size_override("font_size", 19)
+				grid.add_child(keys)
+				var what := Label.new()
+				what.text = line[1]
+				what.add_theme_font_size_override("font_size", 19)
+				grid.add_child(what)
+			var gap := Control.new()
+			gap.custom_minimum_size.y = 14
+			column.add_child(gap)
+	if on == help_layer.visible:
+		return
+	help_layer.visible = on
+	if on:
+		_shown_before = [hud.visible, hud_race.visible, hud_info.visible]
+		hud.visible = false
+		hud_race.visible = false
+		hud_info.visible = false
+	else:
+		hud.visible = _shown_before[0]
+		hud_race.visible = _shown_before[1]
+		hud_info.visible = _shown_before[2]
+	if race:
+		race.set_marker_visible(hud_race.visible)
+	Radio.set_hidden(on)
 
 
 ## The fisheye lens: the world is drawn by a second camera into its own
@@ -676,7 +821,7 @@ func _update_hud() -> void:
 	if track_name != "":
 		device += "  |  track: " + track_name
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
-	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc quit  |  radio: %s (M, N station, , . song; Shift+M props)" % [
+	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc quit, F1 or ? all keys  |  radio: %s (M)" % [
 		roundi(camera.rotation_degrees.x),
 		roundi(camera.fov),
 		"fisheye lens" if fisheye else "flat lens",

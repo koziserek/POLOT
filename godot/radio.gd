@@ -10,14 +10,18 @@ extends Node
 ## last. MP3, Ogg Vorbis and WAV files are played.
 ##
 ## M = music on / off, N = next station, comma and full stop = previous and
-## next song. Switching stations picks each one up at the song it was left
-## at. What was playing is remembered for next time.
+## next song, [ and ] = music quieter and louder. Switching stations picks
+## each one up at the song it was left at. What was playing and how loud is
+## remembered for next time.
+##
+## It also keeps how loud the props are (- and = in flight, see main.gd), so
+## that both volumes are in one place.
 
 ## Where what was playing is kept.
 const FILE := "user://radio.cfg"
 const KINDS := ["mp3", "ogg", "wav"]
-## How loud the music is beside the props, dB.
-const LEVEL_DB := -9.0
+## Volumes go in steps of this, from nothing to 1 (music) or 1.5 (props).
+const VOLUME_STEP := 0.1
 ## How long a message about a key press stays on screen, s.
 const SHOW_FOR := 5.0
 
@@ -27,16 +31,22 @@ var station := 0
 var playing := false
 ## Where the music was looked for.
 var folder := ""
+## How loud the music is, 0..1 (heard as its square: 0.6 is about -9 dB).
+var volume := 0.6
+## How loud the props are, 0..1.5, 1 being as they come.
+var prop_volume := 1.0
+## Raised when the prop volume changes: the new volume.
+signal prop_volume_changed(volume: float)
 
 var _player: AudioStreamPlayer
 var _label: Label
 var _show_until := 0.0
+var _hidden := false
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player = AudioStreamPlayer.new()
-	_player.volume_db = LEVEL_DB
 	_player.finished.connect(func() -> void: _step(1))
 	add_child(_player)
 	var layer := CanvasLayer.new()
@@ -56,6 +66,9 @@ func _ready() -> void:
 	_find_stations()
 	var saved := ConfigFile.new()
 	saved.load(FILE)
+	volume = clampf(saved.get_value("radio", "volume", volume), 0.0, 1.0)
+	prop_volume = clampf(saved.get_value("props", "volume", prop_volume), 0.0, 1.5)
+	_player.volume_linear = volume * volume
 	for i in stations.size():
 		if stations[i]["name"] == saved.get_value("radio", "station", ""):
 			station = i
@@ -65,7 +78,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	_label.visible = Time.get_ticks_msec() / 1000.0 < _show_until
+	_label.visible = not _hidden and Time.get_ticks_msec() / 1000.0 < _show_until
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -81,6 +94,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_step(-1)
 		KEY_PERIOD:
 			_step(1)
+		KEY_BRACKETLEFT:
+			change_volume(-VOLUME_STEP)
+		KEY_BRACKETRIGHT:
+			change_volume(VOLUME_STEP)
 
 
 func toggle() -> void:
@@ -94,6 +111,30 @@ func toggle() -> void:
 		_player.stop()
 		_say("Music off")
 	_remember()
+
+
+func change_volume(by: float) -> void:
+	volume = clampf(snappedf(volume + by, VOLUME_STEP), 0.0, 1.0)
+	_player.volume_linear = volume * volume
+	_say("Music volume %d%%" % roundi(volume * 100.0))
+	_remember()
+
+
+func change_prop_volume(by: float) -> void:
+	prop_volume = clampf(snappedf(prop_volume + by, VOLUME_STEP), 0.0, 1.5)
+	prop_volume_changed.emit(prop_volume)
+	_say("Prop volume %d%%" % roundi(prop_volume * 100.0))
+	_remember()
+
+
+## Say something top right for a few seconds, as the radio's own messages are.
+func say(text: String) -> void:
+	_say(text)
+
+
+## Take the radio's messages off the screen, or let them show again.
+func set_hidden(hidden: bool) -> void:
+	_hidden = hidden
 
 
 func next_station() -> void:
@@ -164,7 +205,9 @@ func _say(text: String) -> void:
 func _remember() -> void:
 	var saved := ConfigFile.new()
 	saved.set_value("radio", "on", playing)
-	saved.set_value("radio", "station", stations[station]["name"])
+	saved.set_value("radio", "station", "" if stations.is_empty() else stations[station]["name"])
+	saved.set_value("radio", "volume", volume)
+	saved.set_value("props", "volume", prop_volume)
 	saved.save(FILE)
 
 
