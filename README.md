@@ -251,7 +251,24 @@ opens into the gate passage, and the top one crosses over it. All of it is
 solid as drawn except the corbels, and all of it is there to fly through.
 The inside of the galleries is limewashed so that it is not too dark to
 see. The ring walls of tiers 2 to 7 get the same parapet on corbels in
-white stone (not solid, as before).
+white stone (not solid, as before). Past every tower, going away from the
+gate, flights of stairs 2.4 m wide go up through the ceilings from gallery
+to gallery and out on to the wall-walk, and from the court behind the main
+gate a stair on each side climbs to the lowest gallery. The gate's two
+leaves stand open in the court and its portcullis is drawn up into the top
+of the passage (drawn only).
+
+What the design brief had only as planned is built by
+`maps/citadel_works.gd`, each thing at the place the generator writes to
+`maps/citadel/land/works.json`: a humped stone bridge with an arch to fly
+under wherever a road crosses a stream (eight), a barred water gate drawn on
+the out-wall where each stream leaves (five), a wood yard at two villages,
+the head of each tier's cistern on its square (a roofed draw-well and a
+grating; the cisterns themselves are not there), the water mains as cover
+slabs up the ramps, a valve house, the two storm drain outfalls with their
+ditches, a foot stair up the cliff from each of tiers 1 to 5 to the next,
+and the goods hoist beside the keel. Bridges, foot stairs, well kerbs and
+the hoist's posts are solid.
 
 `maps/citadel_fancy.tscn` is the same map with `fancy` switched on. The sky
 is a panorama photograph, which also lights the scene, and each drawn surface

@@ -63,6 +63,12 @@ const GATE_TOWER_OFF := 18.5
 ## and its height.
 const PASSAGE_HALF := 1.7
 const PASSAGE_HEIGHT := 4.4
+## Width of the flights of stairs inside the galleries, on the field side.
+const STAIR_WIDE := 2.4
+## The stairs from the gate court: how far from the gate's middle they
+## start, and how long they are, m.
+const COURT_STAIR_FROM := 16.0
+const COURT_STAIR_RUN := 16.0
 ## Corbels are not drawn beyond this, m.
 const FINE_REACH := 700.0
 
@@ -78,6 +84,7 @@ var _fine := {}
 var _slate := {}
 var _dark := {}
 var _pale := {}
+var _wood := {}
 var _sector := 0
 var _pitch := 0
 ## Bearings of every tower, and half the bearing each covers.
@@ -203,8 +210,23 @@ func _build_wall() -> void:
 		var from := GATE_HALF
 		var to := 180.0 - SADDLE_GAP
 		var count := roundi(deg_to_rad(to - from) * R / BAY)
+		# Past every tower, going away from the gate: two bays with the
+		# flights from the lowest gallery to the middle one and from the
+		# top one to the wall-walk, then two with the flight between.
+		var stairs := {}
+		for tower in _towers:
+			if signf(tower) != hand:
+				continue
+			var first := ceili((absf(tower) + _deg(TOWER_RADIUS + 1.5, R) - from) / (to - from) * count)
+			for n in 4:
+				if first + n < count:
+					stairs[first + n] = [1 if n < 2 else 2, n % 2]
+		# The bay where the stair from the gate court lands has no sill.
+		var landing := floori((_deg(COURT_STAIR_FROM + COURT_STAIR_RUN + 2.0, R - THICK) - from) / (to - from) * count)
 		for k in count:
-			_bay(hand * lerpf(from, to, float(k) / count), hand * lerpf(from, to, float(k + 1) / count), false)
+			var role: Array = stairs.get(k, [0, 0])
+			_bay(hand * lerpf(from, to, float(k) / count), hand * lerpf(from, to, float(k + 1) / count), false, role[0], role[1], k == landing)
+		_court_stair(hand)
 		# The middle gallery stops at the gate; all three stop at the saddle.
 		_in_sector(hand * from)
 		var floor_2: float = FLOORS[1]
@@ -215,7 +237,10 @@ func _build_wall() -> void:
 
 ## One bay of the wall, from bearing `b0` to `b1`. `over_gate`: the gate
 ## passage is below, and only the top gallery is there.
-func _bay(b0: float, b1: float, over_gate: bool) -> void:
+## `stair`: 1 or 2 if a flight of stairs goes up through this bay (see
+## `_build_wall`), `phase` 0 for its lower half and 1 for its upper;
+## `open_sill`: the lowest arch has no sill.
+func _bay(b0: float, b1: float, over_gate: bool, stair := 0, phase := 0, open_sill := false) -> void:
 	var bm := (b0 + b1) * 0.5
 	_in_sector(bm)
 	var st := _tool(_stone)
@@ -230,10 +255,21 @@ func _bay(b0: float, b1: float, over_gate: bool) -> void:
 			continue
 		var floor_y: float = FLOORS[i]
 		var ceiling: float = (FLOORS[i + 1] if i < 2 else WALK) - SLAB
-		_bar(st, inner, R, ceiling, ceiling + SLAB, b0, b1)
-		_skin(st, b0, b1, floor_y, ceiling, plain)
-		_arcade(st, b0, b1, floor_y, ceiling)
-		_limewash(b0, b1, floor_y, ceiling, plain)
+		# A flight goes up through the ceiling on the field side of the
+		# corridor: levels 1 and 3 in the first pair of bays, 2 in the next.
+		var flight := (stair == 1 and i != 1) or (stair == 2 and i == 1)
+		if flight:
+			_bar(st, inner, R - SKIN - STAIR_WIDE, ceiling, ceiling + SLAB, b0, b1)
+			_bar(st, R - SKIN, R, ceiling, ceiling + SLAB, b0, b1)
+			var steps := 15
+			for k in steps:
+				var y := floor_y + 3.0 * phase + 3.0 * (k + 1) / steps
+				_bar(st, R - SKIN - STAIR_WIDE, R - SKIN, floor_y, minf(y, ceiling + SLAB), lerpf(b0, b1, float(k) / steps), lerpf(b0, b1, float(k + 1) / steps))
+		else:
+			_bar(st, inner, R, ceiling, ceiling + SLAB, b0, b1)
+		_skin(st, b0, b1, floor_y, ceiling, plain or stair != 0)
+		_arcade(st, b0, b1, floor_y, ceiling, not (open_sill and i == 0))
+		_limewash(b0, b1, floor_y, ceiling, plain or stair != 0, stair != 0)
 	# The wall-walk's parapets.
 	_bar(st, inner, inner + PARAPET, WALK, WALK + 1.0, b0, b1)
 	if _behind_tower(bm, 0.2):
@@ -278,17 +314,21 @@ func _skin(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: float
 ## Inside, a gallery is limewashed, or it would be too dark to see along:
 ## pale faces laid a finger's width over the dark stone of its walls, floor
 ## and ceiling. The splay of each slit and the arches stay bare.
-func _limewash(b0: float, b1: float, floor_y: float, ceiling: float, plain: bool) -> void:
+func _limewash(b0: float, b1: float, floor_y: float, ceiling: float, plain: bool, stairs := false) -> void:
 	var st := _tool(_pale)
 	var gap := 0.02
 	var city := R - THICK + PIER + gap
 	var field := R - SKIN - gap
 	var bm := (b0 + b1) * 0.5
 	var turn := signf(b1 - b0)
-	_quad(st, _p(b0, city, floor_y + gap), _p(b0, field, floor_y + gap), _p(b1, field, floor_y + gap), _p(b1, city, floor_y + gap), Vector3.UP)
-	_quad(st, _p(b0, city, ceiling - gap), _p(b0, field, ceiling - gap), _p(b1, field, ceiling - gap), _p(b1, city, ceiling - gap), Vector3.DOWN)
+	# Where stairs go through, only the half of the floor that is there.
+	var floored := R - SKIN - STAIR_WIDE - gap if stairs else field
+	_quad(st, _p(b0, city, floor_y + gap), _p(b0, floored, floor_y + gap), _p(b1, floored, floor_y + gap), _p(b1, city, floor_y + gap), Vector3.UP)
+	_quad(st, _p(b0, city, ceiling - gap), _p(b0, floored, ceiling - gap), _p(b1, floored, ceiling - gap), _p(b1, city, ceiling - gap), Vector3.DOWN)
 	var inward := -_p(bm, 1.0, 0.0)
-	if plain:
+	if stairs:
+		pass
+	elif plain:
 		_quad(st, _p(b0, field, floor_y), _p(b1, field, floor_y), _p(b1, field, ceiling), _p(b0, field, ceiling), inward)
 	else:
 		var wide := turn * _deg(0.85, R - SKIN)
@@ -304,13 +344,14 @@ func _limewash(b0: float, b1: float, floor_y: float, ceiling: float, plain: bool
 
 ## The city side of a gallery: half a pier at each end of the bay, a round
 ## arch between them and a low sill to keep people in.
-func _arcade(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: float) -> void:
+func _arcade(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: float, sill := true) -> void:
 	var inner := R - THICK
 	var deep := inner + PIER
 	var pier := signf(b1 - b0) * _deg(0.65, inner)
 	_bar(st, inner, deep, floor_y, ceiling, b0, b0 + pier)
 	_bar(st, inner, deep, floor_y, ceiling, b1 - pier, b1)
-	_bar(st, inner, inner + 0.4, floor_y, floor_y + 0.8, b0 + pier, b1 - pier)
+	if sill:
+		_bar(st, inner, inner + 0.4, floor_y, floor_y + 0.8, b0 + pier, b1 - pier)
 	var spring := floor_y + 2.9
 	var crown := ceiling - 0.5
 	var pieces := 6
@@ -325,9 +366,51 @@ func _arcade(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: flo
 				[_p(a, inner, ceiling), _p(a, deep, ceiling), _p(b, deep, ceiling), _p(b, inner, ceiling)])
 
 
-## A pointed head for the gate passage at both of its mouths.
+## A stair from the court behind the main gate up to the lowest gallery,
+## against the wall's inner face, on the side `hand` of the gate.
+func _court_stair(hand: float) -> void:
+	var inner := R - THICK
+	var from := _deg(COURT_STAIR_FROM, inner)
+	var to := _deg(COURT_STAIR_FROM + COURT_STAIR_RUN, inner)
+	var steps := 50
+	var first: float = FLOORS[0]
+	_in_sector(hand * from)
+	var st := _tool(_stone)
+	for k in steps:
+		_bar(st, inner - 2.6, inner, -0.5, first * (k + 1) / steps, hand * lerpf(from, to, float(k) / steps), hand * lerpf(from, to, float(k + 1) / steps))
+	# The landing, and a parapet on the open side all the way up.
+	var end := to + _deg(4.6, inner)
+	_bar(st, inner - 2.6, inner, -0.5, first, hand * to, hand * end)
+	var pieces := 10
+	for k in pieces:
+		var a := lerpf(from, to, float(k) / pieces)
+		var b := lerpf(from, to, float(k + 1) / pieces)
+		_solid(st, [_p(hand * a, inner - 2.6, -0.5), _p(hand * a, inner - 2.3, -0.5), _p(hand * b, inner - 2.3, -0.5), _p(hand * b, inner - 2.6, -0.5)],
+				[_p(hand * a, inner - 2.6, first * k / pieces + 1.1), _p(hand * a, inner - 2.3, first * k / pieces + 1.1), _p(hand * b, inner - 2.3, first * (k + 1) / pieces + 1.1), _p(hand * b, inner - 2.6, first * (k + 1) / pieces + 1.1)])
+	_bar(st, inner - 2.6, inner - 2.3, first, first + 1.1, hand * to, hand * end)
+	_bar(st, inner - 2.6, inner, first, first + 1.1, hand * (end - _deg(0.3, inner)), hand * end)
+
+
+## A pointed head for the gate passage at both of its mouths, the gate's two
+## leaves standing open against the wall in the court, and the portcullis
+## drawn up into the top of the passage.
 func _build_gate_arches() -> void:
 	_in_sector(0.0)
+	var wood := _tool(_wood)
+	var iron := _tool(_dark)
+	for hand: float in [-1.0, 1.0]:
+		var hinge := GATE_HALF + _deg(0.1, R - THICK)
+		_bar(wood, R - THICK - 0.45, R - THICK - 0.05, 0.0, 11.5, hand * hinge, hand * (hinge + _deg(6.9, R - THICK)))
+		for band: float in [1.5, 5.5, 9.5]:
+			_bar(iron, R - THICK - 0.5, R - THICK - 0.44, band, band + 0.35, hand * hinge, hand * (hinge + _deg(6.9, R - THICK)))
+	var grid := R - THICK * 0.5
+	var bars := 20
+	for k in bars + 1:
+		var at := lerpf(-GATE_HALF, GATE_HALF, float(k) / bars)
+		var half := _deg(0.07, grid)
+		_bar(iron, grid - 0.07, grid + 0.07, 12.6, GATE_TOP, at - half, at + half)
+	for k in 6:
+		_bar(iron, grid - 0.05, grid + 0.05, 13.2 + k * 0.85, 13.34 + k * 0.85, -GATE_HALF, GATE_HALF)
 	var st := _tool(_stone)
 	var spring := 11.0
 	var pieces := 10
@@ -478,8 +561,11 @@ func _commit() -> void:
 	var dark := StandardMaterial3D.new()
 	dark.albedo_color = Color(0.01, 0.01, 0.012)
 	dark.roughness = 1.0
+	var timber := StandardMaterial3D.new()
+	timber.albedo_color = Color(0.22, 0.14, 0.08)
+	timber.roughness = 0.8
 	var triangles := 0
-	for set: Array in [[_stone, "Wall", stone, true], [_fine, "Corbels", stone, false], [_slate, "Roofs", slate, true], [_dark, "Slits", dark, false], [_pale, "Limewash", limewash, false]]:
+	for set: Array in [[_stone, "Wall", stone, true], [_fine, "Corbels", stone, false], [_slate, "Roofs", slate, true], [_dark, "Slits", dark, false], [_pale, "Limewash", limewash, false], [_wood, "Doors", timber, false]]:
 		var tools: Dictionary = set[0]
 		for sector: int in tools:
 			var mesh: ArrayMesh = (tools[sector] as SurfaceTool).commit()

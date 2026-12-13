@@ -237,7 +237,8 @@ for th in range(-165, 166, 15):
 item("G1", "Main gate", "gate", 1, (R[0] - WALL1_T / 2, 0, 0), (14, WALL1_T, 18), 90, priority=1, node="wall_outer",
      notes="Opening 14 m wide, 18 m high, facing east, under a pointed arch, between the two gate towers (GATE-TOWERS). "
            "The lowest gallery of the wall opens into the passage on both sides; the top gallery and the wall-walk cross above it. "
-           "Needs doors and a gatehouse.")
+           "Its two leaves stand open in the court and the portcullis is drawn up; a stair on each side of the court goes up to "
+           "the lowest gallery.")
 item("WALL1", "Outer wall", "wall", 1, (0, 0, 0), (2 * R[0], 2 * R[0], WALL1_H), 0, priority=2, node="wall_outer",
      notes="Dark stone, 10 m thick. The block in the model (a solid ring 30 m high with a square block every 15 degrees) is a "
            "stand-in that the map hides: the wall itself is built when the map loads, hollow, to the same plan. See 'The outer wall' "
@@ -813,6 +814,11 @@ for rid, (rname, pts) in RILLS.items():
          notes="7 m wide, in a shallow valley of the shaped land. Needs fords and a mill race at each mill.")
 RILL_PTS = np.vstack(list(rill_line.values()))
 
+WORKS_EXTRA = {}                                       # item id -> what the dressing needs beyond the item itself
+def _unit(v):
+    v = np.asarray(v, float)
+    return (v / max(1e-9, float(np.linalg.norm(v)))).tolist()
+
 for rid, P in rill_line.items():                       # planned: bridges and culverts
     for road_id, Q in road_line.items():
         d = np.min(np.hypot(P[:, None, 0] - Q[None, :, 0], P[:, None, 1] - Q[None, :, 1]), axis=1)
@@ -820,13 +826,30 @@ for rid, P in rill_line.items():                       # planned: bridges and cu
         if len(close):
             i = int(close[np.argmin(d[close])])
             if inside_wall(P[i, 0], P[i, 1]):
+                j = int(np.argmin(np.hypot(Q[:, 0] - P[i, 0], Q[:, 1] - P[i, 1])))
+                WORKS_EXTRA[f"BRIDGE-{rid[-1]}-{road_id.split('-')[1]}"] = dict(
+                    road=_unit(Q[min(j + 1, len(Q) - 1)] - Q[max(j - 1, 0)]), on_road=Q[j].tolist(),
+                    stream=_unit(P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]))
                 item(f"BRIDGE-{rid[-1]}-{road_id.split('-')[1]}", f"Bridge, {ROADS[road_id][0].lower()} over the {RILLS[rid][0].lower()}",
                      "bridge", 0, (P[i, 0], P[i, 1], 0), (14, 8, 4), 0, status="planned", priority=2,
                      notes="Stone arch, high enough to fly under.")
-    out = [i for i in range(len(P)) if not inside_wall(P[i, 0], P[i, 1])]
-    if out:
-        i = out[0]
-        item(f"CULVERT-{rid[-1]}", f"Culvert, {RILLS[rid][0].lower()} under the out-wall", "bridge", 0, (P[i, 0], P[i, 1], 0), (8, 8, 3), 0,
+    # A culvert wherever the stream passes under the out-wall (a stream that rises outside it has none
+    # at its source).
+    within = [inside_wall(P[i, 0], P[i, 1]) for i in range(len(P))]
+    crossings = [i for i in range(1, len(P)) if within[i] != within[i - 1]]
+    def _to_wall(q):
+        best = 1e9
+        for a_, b_ in zip(wall_pts[:-1], wall_pts[1:]):
+            a_, b_ = np.asarray(a_, float), np.asarray(b_, float)
+            t = np.clip(np.dot(q - a_, b_ - a_) / max(1e-9, np.dot(b_ - a_, b_ - a_)), 0, 1)
+            best = min(best, float(np.linalg.norm(q - (a_ + t * (b_ - a_)))))
+        return best
+    # Only where the wall is really built: on the mountain's side the townlands end at the rock.
+    crossings = [i for i in crossings if _to_wall(P[i, :2]) < 40.0]
+    for n, i in enumerate(crossings):
+        cid = f"CULVERT-{rid[-1]}" + ("" if n == 0 else "abcdef"[n])
+        WORKS_EXTRA[cid] = dict(stream=_unit(P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]))
+        item(cid, f"Culvert, {RILLS[rid][0].lower()} under the out-wall", "bridge", 0, (P[i, 0], P[i, 1], 0), (8, 8, 3), 0,
              status="planned", priority=3, notes="Barred water gate through the wall.")
 
 # ================================================================= things close to the city wall
@@ -1159,6 +1182,33 @@ for name, pos, look in SPAWNS:
     M[:3, 3] = p
     scene.graph.update(frame_to=name, frame_from="Spawns", matrix=M)
 
+# Everything that was only planned is now built when the map loads, by maps/citadel_works.gd, at
+# the places written to land/works.json below. What each one amounts to:
+WORKS_BUILT = [
+    ("BRIDGE-", "A humped stone bridge: deck 8 m wide between parapets, one arch of 11 m with 5 m of air over the water, "
+                "a ramp of fill 40 m long at either end. Solid."),
+    ("CULVERT-", "A barred arch 5 m wide drawn on both faces of the wall, where the stream meets it. The wall itself is not cut."),
+    ("V1-WOODYARD", "A fenced yard with stacks of logs, sawn boards under an open shed and a sawing trestle. Not solid."),
+    ("V6-WOODYARD", "A fenced yard with stacks of logs, sawn boards under an open shed and a sawing trestle. Not solid."),
+    ("T7-CISTERN", "Only its head is built: a draw-well under a tiled roof on four posts, and an iron grating in the paving. "
+                   "The cistern itself is still not there."),
+    ("-CISTERN", "Only its head is built, beside the middle of the square and clear of the race lap: a draw-well under a tiled "
+                 "roof on four posts, and an iron grating in the paving. The cistern itself is still not there."),
+    ("W-MAIN-", "Shown as a line of cover slabs up the ramp, 2 m out from the cliff, with an iron cover at either end."),
+    ("W-RISER", "Shown as a small stone valve house where the pipe goes into the rock."),
+    ("DRAIN-", "A barred arch at the foot of the outer wall and a stone-lined ditch 90 m out across the open ground. Moved 7.5 "
+               "degrees round from due north or south, where a tower of the wall now stands."),
+    ("STAIR-", "Built: 2.2 m wide against the rock, 178 steps along 44 m of it, carried on corbels, with a parapet and a postern "
+               "door drawn on the wall at the top. Solid."),
+    ("HOIST", "Built as one timber tower 6 m square from tier 2 to the level of tier 3, braced all the way up, with a treadwheel "
+              "and a jib under a roof on top. Its posts and top floor are solid."),
+]
+WORKS_IDS = [it["id"] for it in ITEMS if it["status"] == "planned"]
+for it in ITEMS:
+    if it["id"] in WORKS_IDS:
+        it["status"] = "dressed"
+        it["node"] = "Works (citadel_works.gd)"
+        it["notes"] += " " + next(text for key, text in WORKS_BUILT if key in it["id"])
 for it in ITEMS:                          # planned items become empty nodes, so they show up in the scene tree
     if it["status"] == "planned":
         M = np.eye(4)
@@ -1262,8 +1312,8 @@ if DESIGN:
               "- **`bearing_deg`** and **`radius_m`** give the same place the way the city is laid out: bearing from east, positive "
               "to the north, and distance from the centre.\n"
               "- **Status** is `greybox` (a placeholder block exists), `planned` (nothing built yet; the model has an empty node "
-              "named `TODO ...` at the spot) or `dressed` (not in the model: built when the map loads, by `maps/citadel_water.gd` or "
-              "`maps/citadel_ramparts.gd`).\n"
+              "named `TODO ...` at the spot) or `dressed` (not in the model: built when the map loads, by `maps/citadel_water.gd`, "
+              "`maps/citadel_ramparts.gd` or `maps/citadel_works.gd`; the node column says which). Nothing is `planned` at present.\n"
               "- **Heights outside the walls**: the model and these lists put everything on the plain at y = 0. In the map the land has "
               "a shape, and each thing stands that much higher or lower: add `land_height(x, z) + 0.3` (see `maps/citadel.gd`).\n"
               "- **Priority** 1 = landmarks and things the city cannot work without, 2 = facilities that shape a street, 3 = fill.\n"
@@ -1309,12 +1359,13 @@ if DESIGN:
              c="The surplus is the point: it waters the saddle's ledges and glasshouses, keeps the fountains running and the cisterns "
                "full, and flushes the street drains. What is left should run on to the streams, which is not modelled."),
         dict(a="Water, siege reserve", b=f"{siege_m3:,.0f} m3 for {SIEGE_DAYS} days at {SIEGE_L_PER_DAY:.0f} litres a head",
-             c="Cisterns are planned under each tier's square but not built. The canal is open and outside the walls for 300 m, and "
+             c="Each tier's square has the head of a cistern (a draw-well and a hatch), but the cisterns themselves are not "
+               "built: there is nothing under the paving. The canal is open and outside the walls for 300 m, and "
                "the waterfall can be turned aside up the mountain: without the cisterns a siege ends when the water does."),
         dict(a="Water, reach", b="Longest walk to a fountain along the main street: " + ", ".join(f"tier {lv} {gaps[lv]:.0f} m" for lv in range(1, 7)),
              c="Acceptable. The west side of every tier is cut off by the saddle and is served from one side only. The aqueducts' "
                "water towers stand above fountains on the south side and the north-west; from bearing 120 round to the keel on the north "
-               "the fountains still depend on the planned mains between cisterns."),
+               "the fountains depend on the mains between cisterns, which are shown only as cover slabs up the ramps."),
         dict(a="Fresh food", b=f"About {ledge_m2 / 1e4:.1f} ha of planted ledges and {ledge_m2 / 1e4:.1f} ha under glass on the saddle's faces, all inside the walls",
              c="Vegetables, fruit and mushrooms for the citadel, the houses of healing and the upper tiers, within the walls' reach and "
                f"watered all year. A garden, not a granary: at about 100 m2 a head for vegetables it feeds some {round(ledge_m2 / 100.0, -1):.0f} people. The market "
@@ -1328,7 +1379,8 @@ if DESIGN:
         dict(a="Gradient", b="Ramps are 20 to 25%",
              c="Too steep for loaded carts (about 10% is the limit). Goods must go up by pack animal, porter or hoist, which is why the carters' yard and granaries are on tier 1."),
         dict(a="Waste", b="No sewers modelled",
-             c="Planned as street drains falling to two outfalls on tier 1, plus a night-soil depot. Needs proper design."),
+             c="The two outfalls under the outer wall and their ditches are built. The street drains that should fall to them, "
+               "and a night-soil depot, are not. Needs proper design."),
         dict(a="Fire", b="Stone city, shared ovens on tier 3, forges kept to the tier-1 wall",
              c="No fire-breaks. The channels on the walls of tiers 3 and 5 put running water above most of the south side."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
@@ -1347,8 +1399,14 @@ if DESIGN:
               "- **Main gate**: the lowest gallery opens into the gate passage on both sides; the top gallery and the wall-walk cross "
               "above it.\n"
               "- **Ring walls**: the walls of tiers 2 to 7 keep the model's shape and get the same parapet on corbels.\n")
-    md.append("Not there yet: stairs between the galleries, the wall-walk and the ground; doors and a portcullis for the gate; rooms "
-              "inside the towers, which are solid.\n")
+    md.append("- **Stairs**: past every tower, going away from the gate, flights 2.4 m wide go up through the ceilings on the "
+              "field side of the corridor: from the lowest gallery to the middle one and from the top one to the wall-walk in the "
+              "first two bays, from the middle to the top in the next two. From the court behind the main gate a stair climbs the "
+              "wall's inner face on each side to the lowest gallery.\n"
+              "- **Gate furniture**: two leaves standing open against the wall in the court, and a portcullis drawn up into the "
+              "top of the passage. Neither is solid, and neither moves.\n")
+    md.append("Not there yet: rooms inside the towers, which are solid; a way from the ground to the galleries anywhere but at "
+              "the main gate.\n")
     md.append("\n### Water and the saddle\n")
     md.append("The saddle, the ridge that joins the city to the mountain, is the city's water main and its kitchen garden.\n")
     md.append(f"- **Source**: a waterfall on the mountain's east flank drops into a basin at the head of the saddle, behind the House of the Kings.\n"
@@ -1440,6 +1498,23 @@ if DESIGN:
     md.append(f"\nPlus {sum(v[0] for v in house_stats.values()):,} ordinary house blocks and {sum(n for (_, _, _, n, _) in VILLAGES)} village "
               f"houses, listed in `items.csv`, and {len(FARM_PTS)} farmsteads, listed in `facilities.csv`.\n")
     open(os.path.join(DESIGN, "DESIGN_BRIEF.md"), "w").write("\n".join(md))
+
+# What the map builds when it loads from this plan's planned items (maps/citadel_works.gd): their
+# places, in the Godot frame, since the model's empty nodes do not carry them.
+WORKS_FILE = os.path.join(os.path.dirname(os.path.abspath(OUT)), "land", "works.json")
+os.makedirs(os.path.dirname(WORKS_FILE), exist_ok=True)
+def _gl_dir(v):
+    return [float(v[0]), 0.0, float(-v[1])]
+works = []
+for it in ITEMS:
+    if it["id"] not in WORKS_IDS:
+        continue
+    extra = WORKS_EXTRA.get(it["id"], {})
+    works.append(dict(id=it["id"], kind=it["kind"], tier=it["tier"], pos=[round(float(v), 2) for v in gl(it["pos"])],
+                      yaw=it["yaw"], size=list(it["size"]),
+                      end=None if it["end"] is None else [round(float(v), 2) for v in gl(it["end"])],
+                      **{k: (_gl_dir(v) if k in ("road", "stream") else [float(v[0]), 0.0, float(-v[1])]) for k, v in extra.items()}))
+json.dump(works, open(WORKS_FILE, "w"), indent=1)
 
 if LAYOUT:
     json.dump(dict(H=H, R=R, GATE=GATE, tunnels=tunnels, ramps=ramps, citadel_ramp=[CIT_X0, CIT_X1, CIT_HW],

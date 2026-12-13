@@ -140,6 +140,9 @@ func _ready() -> void:
 	_build_battlements()
 	_build_tower_top()
 	_build_street_life()
+	if _houses != null:
+		# What the design brief had only as planned: see citadel_works.gd.
+		preload("res://maps/citadel_works.gd").new().build(self, _houses)
 
 	_build_trees()
 	if race_course:

@@ -12,6 +12,7 @@ const WHITE_LEAVES := Color(4.2, 2.5, 10.0)
 ## Nothing is planted on the open land nearer the city than this, to keep
 ## the gate and the walls clear.
 const CITY_EDGE := 600.0
+var _kept_clear: Array = []
 ## Roads and streams are indexed this far from the city each way.
 const INDEXED := 9000.0
 const INDEX_CELL := 128.0
@@ -43,6 +44,7 @@ var _shore := -INF
 
 
 func grow(map: Node3D) -> void:
+	_kept_clear = map.get_meta("no_trees", [])
 	_map = map
 	_land = map._shaped_land()
 	_houses = map.get("_houses")
@@ -210,6 +212,10 @@ func _cover(x: float, z: float) -> int:
 func _barred(x: float, z: float) -> bool:
 	if x * x + z * z < CITY_EDGE * CITY_EDGE:
 		return true
+	# Ground something was built on after the plan was drawn: (x, radius, z).
+	for spot: Vector3 in _kept_clear:
+		if absf(x - spot.x) < spot.y and absf(z - spot.z) < spot.y:
+			return true
 	var h := _land.height(x, z)
 	for offset in [Vector2.ZERO, Vector2(5, 0), Vector2(-5, 0), Vector2(0, 5), Vector2(0, -5)]:
 		if _cover(x + offset.x, z + offset.y) < 0 or absf(_land.height(x + offset.x, z + offset.y) - h) > 2.5:

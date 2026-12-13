@@ -243,8 +243,16 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
   none of the kit's white towers on the ring walls of tiers 2 to 7, so the
   two cities are not solid in exactly the same places. The outer wall and
   its towers are the same on all three.
-- The outer wall's galleries, tower passages and wall-walk were checked by
-  dropping the drone onto them and in pictures; nobody has flown them.
+- The outer wall's galleries, tower passages, stairs and wall-walk, and the
+  works of `citadel_works.gd` (bridges, foot stairs, hoist, cistern heads
+  and the rest) were checked by dropping the drone onto them and in
+  pictures; nobody has flown them. A drone set down on any of the stairs
+  slides to the bottom.
+- The foot stairs and cistern heads are placed by rule. With the bought
+  kits, a planted tree or a garden bed may stand in one of them: not looked
+  at site by site.
+- Culverts, water mains, the valve house, drains and wood yards are drawn
+  only. The cisterns are heads on the paving with nothing beneath.
   Houses on tier 1 that are taller than 10 m stand in front of some arches
   of the lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly
@@ -281,7 +289,10 @@ the firmware paths and build scripts do not fit.
   to the geometry lands in all three. The outer wall
   (`godot/maps/citadel_ramparts.gd`) is about 495,000 triangles and replaces
   the greybox's `wall_outer`, which stays in the model, hidden, because the
-  houses that lean on the wall still read it. The design brief describes
+  houses that lean on the wall still read it. The brief's once-planned items
+  are built by `godot/maps/citadel_works.gd` from
+  `godot/maps/citadel/land/works.json`, which the generator writes; nothing
+  in the brief is `planned` any more and the model has no `TODO` nodes. The design brief describes
   the built wall; it is generated, so change
   `godot/maps/citadel/tools/build_citadel.py` and run it again, not the
   brief.
@@ -321,8 +332,13 @@ the firmware paths and build scripts do not fit.
 4. A setting for antialiasing on the start screen (command line only today).
 5. More planes (flying wing, V-tail), self-levelling modes, and landing are
    untouched.
-6. Fly the citadel's galleries and the new displays; decide whether the
-   limewashed gallery interiors stay.
+6. Fly the citadel's galleries, stairs and bridges and the new displays;
+   decide whether the limewashed gallery interiors stay.
+9. Citadel, still open: rooms inside the outer wall's towers; a way from
+   the ground to the galleries other than at the main gate; doors and
+   gatehouses for gates 2 to 6; the cisterns themselves; street drains;
+   what the brief's notes ask for on greybox items (village wells and
+   greens, fords and mill races).
 7. Compare turtle mode's choice of motors with Betaflight's, and try it
    with each firmware flying.
 8. Run `citadel_simple` on a weak graphics card.
