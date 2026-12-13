@@ -18,8 +18,24 @@ extends RefCounted
 ##   road, ending at a postern door;
 ## - the goods hoist beside the keel: a timber tower with a treadwheel.
 ##
-## Bridges, stairs, well kerbs and the hoist's posts are solid. The rest is
-## drawn only.
+## And what the brief's notes asked for on things that were already there:
+##
+## - under the squares of tiers 2 to 5 the generator cuts a cistern into
+##   the rock, with a ramp down from either end of the square; here it gets
+##   its water;
+## - a gatehouse over each of gates 2 to 6, with the gate's leaves standing
+##   open and a portcullis drawn up; lamps down the sloping tunnel of the
+##   seventh gate, a low wall round its mouth in the court and a lodge;
+## - a grating every 24 m along each tier's main street, for the drains;
+## - a patrol post on the out-wall about every 3 km;
+## - at each watermill a wheel, a mill race and a ford of stepping stones;
+## - in each village a well and a cross on a green, and garden plots
+##   behind the houses;
+## - field barns out among the plots.
+##
+## Bridges, stairs, well kerbs, the hoist's posts, gatehouses, patrol posts,
+## barns and the walls round the seventh gate are solid. The rest is drawn
+## only.
 
 const Ramparts := preload("res://maps/citadel_ramparts.gd")
 const Soup := preload("res://maps/citadel_soup.gd")
@@ -35,12 +51,25 @@ const TIMBER := Color(0.30, 0.20, 0.11)
 const BARK := Color(0.19, 0.13, 0.08)
 const SAWN := Color(0.58, 0.44, 0.26)
 const TILE := Color(0.36, 0.155, 0.08)
+const SOIL := Color(0.16, 0.11, 0.07)
+const LEAF := Color(0.13, 0.25, 0.07)
+const WATER := Color(0.03, 0.07, 0.10)
+const LAMP := Color(1.0, 0.72, 0.36)
+## Bearing of the gate into each of tiers 2 to 6, as in the design brief.
+const GATES: Array[float] = [-45.0, 45.0, -50.0, 52.0, -68.0]
+## Middle of each tier's main street, as a distance from the city's centre.
+const STREETS: Array[float] = [429.0, 364.0, 301.0, 239.0, 179.0, 117.0]
 
 var map: Node3D
 var houses: RefCounted
 var root: Node3D
 var things: Soup
 var built := {}
+var grates: Soup
+## Many small buildings far apart, gathered into a few meshes.
+var _far_walls: SurfaceTool
+var _far_roofs: SurfaceTool
+var _far_thatch: SurfaceTool
 var _white: ShaderMaterial
 var _grey: ShaderMaterial
 
@@ -59,9 +88,27 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 	things = Soup.new(96.0, 700.0)
 	_white = map.call("_stone_mat", WHITE, Color(0.62, 0.61, 0.58), Vector2(1.4, 0.7), 1.2)
 	_grey = map.call("_stone_mat", GREY, Color(0.44, 0.42, 0.38), Vector2(1.6, 0.8), 1.4)
+	grates = Soup.new(64.0, 170.0, false)
+	_far_walls = _begin()
+	_far_roofs = _begin()
+	_far_thatch = _begin()
+	var sites := 0
 	for work: Dictionary in works:
 		var id: String = work["id"]
 		var done := true
+		if not work.has("pos"):
+			# Not an item of the brief's but something an item's notes asked for.
+			sites += 1
+			match work["kind"]:
+				"post":
+					_patrol_post(work)
+				"mill":
+					_mill_works(work)
+				"village":
+					_village_green(work)
+				"barn":
+					_barn(work)
+			continue
 		if id.begins_with("BRIDGE-"):
 			_bridge(work)
 		elif id.begins_with("CULVERT-"):
@@ -86,8 +133,19 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 			built[id] = true
 		else:
 			push_warning("citadel: %s was not built" % id)
+	for k in GATES.size():
+		_gatehouse(k + 1, GATES[k])
+	_seventh_gate()
+	_street_drains()
+	_add(_far_walls, "Posts_and_barns", _grey, true)
+	_add(_far_roofs, "Post_roofs", map.get("_roof_mat"), true)
+	var thatch := StandardMaterial3D.new()
+	thatch.albedo_color = Color(0.40, 0.33, 0.18)
+	thatch.roughness = 1.0
+	_add(_far_thatch, "Barn_roofs", thatch, true)
 	things.commit(root, "Small_things", houses.get("prop_mat"))
-	print("citadel: %d of %d planned works built" % [built.size(), works.size()])
+	grates.commit(root, "Street_drains", houses.get("prop_mat"))
+	print("citadel: %d of %d planned works built, and %d other sites" % [built.size(), works.size() - sites, sites])
 
 
 # --- Helpers -----------------------------------------------------------------
@@ -368,6 +426,15 @@ func _cistern_head(work: Dictionary) -> bool:
 	var floor_y := (tier - 1) * STEP
 	var want := _v(work["pos"])
 	want.y = floor_y
+	if work.has("cistern"):
+		# The hall is cut in the model's rock; this is the water it stands in.
+		var hall: Dictionary = work["cistern"]
+		var frame := Transform3D(Basis(Vector3.UP, deg_to_rad(work["yaw"])), want)
+		var level: float = -float(hall["deep"]) + 1.1
+		things.box(frame * Vector3(0.0, level, 0.0), frame.basis.x * (2.0 * float(hall["hall"]) + 0.6), Vector3(0, 0.1, 0), frame.basis.z * (2.0 * float(hall["half_wide"])), WATER)
+		for hand: float in [-1.0, 1.0]:
+			# A lamp at the foot of each ramp.
+			things.box(frame * Vector3(hand * (float(hall["hall"]) - 0.4), -float(hall["deep"]) + 3.4, float(hall["half_wide"]) - 0.15), Vector3(0.3, 0, 0), Vector3(0, 0.4, 0), Vector3(0, 0, 0.3), LAMP, Soup.lamp(1.0))
 	var out := Vector3(want.x, 0.0, want.z).normalized()
 	var along := Vector3.UP.cross(out)
 	var spot := Vector3.INF
@@ -625,3 +692,271 @@ func _hoist(work: Dictionary) -> void:
 	# The rope, and a crate hanging half way.
 	things.box(at * Vector3(0.0, tall * 0.5 + 6.0, 0.0), Vector3(0.05, 0, 0), Vector3(0, tall - 12.0 + 4.0, 0), Vector3(0, 0, 0.05), SAWN)
 	things.box(at * Vector3(0.0, 11.0, 0.0), Vector3(1.3, 0, 0), Vector3(0, 1.1, 0), Vector3(0, 0, 1.3), SAWN, Soup.bands(4.0))
+
+
+# --- A roofed block, for the small buildings ---------------------------------
+
+## Walls `size` (along, up, across) in the frame `at`, into `walls`, under a
+## ridged roof into `roofs` that overhangs by `over` and rises `rise`.
+func _hut(walls: SurfaceTool, roofs: SurfaceTool, at: Transform3D, size: Vector3, rise: float, over := 0.4) -> void:
+	var hx := size.x * 0.5
+	var hz := size.z * 0.5
+	_block(walls, at, Vector3(-hx, 0.0, -hz), Vector3(hx, size.y, hz))
+	# The gables, in the walls' stone.
+	for hand: float in [-1.0, 1.0]:
+		Ramparts._tri(walls, at * Vector3(hand * hx, size.y, -hz), at * Vector3(hand * hx, size.y, hz), at * Vector3(hand * hx, size.y + rise, 0.0), at.basis.x * hand)
+	var ridge_a := at * Vector3(-hx - over, size.y + rise + 0.1, 0.0)
+	var ridge_b := at * Vector3(hx + over, size.y + rise + 0.1, 0.0)
+	for hand: float in [-1.0, 1.0]:
+		var drop := rise * (hz + over) / hz
+		var eave_a := at * Vector3(-hx - over, size.y + rise + 0.1 - drop, hand * (hz + over))
+		var eave_b := at * Vector3(hx + over, size.y + rise + 0.1 - drop, hand * (hz + over))
+		Ramparts._quad(roofs, ridge_a, ridge_b, eave_b, eave_a, at.basis.z * hand + Vector3.UP)
+		Ramparts._quad(roofs, ridge_a - Vector3.UP * 0.02, ridge_b - Vector3.UP * 0.02, eave_b - Vector3.UP * 0.02, eave_a - Vector3.UP * 0.02, -at.basis.z * hand - Vector3.UP)
+
+
+# --- Gates 2 to 6 ------------------------------------------------------------
+
+## A gatehouse over gate `k + 1` (through the wall of tier `k + 1`), between
+## the two towers the model gives it; the gate's leaves standing open inside
+## and its portcullis drawn up into the head of the opening.
+func _gatehouse(k: int, bearing: float) -> void:
+	var radius := TIER_RADIUS[k]
+	var floor_y := k * STEP
+	var top := floor_y + 10.0
+	var out := Ramparts._p(bearing, 1.0, 0.0)
+	var along := Vector3.UP.cross(out)
+	var at := Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)), Ramparts._p(bearing, radius - 2.0, top))
+	var walls := _begin()
+	var roofs := _begin()
+	_hut(walls, roofs, at, Vector3(13.0, 4.4, 6.4), 2.6, 0.5)
+	_add(walls, "G%d_gatehouse" % (k + 1), _white, true)
+	_add(roofs, "G%d_gatehouse_roof" % (k + 1), map.get("_roof_mat"), true)
+	# Windows to the field and to the city.
+	for face: float in [-1.0, 1.0]:
+		for col in [-4.0, 0.0, 4.0]:
+			things.box(at * Vector3(col, 2.3, face * 3.22), along * 0.9, Vector3(0, 1.5, 0), out * 0.06, DARK)
+			things.box(at * Vector3(col, 1.45, face * 3.26), along * 1.3, Vector3(0, 0.14, 0), out * 0.14, Color(0.7, 0.69, 0.66))
+	# The leaves: swung right back, edge on to the street.
+	var hinge := Ramparts._p(bearing, radius - 4.2, floor_y)
+	for hand: float in [-1.0, 1.0]:
+		var leaf := hinge + along * hand * 5.25 - out * 2.5 + Vector3.UP * 3.8
+		things.box(leaf, along * 0.28, Vector3(0, 7.6, 0), out * 5.0, TIMBER, Soup.bands(6.0))
+		for band: float in [-2.6, 0.0, 2.6]:
+			things.box(leaf + Vector3.UP * band - along * hand * 0.16, along * 0.06, Vector3(0, 0.3, 0), out * 5.0, IRON)
+	# The portcullis, its feet just showing under the head of the opening.
+	var grid := Ramparts._p(bearing, radius - 2.0, floor_y)
+	for n in range(-7, 8):
+		things.box(grid + along * n * 0.66 + Vector3.UP * 7.25, along * 0.1, Vector3(0, 1.5, 0), out * 0.1, IRON)
+	for row: float in [6.75, 7.5]:
+		things.box(grid + Vector3.UP * row, along * 9.9, Vector3(0, 0.1, 0), out * 0.08, IRON)
+
+
+## The seventh gate is a tunnel that climbs into the citadel court: lamps
+## down both its walls, a low wall round its mouth, and a lodge for the
+## guard beside it.
+func _seventh_gate() -> void:
+	var low := Vector3(116.0, 5.0 * STEP, 0.0)
+	var high := Vector3(54.4, 6.0 * STEP, 0.0)
+	var count := 9
+	for n in count:
+		var p := low.lerp(high, (n + 0.5) / count)
+		for hand: float in [-1.0, 1.0]:
+			var on_wall := p + Vector3(0.0, 2.7, hand * 4.9)
+			things.box(on_wall, Vector3(0.24, 0, 0), Vector3(0, 0.34, 0), Vector3(0, 0, 0.2), LAMP, Soup.lamp(1.0))
+			things.box(on_wall + Vector3(0.0, -0.24, hand * 0.05), Vector3(0.3, 0, 0), Vector3(0, 0.08, 0), Vector3(0, 0, 0.3), IRON)
+	# The mouth in the court: the floor is open from x = 54.4 to where the
+	# tunnel's roof comes up through it.
+	var court := 6.0 * STEP
+	var east := 116.0 - (court - 9.0 - 5.0 * STEP) / tan(deg_to_rad(30.0)) + 0.6
+	var st := _begin()
+	var frame := Transform3D(Basis(), Vector3(0.0, court, 0.0))
+	for hand: float in [-1.0, 1.0]:
+		if houses.call("open_ground", Vector3(62.0, court, hand * 6.2), {}, 0.3):
+			_block(st, frame, Vector3(54.4, 0.0, hand * 5.7 - 0.2), Vector3(east, 1.1, hand * 5.7 + 0.2))
+	if houses.call("open_ground", Vector3(east + 0.8, court, 0.0), {}, 0.3):
+		_block(st, frame, Vector3(east - 0.2, 0.0, -5.9), Vector3(east + 0.2, 1.1, 5.9))
+	_add(st, "G7_mouth", _white, true)
+	for hand: float in [-1.0, 1.0]:
+		var spot := Vector3(63.0, court, hand * 10.5)
+		var free := true
+		for corner: Vector2 in [Vector2(0, 0), Vector2(2.6, 2.2), Vector2(-2.6, 2.2), Vector2(2.6, -2.2), Vector2(-2.6, -2.2)]:
+			free = free and houses.call("open_ground", spot + Vector3(corner.x, 0.0, corner.y), {}, 0.2, 0.5)
+		if not free:
+			continue
+		var walls := _begin()
+		var roofs := _begin()
+		var at := Transform3D(Basis(), spot)
+		_hut(walls, roofs, at, Vector3(4.6, 2.8, 3.8), 1.5)
+		_add(walls, "G7_lodge", _white, true)
+		_add(roofs, "G7_lodge_roof", map.get("_roof_mat"), true)
+		_door(spot + Vector3(0.0, 0.0, -hand * 1.9), Vector3(0.0, 0.0, -hand), 1.0, 2.0)
+		break
+
+
+# --- Street drains -----------------------------------------------------------
+
+## An iron grating in the paving every 24 m along each tier's main street.
+func _street_drains() -> void:
+	for tier in STREETS.size():
+		var radius := STREETS[tier]
+		var floor_y := tier * STEP
+		var count := int(TAU * radius / 24.0)
+		for n in count:
+			var angle := TAU * n / count
+			var p := Vector3(radius * cos(angle), floor_y, -radius * sin(angle))
+			if not houses.call("open_ground", p, {}, 0.08, 1.0):
+				continue
+			var out := Vector3(p.x, 0.0, p.z).normalized()
+			var along := Vector3.UP.cross(out)
+			grates.box(p + Vector3.UP * 0.02, along * 1.2, Vector3(0, 0.03, 0), out * 0.6, DARK)
+			for bar in 5:
+				grates.box(p + along * (bar - 2) * 0.24 + Vector3.UP * 0.035, along * 0.07, Vector3(0, 0.03, 0), out * 0.6, IRON)
+			grates.box(p + Vector3.UP * 0.015, along * 1.45, Vector3(0, 0.03, 0), out * 0.85, Color(0.55, 0.54, 0.51))
+
+
+# --- Out in the townlands ----------------------------------------------------
+
+## A small roofed watch post on top of the out-wall.
+func _patrol_post(work: Dictionary) -> void:
+	var at := _v(work["at"])
+	var along := _v(work["along"])
+	at.y = _land(at.x, at.z) + 12.3
+	var frame := _frame(at, along)
+	_hut(_far_walls, _far_roofs, frame, Vector3(7.0, 4.2, 9.2), 2.2, 0.5)
+	for face: float in [-1.0, 1.0]:
+		for col: float in [-2.0, 2.0]:
+			things.box(frame * Vector3(col, 2.2, face * 4.62), frame.basis.x * 0.2, Vector3(0, 1.3, 0), frame.basis.z * 0.06, DARK)
+
+
+## At a watermill: its wheel, the race that turns it, and stepping stones
+## across the stream a little way below.
+func _mill_works(work: Dictionary) -> void:
+	var at := _v(work["at"])
+	var along := _v(work["along"]).normalized()
+	var side := _v(work["side"]).normalized()
+	var surface := func(p: Vector3) -> Vector3:
+		return Vector3(p.x, _land(p.x, p.z) + 0.3, p.z)
+	# The wheel stands in the race, against the mill's stream side.
+	var hub: Vector3 = surface.call(at + side * 4.2) + Vector3.UP * 2.1
+	things.cyl(hub, Vector3(0, 4.8, 0), side * 1.1, along * 4.8, SAWN, Soup.bands(16.0))
+	things.cyl(hub, Vector3(0, 0.35, 0), side * 2.6, along * 0.35, TIMBER)
+	# The race: a narrow stone channel taken off the stream above the mill
+	# and let back into it below.
+	var pieces := 20
+	for n in pieces:
+		var f0 := -42.0 + 62.0 * n / pieces
+		var f1 := -42.0 + 62.0 * (n + 1) / pieces
+		var swing := func(f: float) -> float:
+			# In from the stream's edge, along beside it, and back.
+			return 4.2 * smoothstep(-42.0, -30.0, f) * (1.0 - smoothstep(12.0, 20.0, f)) + 2.4
+		var a: Vector3 = surface.call(at + along * f0 + side * swing.call(f0))
+		var b: Vector3 = surface.call(at + along * f1 + side * swing.call(f1))
+		var run := b - a
+		var across := Vector3(run.x, 0.0, run.z).normalized().cross(Vector3.UP)
+		things.box((a + b) * 0.5 + Vector3.UP * 0.1, run * 1.05, Vector3(0, 0.06, 0), across * 1.4, WATER)
+		for hand: float in [-1.0, 1.0]:
+			things.box((a + b) * 0.5 + across * hand * 0.9 + Vector3.UP * 0.2, run * 1.05, Vector3(0, 0.4, 0), across * 0.4, Color(0.5, 0.48, 0.44))
+	# The ford.
+	var ford := at + along * 34.0
+	for n in range(-5, 6):
+		var stone: Vector3 = surface.call(ford + side * n * 0.95)
+		things.cyl(stone + Vector3.UP * 0.1, side * 0.8, Vector3(0, 0.3, 0), along * 0.7, Color(0.46, 0.45, 0.42))
+	for hand: float in [-1.0, 1.0]:
+		var bank: Vector3 = surface.call(ford + side * hand * 7.5)
+		things.box(bank + Vector3.UP * 0.03, side * 5.0, Vector3(0, 0.06, 0), along * 3.0, Color(0.45, 0.40, 0.31))
+
+
+## A draw-well under a tiled roof on four posts, standing in the frame `at`.
+func _well(at: Transform3D, name: String) -> void:
+	var st := _begin()
+	var sides := 8
+	for k in sides:
+		var a := TAU * k / sides
+		var b := TAU * (k + 1) / sides
+		Ramparts._solid(st, [at * Vector3(cos(a) * 0.9, 0.0, sin(a) * 0.9), at * Vector3(cos(a) * 1.3, 0.0, sin(a) * 1.3), at * Vector3(cos(b) * 1.3, 0.0, sin(b) * 1.3), at * Vector3(cos(b) * 0.9, 0.0, sin(b) * 0.9)],
+				[at * Vector3(cos(a) * 0.9, 0.9, sin(a) * 0.9), at * Vector3(cos(a) * 1.3, 0.9, sin(a) * 1.3), at * Vector3(cos(b) * 1.3, 0.9, sin(b) * 1.3), at * Vector3(cos(b) * 0.9, 0.9, sin(b) * 0.9)])
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			_block(st, at, Vector3(sx * 1.5 - 0.12, 0.0, sz * 1.5 - 0.12), Vector3(sx * 1.5 + 0.12, 2.8, sz * 1.5 + 0.12))
+	_add(st, name, _grey, true)
+	var roof := _begin()
+	var tip := at * Vector3(0.0, 4.2, 0.0)
+	var eaves := [at * Vector3(-2.1, 2.8, -2.1), at * Vector3(2.1, 2.8, -2.1), at * Vector3(2.1, 2.8, 2.1), at * Vector3(-2.1, 2.8, 2.1)]
+	for k in 4:
+		Ramparts._tri(roof, eaves[k], eaves[(k + 1) % 4], tip, (eaves[k] + eaves[(k + 1) % 4]) * 0.5 - at.origin + Vector3.UP * 3.0)
+	_add(roof, name + "_roof", map.get("_roof_mat"), false)
+	things.cyl(at * Vector3(0.0, 0.86, 0.0), at.basis.x * 1.8, Vector3(0, 0.04, 0), at.basis.z * 1.8, DARK)
+	things.cyl(at * Vector3(0.0, 2.0, 0.0), Vector3.UP * 0.24, at.basis.x * 2.9, at.basis.z * 0.24, TIMBER)
+
+
+## A village's green: a well and a stone cross on steps beside the road,
+## where there is room between the houses; and behind the houses on both
+## sides, fenced garden plots with their beds.
+func _village_green(work: Dictionary) -> void:
+	var centre := _v(work["at"])
+	var along := _v(work["along"]).normalized()
+	var across := Vector3(-along.z, 0.0, along.x)
+	var long: float = work["long"]
+	var stand := func(t: float, lateral: float) -> Vector3:
+		var p := centre + along * t + across * lateral
+		p.y = _land(p.x, p.z) + 0.3
+		return p
+	var room := func(t: float, lateral: float, reach: float) -> bool:
+		for corner: Vector2 in [Vector2(0, 0), Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			if houses.call("inside_block", stand.call(t + corner.x * reach, lateral + corner.y * reach) + Vector3.UP, {}, 2.0):
+				return false
+		return true
+	var green := Vector2(0.0, 17.0)
+	var found := false
+	for t: float in [0.0, 24.0, -24.0, 48.0, -48.0, 72.0, -72.0, 96.0, -96.0]:
+		for lateral: float in [15.0, -15.0, 21.0, -21.0]:
+			if not found and room.call(t, lateral, 7.0):
+				green = Vector2(t, lateral)
+				found = true
+	var id: String = work["id"]
+	var spot: Vector3 = stand.call(green.x, green.y)
+	var frame := _frame(spot, along)
+	_well(frame, id + "_well")
+	# The cross: three steps, a shaft and a head.
+	var cross: Vector3 = stand.call(green.x + 6.5, green.y)
+	var cross_frame := _frame(cross, along)
+	var st := _begin()
+	for step in 3:
+		var half := 1.5 - step * 0.4
+		_block(st, cross_frame, Vector3(-half, step * 0.25, -half), Vector3(half, (step + 1) * 0.25, half))
+	_block(st, cross_frame, Vector3(-0.14, 0.75, -0.14), Vector3(0.14, 3.6, 0.14))
+	_block(st, cross_frame, Vector3(-0.6, 2.9, -0.12), Vector3(0.6, 3.15, 0.12))
+	_add(st, id + "_cross", _grey, true)
+	# A bench either side of the well.
+	for hand: float in [-1.0, 1.0]:
+		var bench: Vector3 = stand.call(green.x - 4.2, green.y + hand * 2.2)
+		things.box(bench + Vector3.UP * 0.45, along * 0.4, Vector3(0, 0.08, 0), across * 1.7, SAWN)
+		for leg: float in [-0.7, 0.7]:
+			things.box(bench + across * leg + Vector3.UP * 0.22, along * 0.3, Vector3(0, 0.44, 0), across * 0.08, TIMBER)
+	# Garden plots: 12 m along the village by 14 m deep, behind the houses.
+	var t := -long * 0.5 + 14.0
+	while t < long * 0.5 - 14.0:
+		for hand: float in [-1.0, 1.0]:
+			if not room.call(t, hand * 41.0, 6.5):
+				continue
+			var plot: Vector3 = stand.call(t, hand * 41.0)
+			for edge: Array in [[along * 6.0, across * 14.0], [-along * 6.0, across * 14.0], [across * 7.0, along * 12.0], [-across * 7.0, along * 12.0]]:
+				var off: Vector3 = edge[0]
+				var run: Vector3 = edge[1]
+				things.box(plot + off + Vector3.UP * 0.45, run, Vector3(0, 0.9, 0), run.normalized().cross(Vector3.UP) * 0.07, Color(0.33, 0.25, 0.14), Soup.bands(5.0))
+			for bed in 4:
+				var row := plot + along * (bed - 1.5) * 2.7
+				things.box(row + Vector3.UP * 0.08, along * 1.9, Vector3(0, 0.16, 0), across * 12.4, SOIL)
+				for line: float in [-0.45, 0.45]:
+					things.box(row + along * line + Vector3.UP * 0.3, along * 0.5, Vector3(0, 0.34, 0), across * 12.0, LEAF.lerp(Color(0.22, 0.3, 0.08), fmod(bed * 0.37 + t * 0.013, 1.0)))
+		t += 15.0
+
+
+## A stone barn under thatch, out in the fields.
+func _barn(work: Dictionary) -> void:
+	var at := _v(work["at"])
+	at.y = _land(at.x, at.z)
+	var frame := _frame(at, _v(work["along"]))
+	_hut(_far_walls, _far_thatch, frame, Vector3(11.0, 3.4, 6.6), 3.0, 0.6)
+	_door(frame * Vector3(0.0, 0.3, 3.3), frame.basis.z, 2.6, 2.7)

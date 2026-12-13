@@ -211,13 +211,13 @@ CIT_X1 = CIT_X0 - CIT_RUN
 CIT_CLEAR, CIT_HW = 9.0, 5.0
 cuts.append(m_prism_xz([(CIT_X0, H[5]), (CIT_X1, H[6]), (CIT_X1, H[6] + CIT_CLEAR), (CIT_X0, H[5] + CIT_CLEAR)],
                        -CIT_HW, CIT_HW))
-rock = rock - Manifold.batch_boolean(cuts, OpType.Add)
-add_m("rock", rock)
+# The rock is finished further down, once the squares are placed: the cisterns are cut under them.
 add_m("paving", Manifold.cylinder(-GROUND_Z, R[0] + 25, R[0] + 25, 160).translate([0, 0, GROUND_Z]))
 
 item("G7", "Seventh gate: sloping tunnel to the citadel", "tunnel", 7, (CIT_X0, 0, H[5]), (10.0, CIT_RUN, CIT_CLEAR), 0,
      priority=1, node="rock", end=(CIT_X1, 0, H[6]),
-     notes="Starts inside keel tunnel K6, climbs west at 30 degrees, opens in the citadel court. Needs a gatehouse and lamps.")
+     notes="Starts inside keel tunnel K6, climbs west at 30 degrees, opens in the citadel court. Lamps down both walls, a low wall round the mouth "
+           "in the court and a guard's lodge beside it (maps/citadel_works.gd).")
 item("KEEL", "The keel", "structure", 0, (KEEL_BASE, 0, 0), (KEEL_TIP - KEEL_BASE, 2 * KEEL_HW, H[6]), 0, priority=2,
      node="rock", end=(KEEL_TIP, 0, H[6]), notes="Rock prow from the citadel to above the main gate. Top is a walkway with parapets.")
 for k in range(7):
@@ -276,7 +276,8 @@ for k in range(1, 6):
         polar_box("walls", R[k] - 5, GATE[k] + s * math.degrees(9.5 / R[k]), H[k], 6, 6, 17)
     gx, gy = polar(R[k] - WALL_T / 2, GATE[k])
     item(f"G{k + 1}", f"Gate {k + 1}", "gate", k + 1, (gx, gy, H[k]), (10, WALL_T, 8), GATE[k] + 90, priority=1, node="walls",
-         notes=f"Opening 10 m wide, 8 m high, on bearing {GATE[k]:.0f}. Needs doors and a gatehouse.")
+         notes=f"Opening 10 m wide, 8 m high, on bearing {GATE[k]:.0f}. A gatehouse stands over it between the two towers, "
+               "its two leaves stand open inside and the portcullis is drawn up (maps/citadel_works.gd).")
     item(f"WALL{k + 1}", f"Wall of tier {k + 1}", "wall", k + 1, (0, 0, H[k]), (2 * R[k], 2 * R[k], WALL_H), 0, priority=3,
          node="walls", notes="White stone, 4 m thick, 10 m above its own tier.")
 item("DOOR", "Closed door to the tombs", "gate", 6, (-R[5] + WALL_T / 2, 0, H[5]), (8, WALL_T, 8), 90, priority=2, node="walls",
@@ -418,18 +419,43 @@ def reserve(id, level, bearing, rows, length):
     PLOTS.append((level, bearing, half, ra, rb))
     return ra, rb, rc
 
+CISTERN_HW, CISTERN_DEEP = 6.0, 8.0     # half the width of a cistern's hall, and its floor below the square
+CISTERNS = {}       # tier -> the measures of the cistern cut under its square
 square_of = {}      # (tier, bearing) -> centre radius of a market square, for fountains that sit in one
 for (pid, name, kind, level, bearing, rows, length, height, prio, notes) in PROGRAMME:
     ra, rb, rc = reserve(pid, level, bearing, rows, length)
     node = landmark(pid, name, kind, level)
     x, y = polar(rc, bearing)
-    if height == 0:
+    if height == 0 and kind == "square" and 2 <= level <= 5:
+        # A cistern under the square: a hall in the rock with a ramp down to it from either end of
+        # the square, 4 m wide. Local frame: x along the tier, y across it.
+        top = H[level - 1]
+        half = length / 2.0
+        hall = max(2.5, half - 12.5)
+        turn = lambda m: m.rotate([0, 0, bearing + 90]).translate([x, y, 0])
+        hollow = [m_box(-hall, hall, -CISTERN_HW, CISTERN_HW, top - CISTERN_DEEP, top - 2.0)]
+        mouths = []
+        for side in (-1, 1):
+            hollow.append(m_prism_xz([(side * hall, top - CISTERN_DEEP), (side * (half - 1.5), top + 0.3),
+                                      (side * (half - 9.0), top + 0.3), (side * hall, top - 2.0)], -2.0, 2.0))
+            mouths.append(m_box(min(side * (half - 9.0), side * (half - 1.5)), max(side * (half - 9.0), side * (half - 1.5)),
+                                -2.0, 2.0, top - 1.0, top + 1.0))
+        cuts.append(turn(Manifold.batch_boolean(hollow, OpType.Add)))
+        add_m(node, m_polar_box(rc, bearing, top, length, rb - ra, 0.15) - turn(Manifold.batch_boolean(mouths, OpType.Add)))
+        CISTERNS[level] = dict(hall=float(hall), half_wide=CISTERN_HW, deep=CISTERN_DEEP, mouth_from=float(half - 9.0), mouth_to=float(half - 1.5))
+        square_of[(level, bearing)] = rc
+        item(pid, name, kind, level, (x, y, H[level - 1]), (length, rb - ra, 0), bearing + 90, priority=prio, node=node,
+             notes=(notes + " " if notes else "") + "A ramp at either end goes down to the cistern underneath.")
+    elif height == 0:
         polar_box(node, rc, bearing, H[level - 1], length, rb - ra, 0.15)
         square_of[(level, bearing)] = rc
         item(pid, name, kind, level, (x, y, H[level - 1]), (length, rb - ra, 0), bearing + 90, priority=prio, notes=notes, node=node)
     else:
         polar_box(node, rc, bearing, H[level - 1], length, rb - ra, height)
         item(pid, name, kind, level, (x, y, H[level - 1]), (length, rb - ra, height), bearing + 90, priority=prio, notes=notes, node=node)
+
+rock = rock - Manifold.batch_boolean(cuts, OpType.Add)
+add_m("rock", rock)
 
 fountain_no = {}
 for (level, bearing, *frow) in FOUNTAINS:
@@ -747,9 +773,23 @@ for end, side in ((wall_pts[-1], 1), (wall_pts[0], -1)):
             math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])))
     spurs.append(np.array(pts))
 wall_line = np.vstack([spurs[1][::-1], wall_pts, spurs[0]])
+# A patrol post on the wall about every 3 km, not beside a gate (their towers do).
+WORK_SITES = []     # things the dressing builds that are not items of their own: see land/works.json
+_run = 0.0
+_next = 1500.0
+for a_, b_ in zip(wall_pts[:-1], wall_pts[1:]):
+    seg = float(np.linalg.norm(b_ - a_))
+    while _next < _run + seg:
+        q = a_ + (b_ - a_) * (_next - _run) / seg
+        if min(float(np.linalg.norm(q - g_)) for g_ in gate_pos.values()) > 500.0:
+            WORK_SITES.append(dict(id=f"POST-{sum(1 for s_ in WORK_SITES if s_['id'].startswith('POST')) + 1:02d}", kind="post",
+                              at=q.tolist(), along=((b_ - a_) / seg).tolist()))
+        _next += 3000.0
+    _run += seg
+PATROL_POSTS = sum(1 for s_ in WORK_SITES if s_["id"].startswith("POST"))
 wall_km = float(np.sum(np.linalg.norm(np.diff(wall_line, axis=0), axis=1))) / 1000
 item("OUT-WALL", "Out-wall of the townlands", "wall", 0, (*wall_pts[0], 0), (0, 8, 12), 0, priority=3, node="out_wall", end=(*wall_pts[-1], 0),
-     notes=f"12 m high, {wall_km:.0f} km long from the mountain's foot round to the mountain's foot again, enclosing about {townland_ha / 100:.0f} km2. Needs patrol posts every few kilometres.")
+     notes=f"12 m high, {wall_km:.0f} km long from the mountain's foot round to the mountain's foot again, enclosing about {townland_ha / 100:.0f} km2. {PATROL_POSTS} patrol posts stand on it, about 3 km apart (maps/citadel_works.gd).")
 
 river = smooth(np.array([(21, 42), (20.5, 26), (20, 14), (19, 6), (16, -1), (11, -4.5), (6.2, -5.2),
                          (3.75, -3.95), (2.9, -7.0), (2.5, -13), (0, -26), (-6, -42)]) * 1000.0, 14)
@@ -811,7 +851,7 @@ for rid, (rname, pts) in RILLS.items():
     ribbon("flat_rills", sm, 7, GROUND_Z + 0.12)
     rill_line[rid] = dense(sm, 30.0)
     item(rid, rname, "stream", 0, (*sm[0], 0), (0, 7, 0), 0, priority=3, node="flat_rills", end=(*sm[-1], 0),
-         notes="7 m wide, in a shallow valley of the shaped land. Needs fords and a mill race at each mill.")
+         notes="7 m wide, in a shallow valley of the shaped land. A mill race and a ford at each mill (maps/citadel_works.gd).")
 RILL_PTS = np.vstack(list(rill_line.values()))
 
 WORKS_EXTRA = {}                                       # item id -> what the dressing needs beyond the item itself
@@ -955,10 +995,13 @@ for (vid, vname, centre, n, feats) in VILLAGES:
         item(f"TRACK-{vid}", f"Cart track from {vname} to the {ROADS[rid][0].lower()}", "road", 0, (c[0], c[1], 0), (0, 5, 0), 0, priority=3,
              node="roads", end=(p[0], p[1], 0), notes=f"{d / 1000:.1f} km.")
     village_at[vid] = (c, ang, L)
+    WORK_SITES.append(dict(id=f"{vid}-GREEN", kind="village", at=[float(c[0]), float(c[1])], along=[math.cos(rad(ang)), math.sin(rad(ang))],
+                      long=float(L + 130)))
     rural_pop += n * 5
     item(vid, vname, "village", 0, (c[0], c[1], 0), (L + 130, 60, 0), ang, priority=2, capacity=n * 5, node="village_houses",
          notes=f"{n} houses along the {'road' if on_road else 'lane'}, plus " + ", ".join(FEATURES[f][0].lower() for f in feats)
-               + ". Needs a well, a green and garden plots behind the houses.")
+               + ". A well and a cross on a green by the road, and fenced garden plots behind the houses "
+                 "(maps/citadel_works.gd).")
 VILLAGE_PTS = np.array([c for (c, a, l) in village_at.values()])
 
 # ================================================================= watermills and the tannery
@@ -983,8 +1026,10 @@ for rid, P in rill_line.items():
             wp = P[i] + nrm * 5.2
             box(mnode, wp[0], wp[1], GROUND_Z, 5, 1.0, 5.2, ang)
             MILL_PTS.append(P[i])
+            WORK_SITES.append(dict(id=f"MILL-{mill_no:02d}", kind="mill", at=P[i].tolist(), along=t.tolist(), side=nrm.tolist()))
             item(f"MILL-{mill_no:02d}", f"Watermill on the {RILLS[rid][0].lower()}", "workshop", 0, (mp[0], mp[1], 0), (12, 8, 7), ang,
-                 priority=2, node=mnode, capacity=5, notes="Grinds grain for the city. Needs a wheel, a mill race and a pond.")
+                 priority=2, node=mnode, capacity=5, notes="Grinds grain for the city. A wheel on its stream side, a mill race "
+                       "beside the stream and a ford of stepping stones below it (maps/citadel_works.gd). Needs a pond.")
         target += 2800.0
 rural_pop += mill_no * 5
 P = rill_line["RILL-3"]
@@ -1037,6 +1082,19 @@ while len(FARM_PTS) < 110 and tries < 40000:
          capacity=8, notes="House, barn, byre and sheepfold" + (", with an oast" if oast else "") + f". {d:.0f} m from the {ROADS[rid][0].lower()}.")
 rural_pop += len(FARM_PTS) * 8
 SETTLE_PTS = np.vstack([VILLAGE_PTS, np.array(FARM_PTS)])
+# Field barns: out among the plots, away from roads, streams and anyone's yard.
+_barn_rng = np.random.default_rng(11)
+_barns = []
+for _ in range(6000):
+    if len(_barns) >= 70:
+        break
+    bx, by = _barn_rng.uniform(-2000, 19000), _barn_rng.uniform(-15000, 15000)
+    if (not inside_wall(bx, by, 300) or math.hypot(bx, by) < 1300 or dist_to(ROAD_PTS, bx, by) < 60 or dist_to(RILL_PTS, bx, by) < 45
+            or dist_to(SETTLE_PTS, bx, by) < 350 or (_barns and dist_to(np.array(_barns), bx, by) < 900)):
+        continue
+    _barns.append((bx, by))
+    turn_ = float(_barn_rng.uniform(0, math.pi))
+    WORK_SITES.append(dict(id=f"BARN-{len(_barns):02d}", kind="barn", at=[float(bx), float(by)], along=[math.cos(turn_), math.sin(turn_)]))
 
 # ================================================================= fields
 # A patchwork of plots laid out in rings around the city. Arable land follows a three-field
@@ -1095,7 +1153,8 @@ while r0 < 19400:
     r0 += DR
 for k, label in LAND_USE.items():
     item(f"LAND-{k.upper()}", label, "land", 0, (3000, 0, 0), (0, 0, 0), 0, priority=3, node=f"flat_{k}",
-         notes=f"{field_ha[k]:,.0f} ha in plots of about 10 ha. Needs hedges, crops and field barns."
+         notes=f"{field_ha[k]:,.0f} ha in plots of about 10 ha. Hedges and crops are grown by maps/citadel_plants.gd; "
+               f"{len(_barns)} field barns stand among the plots (maps/citadel_works.gd)."
                + (f" {tree_count:,} placeholder trees near the city and villages." if k == "orchard" else ""))
 
 # ================================================================= planned items (no geometry yet)
@@ -1192,8 +1251,12 @@ WORKS_BUILT = [
     ("V6-WOODYARD", "A fenced yard with stacks of logs, sawn boards under an open shed and a sawing trestle. Not solid."),
     ("T7-CISTERN", "Only its head is built: a draw-well under a tiled roof on four posts, and an iron grating in the paving. "
                    "The cistern itself is still not there."),
-    ("-CISTERN", "Only its head is built, beside the middle of the square and clear of the race lap: a draw-well under a tiled "
-                 "roof on four posts, and an iron grating in the paving. The cistern itself is still not there."),
+    ("T1-CISTERN", "Only its head is built, beside the middle of the square and clear of the race lap: a draw-well under a "
+                   "tiled roof on four posts, and an iron grating in the paving. The cistern itself is not there: this "
+                   "tier's floor is not rock that could be cut."),
+    ("-CISTERN", "Built: a hall cut in the rock under the square, 12 m wide and 6 m high with its floor 8 m down, standing in "
+                 "water, reached by a ramp 4 m wide from either end of the square. Its head, a draw-well under a tiled roof, "
+                 "stands on the square."),
     ("W-MAIN-", "Shown as a line of cover slabs up the ramp, 2 m out from the cliff, with an iron cover at either end."),
     ("W-RISER", "Shown as a small stone valve house where the pipe goes into the rock."),
     ("DRAIN-", "A barred arch at the foot of the outer wall and a stone-lined ditch 90 m out across the open ground. Moved 7.5 "
@@ -1359,8 +1422,8 @@ if DESIGN:
              c="The surplus is the point: it waters the saddle's ledges and glasshouses, keeps the fountains running and the cisterns "
                "full, and flushes the street drains. What is left should run on to the streams, which is not modelled."),
         dict(a="Water, siege reserve", b=f"{siege_m3:,.0f} m3 for {SIEGE_DAYS} days at {SIEGE_L_PER_DAY:.0f} litres a head",
-             c="Each tier's square has the head of a cistern (a draw-well and a hatch), but the cisterns themselves are not "
-               "built: there is nothing under the paving. The canal is open and outside the walls for 300 m, and "
+             c="Tiers 2 to 5 have their cisterns: a hall cut in the rock under each square, with a ramp down from either end "
+               "and a draw-well over it. Tier 1 and the citadel have only the well: nothing is under their paving. The canal is open and outside the walls for 300 m, and "
                "the waterfall can be turned aside up the mountain: without the cisterns a siege ends when the water does."),
         dict(a="Water, reach", b="Longest walk to a fountain along the main street: " + ", ".join(f"tier {lv} {gaps[lv]:.0f} m" for lv in range(1, 7)),
              c="Acceptable. The west side of every tier is cut off by the saddle and is served from one side only. The aqueducts' "
@@ -1379,8 +1442,8 @@ if DESIGN:
         dict(a="Gradient", b="Ramps are 20 to 25%",
              c="Too steep for loaded carts (about 10% is the limit). Goods must go up by pack animal, porter or hoist, which is why the carters' yard and granaries are on tier 1."),
         dict(a="Waste", b="No sewers modelled",
-             c="The two outfalls under the outer wall and their ditches are built. The street drains that should fall to them, "
-               "and a night-soil depot, are not. Needs proper design."),
+             c="The two outfalls under the outer wall and their ditches are built, and each tier's main street has a grating "
+               "every 24 m. The drains under the streets and a night-soil depot are not there. Needs proper design."),
         dict(a="Fire", b="Stone city, shared ovens on tier 3, forges kept to the tier-1 wall",
              c="No fire-breaks. The channels on the walls of tiers 3 and 5 put running water above most of the south side."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
@@ -1405,8 +1468,12 @@ if DESIGN:
               "wall's inner face on each side to the lowest gallery.\n"
               "- **Gate furniture**: two leaves standing open against the wall in the court, and a portcullis drawn up into the "
               "top of the passage. Neither is solid, and neither moves.\n")
-    md.append("Not there yet: rooms inside the towers, which are solid; a way from the ground to the galleries anywhere but at "
-              "the main gate.\n")
+    md.append("- **Tower rooms**: behind the middle of every tower a doorway leads from each gallery into a room 7 m square "
+              "inside the tower. The wall's 22 towers also have a room at street level, reached by a passage through the wall's "
+              "foot from the city side, with a stair in two flights up to the room off the lowest gallery: so every tower is a "
+              "way up on to the wall.\n")
+    md.append("Not there yet: the towers above the wall-walk are solid; the gate's leaves and portcullis do not move; a house of "
+              "tier 1 may stand in front of a tower's passage.\n")
     md.append("\n### Water and the saddle\n")
     md.append("The saddle, the ridge that joins the city to the mountain, is the city's water main and its kitchen garden.\n")
     md.append(f"- **Source**: a waterfall on the mountain's east flank drops into a basin at the head of the saddle, behind the House of the Kings.\n"
@@ -1514,6 +1581,10 @@ for it in ITEMS:
                       yaw=it["yaw"], size=list(it["size"]),
                       end=None if it["end"] is None else [round(float(v), 2) for v in gl(it["end"])],
                       **{k: (_gl_dir(v) if k in ("road", "stream") else [float(v[0]), 0.0, float(-v[1])]) for k, v in extra.items()}))
+    if it["id"].endswith("-CISTERN") and it["tier"] in CISTERNS:
+        works[-1]["cistern"] = CISTERNS[it["tier"]]
+for site in WORK_SITES:
+    works.append({k: (_gl_dir(v) if isinstance(v, list) else v) for k, v in site.items()})
 json.dump(works, open(WORKS_FILE, "w"), indent=1)
 
 if LAYOUT:

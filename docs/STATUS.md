@@ -243,7 +243,8 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
   none of the kit's white towers on the ring walls of tiers 2 to 7, so the
   two cities are not solid in exactly the same places. The outer wall and
   its towers are the same on all three.
-- The outer wall's galleries, tower passages, stairs and wall-walk, and the
+- The outer wall's galleries, tower passages and rooms, stairs and
+  wall-walk, the cisterns under the squares, and the
   works of `citadel_works.gd` (bridges, foot stairs, hoist, cistern heads
   and the rest) were checked by dropping the drone onto them and in
   pictures; nobody has flown them. A drone set down on any of the stairs
@@ -251,8 +252,14 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 - The foot stairs and cistern heads are placed by rule. With the bought
   kits, a planted tree or a garden bed may stand in one of them: not looked
   at site by site.
-- Culverts, water mains, the valve house, drains and wood yards are drawn
-  only. The cisterns are heads on the paving with nothing beneath.
+- Culverts, water mains, the valve house, drains, wood yards, mill races,
+  fords, garden plots and the gates' leaves and portcullises are drawn
+  only. Tiers 2 to 5 have real cisterns under their squares; tier 1 and the
+  citadel have only a well head, with nothing beneath.
+- The village greens, garden plots, cistern heads and the lodge by the
+  seventh gate look for free ground by rule; a few may sit oddly. Only one
+  village, one mill and one gate were looked at in pictures.
+- A house of tier 1 may stand in front of the passage into a tower.
   Houses on tier 1 that are taller than 10 m stand in front of some arches
   of the lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly
@@ -334,11 +341,10 @@ the firmware paths and build scripts do not fit.
    untouched.
 6. Fly the citadel's galleries, stairs and bridges and the new displays;
    decide whether the limewashed gallery interiors stay.
-9. Citadel, still open: rooms inside the outer wall's towers; a way from
-   the ground to the galleries other than at the main gate; doors and
-   gatehouses for gates 2 to 6; the cisterns themselves; street drains;
-   what the brief's notes ask for on greybox items (village wells and
-   greens, fords and mill races).
+9. Citadel, still open: the brief asks for nothing more except a pond at
+   each mill. Not built: cisterns under tier 1 and the citadel, the drains
+   under the streets, the inside of the towers above the wall-walk, gates
+   that move.
 7. Compare turtle mode's choice of motors with Betaflight's, and try it
    with each firmware flying.
 8. Run `citadel_simple` on a weak graphics card.

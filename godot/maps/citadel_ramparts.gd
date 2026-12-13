@@ -69,6 +69,13 @@ const STAIR_WIDE := 2.4
 ## start, and how long they are, m.
 const COURT_STAIR_FROM := 16.0
 const COURT_STAIR_RUN := 16.0
+## Doorways into the towers and through the wall's foot: half their width,
+## and their height. The rooms in the towers are `ROOM` m square, and the
+## stair in the lowest one is `STAIR_ROOM` m wide.
+const DOOR_HALF := 1.3
+const DOOR_TALL := 3.4
+const ROOM := 7.0
+const STAIR_ROOM := 1.8
 ## Corbels are not drawn beyond this, m.
 const FINE_REACH := 700.0
 
@@ -85,6 +92,7 @@ var _slate := {}
 var _dark := {}
 var _pale := {}
 var _wood := {}
+var _rooms := {}
 var _sector := 0
 var _pitch := 0
 ## Bearings of every tower, and half the bearing each covers.
@@ -223,9 +231,23 @@ func _build_wall() -> void:
 					stairs[first + n] = [1 if n < 2 else 2, n % 2]
 		# The bay where the stair from the gate court lands has no sill.
 		var landing := floori((_deg(COURT_STAIR_FROM + COURT_STAIR_RUN + 2.0, R - THICK) - from) / (to - from) * count)
+		# The bay behind the middle of each tower has a door into the tower's
+		# rooms on every level, and for the wall's towers a passage in from
+		# the city at ground level.
+		var rooms := {}
+		for tower in _towers:
+			if signf(tower) == hand:
+				rooms[floori((absf(tower) - from) / (to - from) * count)] = 2
+		for tower in _gate_towers:
+			if signf(tower) == hand:
+				rooms[floori((absf(tower) - from) / (to - from) * count)] = 1
 		for k in count:
 			var role: Array = stairs.get(k, [0, 0])
-			_bay(hand * lerpf(from, to, float(k) / count), hand * lerpf(from, to, float(k + 1) / count), false, role[0], role[1], k == landing)
+			var b0 := hand * lerpf(from, to, float(k) / count)
+			var b1 := hand * lerpf(from, to, float(k + 1) / count)
+			_bay(b0, b1, false, role[0], role[1], k == landing, rooms.get(k, 0))
+			if rooms.has(k):
+				_tower_rooms(b0, b1, rooms[k] == 2)
 		_court_stair(hand)
 		# The middle gallery stops at the gate; all three stop at the saddle.
 		_in_sector(hand * from)
@@ -240,7 +262,9 @@ func _build_wall() -> void:
 ## `stair`: 1 or 2 if a flight of stairs goes up through this bay (see
 ## `_build_wall`), `phase` 0 for its lower half and 1 for its upper;
 ## `open_sill`: the lowest arch has no sill.
-func _bay(b0: float, b1: float, over_gate: bool, stair := 0, phase := 0, open_sill := false) -> void:
+## `room`: 1 if a door leads from each gallery into a tower's room, 2 if
+## there is also a passage through the wall's foot.
+func _bay(b0: float, b1: float, over_gate: bool, stair := 0, phase := 0, open_sill := false, room := 0) -> void:
 	var bm := (b0 + b1) * 0.5
 	_in_sector(bm)
 	var st := _tool(_stone)
@@ -248,6 +272,12 @@ func _bay(b0: float, b1: float, over_gate: bool, stair := 0, phase := 0, open_si
 	var plain := _behind_tower(bm, -0.6)
 	if over_gate:
 		_bar(st, inner, R, GATE_TOP, FLOORS[2], b0, b1)
+	elif room == 2:
+		var door := signf(b1 - b0) * _deg(DOOR_HALF, R)
+		_bar(st, inner, R, -1.0, FLOORS[0], b0, bm - door)
+		_bar(st, inner, R, -1.0, FLOORS[0], bm + door, b1)
+		_bar(st, inner, R, -1.0, 0.0, bm - door, bm + door)
+		_bar(st, inner, R, DOOR_TALL, FLOORS[0], bm - door, bm + door)
 	else:
 		_bar(st, inner, R, -1.0, FLOORS[0], b0, b1)
 	for i in 3:
@@ -267,9 +297,16 @@ func _bay(b0: float, b1: float, over_gate: bool, stair := 0, phase := 0, open_si
 				_bar(st, R - SKIN - STAIR_WIDE, R - SKIN, floor_y, minf(y, ceiling + SLAB), lerpf(b0, b1, float(k) / steps), lerpf(b0, b1, float(k + 1) / steps))
 		else:
 			_bar(st, inner, R, ceiling, ceiling + SLAB, b0, b1)
-		_skin(st, b0, b1, floor_y, ceiling, plain or stair != 0)
+		if room != 0:
+			# A doorway through to the tower's room instead of a slit.
+			var door := signf(b1 - b0) * _deg(DOOR_HALF, R)
+			_bar(st, R - SKIN, R, floor_y, ceiling, b0, bm - door)
+			_bar(st, R - SKIN, R, floor_y, ceiling, bm + door, b1)
+			_bar(st, R - SKIN, R, floor_y + DOOR_TALL, ceiling, bm - door, bm + door)
+		else:
+			_skin(st, b0, b1, floor_y, ceiling, plain or stair != 0)
 		_arcade(st, b0, b1, floor_y, ceiling, not (open_sill and i == 0))
-		_limewash(b0, b1, floor_y, ceiling, plain or stair != 0, stair != 0)
+		_limewash(b0, b1, floor_y, ceiling, plain or stair != 0, stair != 0 or room != 0)
 	# The wall-walk's parapets.
 	_bar(st, inner, inner + PARAPET, WALK, WALK + 1.0, b0, b1)
 	if _behind_tower(bm, 0.2):
@@ -364,6 +401,73 @@ func _arcade(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: flo
 		var b := lerpf(b0 + pier, b1 - pier, float(k + 1) / pieces)
 		_solid(st, [_p(a, inner, h0), _p(a, deep, h0), _p(b, deep, h1), _p(b, inner, h1)],
 				[_p(a, inner, ceiling), _p(a, deep, ceiling), _p(b, deep, ceiling), _p(b, inner, ceiling)])
+
+
+## The rooms of a tower, behind the bay from `b0` to `b1`: one off each
+## gallery, 7 m square and as high as the gallery, and with `ground` one at
+## the level of the street, reached by the passage through the wall's foot,
+## with a stair in two flights up to the room off the lowest gallery.
+func _tower_rooms(b0: float, b1: float, ground: bool) -> void:
+	var bm := (b0 + b1) * 0.5
+	_in_sector(bm)
+	var st := _tool(_rooms)
+	var turn := signf(b1 - b0)
+	# A point of the room: `t` m along the wall from its middle, `u` m out
+	# from the wall's face.
+	var at := func(t: float, u: float, y: float) -> Vector3:
+		return _p(bm + turn * _deg(t, R), R + u, y)
+	var half := ROOM * 0.5
+	var out := _p(bm, 1.0, 0.0)
+	var side := (at.call(1.0, 0.0, 0.0) as Vector3) - (at.call(0.0, 0.0, 0.0) as Vector3)
+	var levels: Array = [[0.0, FLOORS[0] - 1.4]] if ground else []
+	for i in 3:
+		levels.append([FLOORS[i], (FLOORS[i + 1] if i < 2 else WALK) - SLAB])
+	# Where the upper flight comes up through the floor of the first room.
+	var well_t := half - STAIR_ROOM
+	var well_u := ROOM - STAIR_ROOM
+	for n in levels.size():
+		var low: float = levels[n][0]
+		var high: float = levels[n][1]
+		var holed_floor := ground and n == 1
+		var holed_ceiling := ground and n == 0
+		for part: Array in [[low, Vector3.UP, holed_floor], [high, Vector3.DOWN, holed_ceiling]]:
+			var y: float = part[0]
+			if part[2]:
+				_quad(st, at.call(-half, 0.0, y), at.call(well_t, 0.0, y), at.call(well_t, ROOM, y), at.call(-half, ROOM, y), part[1])
+				_quad(st, at.call(well_t, well_u, y), at.call(half, well_u, y), at.call(half, ROOM, y), at.call(well_t, ROOM, y), part[1])
+			else:
+				_quad(st, at.call(-half, 0.0, y), at.call(half, 0.0, y), at.call(half, ROOM, y), at.call(-half, ROOM, y), part[1])
+		_quad(st, at.call(-half, ROOM, low), at.call(half, ROOM, low), at.call(half, ROOM, high), at.call(-half, ROOM, high), -out)
+		_quad(st, at.call(-half, 0.0, low), at.call(-half, ROOM, low), at.call(-half, ROOM, high), at.call(-half, 0.0, high), side)
+		_quad(st, at.call(half, 0.0, low), at.call(half, ROOM, low), at.call(half, ROOM, high), at.call(half, 0.0, high), -side)
+	if not ground:
+		return
+	# The sides of the hole through the floor between the two rooms.
+	var under: float = levels[0][1]
+	var first: float = FLOORS[0]
+	_quad(st, at.call(well_t, 0.0, under), at.call(well_t, well_u, under), at.call(well_t, well_u, first), at.call(well_t, 0.0, first), side)
+	_quad(st, at.call(well_t, well_u, under), at.call(half, well_u, under), at.call(half, well_u, first), at.call(well_t, well_u, first), -out)
+	# The stair: up along the back wall to a landing in the corner, then
+	# back along the side wall to the floor above, beside the door.
+	var stone := _tool(_stone)
+	var steps := 20
+	var middle := first * 0.5
+	for k in steps:
+		var t0 := lerpf(-half, well_t, float(k) / steps)
+		var t1 := lerpf(-half, well_t, float(k + 1) / steps)
+		var y := middle * (k + 1) / steps
+		_solid(stone, [at.call(t0, well_u, 0.0), at.call(t1, well_u, 0.0), at.call(t1, ROOM, 0.0), at.call(t0, ROOM, 0.0)],
+				[at.call(t0, well_u, y), at.call(t1, well_u, y), at.call(t1, ROOM, y), at.call(t0, ROOM, y)])
+	_solid(stone, [at.call(well_t, well_u, 0.0), at.call(half, well_u, 0.0), at.call(half, ROOM, 0.0), at.call(well_t, ROOM, 0.0)],
+			[at.call(well_t, well_u, middle), at.call(half, well_u, middle), at.call(half, ROOM, middle), at.call(well_t, ROOM, middle)])
+	for k in steps:
+		var u0 := lerpf(well_u, 0.5, float(k) / steps)
+		var u1 := lerpf(well_u, 0.5, float(k + 1) / steps)
+		var y := middle + (first - middle) * (k + 1) / steps
+		_solid(stone, [at.call(well_t, u1, 0.0), at.call(half, u1, 0.0), at.call(half, u0, 0.0), at.call(well_t, u0, 0.0)],
+				[at.call(well_t, u1, y), at.call(half, u1, y), at.call(half, u0, y), at.call(well_t, u0, y)])
+	_solid(stone, [at.call(well_t, 0.0, 0.0), at.call(half, 0.0, 0.0), at.call(half, 0.5, 0.0), at.call(well_t, 0.5, 0.0)],
+			[at.call(well_t, 0.0, first), at.call(half, 0.0, first), at.call(half, 0.5, first), at.call(well_t, 0.5, first)])
 
 
 ## A stair from the court behind the main gate up to the lowest gallery,
@@ -565,7 +669,7 @@ func _commit() -> void:
 	timber.albedo_color = Color(0.22, 0.14, 0.08)
 	timber.roughness = 0.8
 	var triangles := 0
-	for set: Array in [[_stone, "Wall", stone, true], [_fine, "Corbels", stone, false], [_slate, "Roofs", slate, true], [_dark, "Slits", dark, false], [_pale, "Limewash", limewash, false], [_wood, "Doors", timber, false]]:
+	for set: Array in [[_stone, "Wall", stone, true], [_fine, "Corbels", stone, false], [_slate, "Roofs", slate, true], [_dark, "Slits", dark, false], [_pale, "Limewash", limewash, false], [_wood, "Doors", timber, false], [_rooms, "Rooms", limewash, true]]:
 		var tools: Dictionary = set[0]
 		for sector: int in tools:
 			var mesh: ArrayMesh = (tools[sector] as SurfaceTool).commit()

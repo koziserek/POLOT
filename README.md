@@ -256,7 +256,11 @@ gate, flights of stairs 2.4 m wide go up through the ceilings from gallery
 to gallery and out on to the wall-walk, and from the court behind the main
 gate a stair on each side climbs to the lowest gallery. The gate's two
 leaves stand open in the court and its portcullis is drawn up into the top
-of the passage (drawn only).
+of the passage (drawn only). Behind the middle of every tower a doorway
+leads from each gallery into a room 7 m square inside it; the wall's 22
+towers also have a room at street level, reached by a passage through the
+wall's foot from the city, with a stair up to the room off the lowest
+gallery.
 
 What the design brief had only as planned is built by
 `maps/citadel_works.gd`, each thing at the place the generator writes to
@@ -269,6 +273,19 @@ slabs up the ramps, a valve house, the two storm drain outfalls with their
 ditches, a foot stair up the cliff from each of tiers 1 to 5 to the next,
 and the goods hoist beside the keel. Bridges, foot stairs, well kerbs and
 the hoist's posts are solid.
+
+The same script builds what the brief's notes asked for on things that were
+already there. Under the squares of tiers 2 to 5 the generator cuts a
+cistern into the model's rock, a hall 12 m wide and 6 m high with a ramp
+4 m wide down from either end of the square, and the script floods it.
+Gates 2 to 6 each get a gatehouse between their towers, leaves standing
+open and a portcullis drawn up; the seventh gate's tunnel gets lamps, a low
+wall round its mouth in the court and a lodge. Each tier's main street has
+a drain grating every 24 m. Out in the townlands there are 16 patrol posts
+on the out-wall, a wheel, a mill race and a ford of stepping stones at each
+of the 12 watermills, a well and a cross on a green and fenced garden plots
+in each of the 11 villages, and 70 field barns. Gatehouses, patrol posts,
+barns and the cisterns are solid; the rest is drawn only.
 
 `maps/citadel_fancy.tscn` is the same map with `fancy` switched on. The sky
 is a panorama photograph, which also lights the scene, and each drawn surface
