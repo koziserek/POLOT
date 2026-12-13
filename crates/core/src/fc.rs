@@ -2,7 +2,7 @@
 
 use crate::control::{mix, Controls, RateController, Rates};
 use crate::dynamics::State;
-use crate::params::DroneParams;
+use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
 use crate::sensors::Reading;
 
 /// Everything a flight controller gets to see on one step.
@@ -30,11 +30,11 @@ pub struct FcLinkStats {
     pub missed: u32,
 }
 
-/// Turns pilot input and sensor readings into four ESC signals (0..1: the
-/// fraction of battery voltage driving each motor; Betaflight motor order
-/// RR, FR, RL, FL).
+/// Turns pilot input and sensor readings into an ESC signal for each rotor
+/// (0..1: the fraction of battery voltage driving the motor), in the order
+/// of the airframe's [`DroneParams::motors`].
 pub trait FlightController: Send {
-    fn step(&mut self, input: &FcInput) -> [f32; 4];
+    fn step(&mut self, input: &FcInput) -> PerRotor;
     fn reset(&mut self);
     /// Short label for the HUD.
     fn name(&self) -> &str;
@@ -55,20 +55,34 @@ pub struct BuiltinFc {
 
 impl BuiltinFc {
     pub fn new(params: DroneParams) -> Self {
-        Self {
-            rates: Rates::default(),
-            pid: RateController::default(),
-            params,
+        // The rates and gains are the racer's. Another airframe turns as
+        // fast as it is built to, and its gains go with how hard its rotors
+        // can turn it and how quickly they answer.
+        let racer = DroneParams::default();
+        let mut rates = Rates::default();
+        let slower = params.max_rate / racer.max_rate;
+        for axis in [&mut rates.roll, &mut rates.pitch, &mut rates.yaw] {
+            axis.center *= slower;
+            axis.max *= slower;
         }
+        let mut pid = RateController::default();
+        let weaker = racer.authority() / params.authority();
+        let quicker = (racer.motor_lag() / params.motor_lag()).min(1.0);
+        for (gains, weaker) in pid.gains.iter_mut().zip(weaker.to_array()) {
+            gains.p *= weaker * quicker;
+            gains.i *= weaker * quicker * quicker;
+            gains.d *= weaker;
+        }
+        Self { rates, pid, params }
     }
 }
 
 impl FlightController for BuiltinFc {
-    fn step(&mut self, input: &FcInput) -> [f32; 4] {
+    fn step(&mut self, input: &FcInput) -> PerRotor {
         let c = input.controls;
         if !c.armed {
             self.pid.reset();
-            return [0.0; 4];
+            return [0.0; MAX_ROTORS];
         }
         if input.on_ground && c.throttle < 0.03 {
             self.pid.reset_integral();

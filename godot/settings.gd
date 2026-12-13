@@ -6,9 +6,15 @@ extends RefCounted
 
 const FILE := "user://settings.cfg"
 
-## The one airframe there is so far. More would be parameter sets with their
-## own model.
-const DRONES := {"freestyle5": "5\" freestyle, 6S"}
+## The airframes of the sim (`Airframe` in crates/core), by its own names
+## for them.
+const DRONES := {
+	"racer": "5\" racer, 6S, 0.65 kg",
+	"heavy": "Heavy quad, 15\" props, 8 kg",
+	"hexa": "Hexacopter, 10\" props, 2.8 kg",
+	"x8": "Coaxial quad (4x2), 15\" props, 14 kg",
+	"x12": "Coaxial hexa (6x2), 15\" props, 24 kg",
+}
 const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl"]
 const CONTROLLER_NAMES := {
 	"builtin": "Built-in (simple, no setup)",
@@ -25,7 +31,7 @@ static var time := "default"
 ## (0 = from the north, which is -Z; 90 = from the east, +X).
 static var wind_kmh := 0.0
 static var wind_from := 270.0
-static var drone := "freestyle5"
+static var drone := "racer"
 static var controller := "builtin"
 ## The race track: "" for none, "classic" for the course a map was built
 ## with, or the id of one of the variants in maps/tracks.gd. And its gates.

@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use dronesim_core::glam::{Quat, Vec3};
-use dronesim_core::{Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
+use dronesim_core::{PerRotor, Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
 use dronesim_runtime::{
     BetaflightConfig, BetaflightInProcess, BetaflightInProcessConfig, BetaflightSitl, InputHub,
     Runtime, Snapshot,
@@ -109,7 +109,7 @@ fn fly(fc: Box<dyn FlightController>) {
     loop {
         hub.set_arm_switch(true);
         sleep(Duration::from_millis(700));
-        if rt.snapshot().motor_commands.iter().all(|&m| m > 0.0) {
+        if rt.snapshot().motor_commands[..4].iter().all(|&m| m > 0.0) {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(40), "never armed");
@@ -173,7 +173,7 @@ fn fly(fc: Box<dyn FlightController>) {
 
     hub.set_arm_switch(false);
     wait_for("motors stop", Duration::from_secs(1), &rt, |s| {
-        s.motor_commands == [0.0; 4]
+        s.motor_commands[..4] == [0.0; 4]
     });
 }
 
@@ -203,7 +203,7 @@ fn held_at(rotation: Quat) -> State {
     }
 }
 
-fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> [f32; 4] {
+fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> PerRotor {
     let imu = Reading {
         gyro: state.angular_velocity,
         accel: state.accel_body,
@@ -290,7 +290,7 @@ fn in_process_survives_reboot() {
     let dir = Workdir::new("inproc-reboot");
     let mut fc = in_process(&dir);
     let state = held_at(Quat::IDENTITY);
-    let mut run = |fc: &mut dyn FlightController, ms: u32| {
+    let run = |fc: &mut dyn FlightController, ms: u32| {
         for _ in 0..ms {
             step(fc, &state, &Controls::default());
             sleep(Duration::from_millis(1));

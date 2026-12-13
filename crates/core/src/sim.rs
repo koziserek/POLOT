@@ -3,7 +3,7 @@ use glam::{Quat, Vec3};
 use crate::control::Controls;
 use crate::dynamics::{State, Surroundings};
 use crate::fc::{BuiltinFc, FcInput, FlightController};
-use crate::params::DroneParams;
+use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
 use crate::sensors::{Disturbances, SensorNoise};
 use crate::world::{Hit, World};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ pub struct Sim {
     pub wind: Vec3,
     pub sensor_noise: SensorNoise,
     /// ESC signals from the most recent step, 0..1.
-    pub motor_commands: [f32; 4],
+    pub motor_commands: PerRotor,
     pub on_ground: bool,
     /// Simulated time since the last reset, s.
     pub time: f64,
@@ -55,7 +55,7 @@ impl Sim {
             world: Arc::new(World::flat_ground()),
             wind: Vec3::ZERO,
             sensor_noise: SensorNoise::default(),
-            motor_commands: [0.0; 4],
+            motor_commands: [0.0; MAX_ROTORS],
             on_ground: false,
             time: 0.0,
             dt: Self::DT,
@@ -75,7 +75,7 @@ impl Sim {
         };
         self.fc.reset();
         self.disturbances = Disturbances::default();
-        self.motor_commands = [0.0; 4];
+        self.motor_commands = [0.0; MAX_ROTORS];
         self.on_ground = false;
         self.time = 0.0;
     }
@@ -106,12 +106,13 @@ impl Sim {
         // Ground effect fades out within a couple of prop diameters.
         let reach = 4.0 * self.params.prop_radius;
         let s = &self.state;
-        let clearance = self.params.motors.map(|m| {
+        let mut clearance = [f32::INFINITY; MAX_ROTORS];
+        for (clear, m) in clearance.iter_mut().zip(&self.params.motors) {
             let hub = s.position + s.rotation * m.position;
-            self.world
-                .clearance_below(hub, reach)
-                .unwrap_or(f32::INFINITY)
-        });
+            if let Some(below) = self.world.clearance_below(hub, reach) {
+                *clear = below;
+            }
+        }
         Surroundings {
             wind: self.wind,
             clearance,
@@ -140,7 +141,7 @@ impl Sim {
         // A few passes let simultaneous contacts (all feet on the ground)
         // settle against each other.
         for pass in 0..4 {
-            for local in p.contact_points {
+            for &local in &p.contact_points {
                 let arm = rotation * local;
                 self.hits.clear();
                 self.world
@@ -303,7 +304,7 @@ mod tests {
 
     /// Height of the centre of mass when standing on its feet.
     fn rest_height(sim: &Sim) -> f32 {
-        sim.params.collision_radius - sim.params.contact_points[0].y
+        sim.params.stance()
     }
 
     fn up(sim: &Sim) -> Vec3 {
@@ -449,14 +450,14 @@ mod tests {
         let p = DroneParams::default();
         let lift = |clearance: f32| {
             let mut s = State {
-                rotor_speed: [1000.0; 4],
+                rotor_speed: [1000.0; MAX_ROTORS],
                 ..State::default()
             };
             let around = Surroundings {
-                clearance: [clearance; 4],
+                clearance: [clearance; MAX_ROTORS],
                 ..Surroundings::default()
             };
-            s.integrate(&p, [0.2; 4], &around, 0.001);
+            s.integrate(&p, [0.2; MAX_ROTORS], &around, 0.001);
             s.accel_body.y
         };
         let (free, near) = (lift(f32::INFINITY), lift(0.04));
@@ -521,8 +522,8 @@ mod tests {
         };
         let (clean, _) = fly(SensorNoise::none());
         let (noisy, end) = fly(SensorNoise::default());
-        assert!(clean.iter().all(|&m| m == clean[0]), "{clean:?}");
-        assert!(noisy.iter().any(|&m| m != noisy[0]), "{noisy:?}");
+        assert!(clean[..4].iter().all(|&m| m == clean[0]), "{clean:?}");
+        assert!(noisy[..4].iter().any(|&m| m != noisy[0]), "{noisy:?}");
         // Same seed, same inputs: identical flight.
         assert_eq!((noisy, end), fly(SensorNoise::default()));
     }

@@ -17,7 +17,7 @@ use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use dronesim_core::{FcInput, FlightController};
+use dronesim_core::{FcInput, FlightController, PerRotor, MAX_ROTORS};
 use libloading::Library;
 
 use crate::betaflight::{provision, rc_channels, state_packet};
@@ -162,9 +162,9 @@ impl BetaflightInProcess {
 }
 
 impl FlightController for BetaflightInProcess {
-    fn step(&mut self, input: &FcInput) -> [f32; 4] {
+    fn step(&mut self, input: &FcInput) -> PerRotor {
         let Some(firmware) = &self.firmware else {
-            return [0.0; 4];
+            return [0.0; MAX_ROTORS];
         };
         self.time += input.dt as f64;
         self.steps += 1;
@@ -183,7 +183,11 @@ impl FlightController for BetaflightInProcess {
         let status =
             unsafe { (firmware.step)(state.as_ptr(), rc_ptr, step_us, motors.as_mut_ptr()) };
         if status == BFSIM_OK {
-            return motors.map(|m| m.clamp(0.0, 1.0));
+            let mut out = [0.0; MAX_ROTORS];
+            for (out, m) in out.iter_mut().zip(motors) {
+                *out = m.clamp(0.0, 1.0);
+            }
+            return out;
         }
 
         // The firmware stopped. A reboot is routine (it follows every "save"
@@ -197,7 +201,7 @@ impl FlightController for BetaflightInProcess {
         } else {
             eprintln!("dronesim: Betaflight stopped with a fatal error (status {status})");
         }
-        [0.0; 4]
+        [0.0; MAX_ROTORS]
     }
 
     fn reset(&mut self) {

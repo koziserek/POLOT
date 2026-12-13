@@ -33,6 +33,9 @@ extends Node3D
 ## scripts/build-betaflight.sh to have been run, see the README. ArduPilot
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
+##
+## Airframes: `-- --drone=racer` (the default), `heavy`, `hexa`, `x8` or
+## `x12`, see the README. Betaflight flies the racer only.
 
 const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
@@ -122,12 +125,13 @@ func _ready() -> void:
 	Input.use_accumulated_input = false
 	# From the start screen: what was chosen there. Started directly: the
 	# map's own defaults, and the command line (`--map=`, `--time=`,
-	# `--wind=<km/h>,<from, degrees>`, `--fc=`, `--aa=`).
+	# `--wind=<km/h>,<from, degrees>`, `--fc=`, `--drone=`, `--aa=`).
 	var args := OS.get_cmdline_user_args()
 	var map_path := DEFAULT_MAP
 	var time := "default"
 	var wind := Vector3.ZERO
 	var controller := "builtin"
+	var airframe := "racer"
 	# The race track: null leaves the map as it is built, "" is none,
 	# "classic" the map's own course, else a variant of maps/tracks.gd.
 	var track: Variant = null
@@ -141,6 +145,7 @@ func _ready() -> void:
 		time = Settings.time
 		wind = Settings.wind_velocity()
 		controller = Settings.controller
+		airframe = Settings.drone
 	else:
 		for arg in args:
 			if arg.begins_with("--map="):
@@ -154,6 +159,8 @@ func _ready() -> void:
 				wind = Settings.wind_velocity()
 			elif arg.begins_with("--fc="):
 				controller = arg.trim_prefix("--fc=")
+			elif arg.begins_with("--drone="):
+				airframe = arg.trim_prefix("--drone=")
 			elif arg.begins_with("--track="):
 				track = arg.trim_prefix("--track=")
 			elif arg.begins_with("--gates="):
@@ -218,13 +225,17 @@ func _ready() -> void:
 	if not spawns.is_empty():
 		drone.transform = spawns[current_spawn].global_transform.orthonormalized()
 	drone.set_wind(wind)
+	if not drone.set_airframe(airframe):
+		push_warning("No airframe '%s': flying the racer (there are %s)" % [airframe, ", ".join(Settings.DRONES.keys())])
 	add_child(drone)
 	# Run after the drone each frame, so cameras here see where it is now.
 	process_priority = 1
 
 	model = preload("res://drone_model.gd").new()
 	drone.add_child(model)
-	model.setup(drone.get_rotor_layout(), drone.get_prop_radius())
+	model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
+	# A bigger airframe is watched from further back.
+	chase_distance = CHASE_DISTANCE * maxf(1.0, 0.6 * model.size)
 	outside = Camera3D.new()
 	outside.fov = OUTSIDE_FOV_DEG
 	outside.near = 0.05
@@ -232,8 +243,8 @@ func _ready() -> void:
 	add_child(outside)
 
 	camera = Camera3D.new()
-	camera.position = Vector3(0.0, 0.03, -0.04)
-	camera.rotation_degrees.x = CAMERA_TILT_DEG
+	camera.position = model.camera_at
+	camera.rotation_degrees.x = model.camera_tilt
 	camera.fov = CAMERA_FOV_DEG
 	camera.near = 0.02
 	camera.far = map.get_meta("view_distance", 8000.0)

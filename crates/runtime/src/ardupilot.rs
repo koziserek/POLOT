@@ -1,4 +1,4 @@
-//! Flies the quad with real ArduPilot firmware (ArduCopter), running as its
+//! Flies the aircraft with real ArduPilot firmware (ArduCopter), running as its
 //! SITL build in a child process.
 //!
 //! ArduPilot is started with `--model JSON`, its interface for outside
@@ -21,7 +21,9 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use dronesim_core::{FcInput, FcLinkStats, FlightController};
+use dronesim_core::{
+    DroneParams, FcInput, FcLinkStats, FlightController, Layout, PerRotor, MAX_ROTORS,
+};
 
 use crate::betaflight::die_with_parent;
 use crate::frames::{attitude_ned, ned, HOME_ALTITUDE, HOME_LATITUDE, HOME_LONGITUDE};
@@ -31,9 +33,9 @@ const PORT: u16 = 9202;
 const SERVO_MAGIC_16: u16 = 18458;
 const SERVO_MAGIC_32: u16 = 29569;
 
-/// Settings laid over ArduCopter's own defaults for a simulated quad: an FPV
-/// quad flown in acro, armed by a switch, with nothing that would take the
-/// sticks away from the pilot.
+/// Settings laid over ArduCopter's own defaults for a simulated copter, the
+/// same for every airframe: flown in acro, armed by a switch, with nothing
+/// that would take the sticks away from the pilot.
 const DEFAULTS: &str = "\
 # Every position of the mode switch is acro.
 FLTMODE1 1
@@ -46,51 +48,91 @@ FLTMODE6 1
 RC7_OPTION 153
 # The sim's sensors are ideal: no pre-arm checks to wait for.
 ARMING_SKIPCHK -1
-# Nothing lands or returns the quad on its own.
+# Nothing lands or returns the aircraft on its own.
 FS_THR_ENABLE 0
 FS_GCS_ENABLE 0
 FS_EKF_ACTION 0
 FS_CRASH_CHECK 0
 DISARM_DELAY 0
-# Acro as on a racing quad: no self-levelling, rates held with the throttle low.
+# Acro without self-levelling, rates held with the throttle low.
 ACRO_TRAINER 0
 ACRO_OPTIONS 1
-ACRO_RP_RATE 667
-ACRO_Y_RATE 667
 ACRO_RP_EXPO 0.3
 ACRO_Y_EXPO 0.3
-# The motors: a low idle, and the ESC signal straight from the throttle as
-# on a racing firmware (the airframe is far too strong for ArduCopter's
-# usual hover-at-a-third assumption).
+# A low idle, and the ESC signal straight from the thrust asked for.
 MOT_SPIN_ARM 0.04
 MOT_SPIN_MIN 0.05
 MOT_THST_EXPO 0
-MOT_THST_HOVER 0.35
-# ArduCopter's stock tune is for a big, slow quad and shakes this one: the
-# filters opened up and the gains brought down to suit a 5-inch racer.
 SCHED_LOOP_RATE 400
-INS_GYRO_FILTER 80
-ATC_RAT_RLL_P 0.05
-ATC_RAT_RLL_I 0.05
-ATC_RAT_RLL_D 0.0012
-ATC_RAT_RLL_FLTT 40
-ATC_RAT_RLL_FLTD 40
-ATC_RAT_PIT_P 0.05
-ATC_RAT_PIT_I 0.05
-ATC_RAT_PIT_D 0.0012
-ATC_RAT_PIT_FLTT 40
-ATC_RAT_PIT_FLTD 40
-ATC_RAT_YAW_P 0.35
-ATC_RAT_YAW_I 0.035
-ATC_RAT_YAW_FLTT 40
-ATC_RAT_YAW_FLTE 10
-# The sticks' demands followed promptly.
-ATC_INPUT_TC 0.08
-ATC_ACC_R_MAX 0
-ATC_ACC_P_MAX 0
-ATC_ACC_Y_MAX 0
 ATC_RATE_FF_ENAB 1
 ";
+
+/// ArduCopter's stock tune is for a mid-sized camera quad. These are the
+/// rate gains found to fly the 5-inch racer cleanly; every other airframe's
+/// are worked out from them, see [`settings_for`].
+const RACER_ROLL_PITCH: (f32, f32, f32) = (0.05, 0.05, 0.0012);
+const RACER_YAW: (f32, f32) = (0.35, 0.035);
+
+/// ArduCopter's frame class for a layout, and which of its outputs drives
+/// each of our rotors.
+fn frame(layout: Layout) -> (u8, &'static [usize]) {
+    match layout {
+        // ArduCopter's quad X: motor 1 front right, 2 rear left, 3 front
+        // left, 4 rear right. Ours: rear right, front right, rear left,
+        // front left. The propellers turn the same way in both.
+        Layout::QuadX => (1, &[3, 0, 1, 2]),
+        // The other airframes are laid out in ArduCopter's own order.
+        Layout::HexaX => (2, &[0, 1, 2, 3, 4, 5]),
+        Layout::OctoQuadX => (4, &[0, 1, 2, 3, 4, 5, 6, 7]),
+        Layout::DodecaHexaX => (12, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+    }
+}
+
+/// The parameters for one airframe: its frame, its rates, and the racer's
+/// gains scaled by how much less hard its rotors can turn it and how much
+/// more slowly they answer.
+pub fn settings_for(p: &DroneParams) -> String {
+    let racer = DroneParams::default();
+    let weaker = racer.authority() / p.authority();
+    let quicker = (racer.motor_lag() / p.motor_lag()).min(1.0);
+    let (class, _) = frame(p.airframe.layout());
+    let (rp_p, rp_i, rp_d) = RACER_ROLL_PITCH;
+    let (yaw_p, yaw_i) = RACER_YAW;
+    let mut s = String::from(DEFAULTS);
+    let mut set = |name: &str, value: f32| {
+        let _ = writeln!(s, "{name} {value}");
+    };
+    set("FRAME_CLASS", class as f32);
+    set("FRAME_TYPE", 1.0);
+    set("ACRO_RP_RATE", p.max_rate);
+    set("ACRO_Y_RATE", 0.75 * p.max_rate);
+    // Mid-stick hovers.
+    set("MOT_THST_HOVER", p.hover_signal().clamp(0.125, 0.68));
+    set("INS_GYRO_FILTER", (80.0 * quicker).max(20.0));
+    let filter = (40.0 * quicker).max(10.0);
+    for (axis, weaker) in [("RLL", weaker.z), ("PIT", weaker.x)] {
+        set(&format!("ATC_RAT_{axis}_P"), rp_p * weaker * quicker);
+        set(&format!("ATC_RAT_{axis}_I"), rp_i * weaker * quicker * quicker);
+        set(&format!("ATC_RAT_{axis}_D"), rp_d * weaker);
+        set(&format!("ATC_RAT_{axis}_FLTT"), filter);
+        set(&format!("ATC_RAT_{axis}_FLTD"), filter);
+        set(&format!("ATC_ANG_{axis}_P"), 4.5 * quicker.max(0.5));
+    }
+    set("ATC_RAT_YAW_P", yaw_p * weaker.y * quicker);
+    set("ATC_RAT_YAW_I", yaw_i * weaker.y * quicker * quicker);
+    set("ATC_RAT_YAW_FLTT", filter);
+    set("ATC_RAT_YAW_FLTE", 10.0 * quicker.max(0.25));
+    set("ATC_ANG_YAW_P", 4.5 * quicker.max(0.5));
+    // The sticks' demands followed promptly, but no faster in yaw than the
+    // props' torque can turn the airframe (centidegrees/s², none if beyond
+    // what the firmware takes as a limit).
+    set("ATC_INPUT_TC", (0.08 / quicker).min(0.2));
+    set("ATC_ACC_R_MAX", 0.0);
+    set("ATC_ACC_P_MAX", 0.0);
+    let yaw_limit = 0.5 * p.authority().y.to_degrees() * 100.0;
+    set("ATC_ACC_Y_MAX", if yaw_limit < 72_000.0 { yaw_limit } else { 0.0 });
+    s
+}
 
 pub struct ArduPilotConfig {
     /// ArduCopter's SITL executable (`scripts/build-ardupilot.sh`).
@@ -98,9 +140,12 @@ pub struct ArduPilotConfig {
     /// ArduCopter's own default parameters for a simulated quad
     /// (`Tools/autotest/default_params/copter.parm` in its tree).
     pub defaults: PathBuf,
-    /// Where the firmware keeps its saved parameters and logs. Ours are
-    /// written to `dronesim.parm` there on first run, to be edited at will.
+    /// Where the firmware keeps its saved parameters and logs, in a folder
+    /// for each airframe. Ours are written to `dronesim.parm` there on
+    /// first run, to be edited at will.
     pub workdir: PathBuf,
+    /// The airframe it is to fly.
+    pub params: DroneParams,
 }
 
 pub struct ArduPilotSitl {
@@ -108,8 +153,10 @@ pub struct ArduPilotSitl {
     socket: UdpSocket,
     /// Where the firmware's packets come from: where the sensors go.
     firmware: Option<SocketAddr>,
-    /// Last motor signals received, 0..1, in our order (RR, FR, RL, FL).
-    motors: [f32; 4],
+    /// Last motor signals received, 0..1, in our order.
+    motors: PerRotor,
+    /// Which of the firmware's outputs drives each of our rotors.
+    outputs: &'static [usize],
     /// Our own clock for the firmware: sim time starts again on a reset.
     time: f64,
     line: String,
@@ -129,20 +176,22 @@ impl ArduPilotSitl {
                 ));
             }
         }
-        fs::create_dir_all(&config.workdir)?;
-        let ours = config.workdir.join("dronesim.parm");
+        let workdir = config.workdir.join(config.params.airframe.key());
+        fs::create_dir_all(&workdir)?;
+        let ours = workdir.join("dronesim.parm");
         if !ours.exists() {
-            fs::write(&ours, DEFAULTS)?;
+            fs::write(&ours, settings_for(&config.params))?;
         }
+        let (_, outputs) = frame(config.params.airframe.layout());
 
         // Bind before starting the firmware: a second instance fails here.
         let socket = UdpSocket::bind(("127.0.0.1", PORT))?;
         socket.set_nonblocking(true)?;
 
-        let log = File::create(config.workdir.join("sitl.log"))?;
+        let log = File::create(workdir.join("sitl.log"))?;
         let mut command = Command::new(&config.binary);
         command
-            .current_dir(&config.workdir)
+            .current_dir(&workdir)
             .args(["--model", "JSON", "--sim-address", "127.0.0.1"])
             .args(["--sim-port-out", &PORT.to_string()])
             .args(["--speedup", "1", "--instance", "0"])
@@ -164,7 +213,8 @@ impl ArduPilotSitl {
             child,
             socket,
             firmware: None,
-            motors: [0.0; 4],
+            motors: [0.0; MAX_ROTORS],
+            outputs,
             time: 0.0,
             line: String::with_capacity(512),
             link: FcLinkStats::default(),
@@ -176,7 +226,7 @@ impl ArduPilotSitl {
         let mut got = false;
         let mut buf = [0u8; 128];
         while let Ok((n, from)) = self.socket.recv_from(&mut buf) {
-            if n < 8 + 4 * 2 {
+            if n < 8 + 16 * 2 {
                 continue;
             }
             let magic = u16::from_le_bytes([buf[0], buf[1]]);
@@ -185,10 +235,7 @@ impl ArduPilotSitl {
             }
             self.firmware = Some(from);
             let pwm = |i: usize| u16::from_le_bytes([buf[8 + i * 2], buf[9 + i * 2]]);
-            // ArduCopter's quad X: motor 1 front right, 2 rear left, 3 front
-            // left, 4 rear right. Ours: rear right, front right, rear left,
-            // front left. The propellers turn the same way in both.
-            for (motor, output) in self.motors.iter_mut().zip([3, 0, 1, 2]) {
+            for (motor, &output) in self.motors.iter_mut().zip(self.outputs) {
                 *motor = ((pwm(output) as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0);
             }
             got = true;
@@ -231,7 +278,7 @@ impl ArduPilotSitl {
 }
 
 impl FlightController for ArduPilotSitl {
-    fn step(&mut self, input: &FcInput) -> [f32; 4] {
+    fn step(&mut self, input: &FcInput) -> PerRotor {
         self.time += input.dt as f64;
         // The firmware answers each line of sensors with one motor packet,
         // and until the first of ours keeps sending its own to say it is up.

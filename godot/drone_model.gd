@@ -1,12 +1,15 @@
 extends Node3D
-## What the quad looks like from outside: a 5" freestyle frame built from
-## simple shapes, sized from the sim's own rotor layout so it matches what
-## collides and flies. Front props are orange and the tail light is red, to
+## What the aircraft looks like from outside: a frame built from simple
+## shapes around the sim's own rotor layout, so it matches what collides and
+## flies. The racer is a 5" freestyle frame; the bigger airframes get the
+## same body grown to their size, an arm to each rotor and legs to stand on. Front props are orange and the tail light is red, to
 ## tell which way it points from a distance.
 ##
 ## Forward is -Z, up is +Y, and the origin is the centre of mass.
 
-const BLADES := 3
+## Reach of the racer's arms, m: what the body's parts are sized for.
+const RACER_REACH := 0.1103
+const RACER_PROP := 0.0635
 ## Rotor speed (rad/s) by which single blades have blurred into a disc.
 const BLUR_SPEED := 500.0
 
@@ -17,20 +20,64 @@ var _blades: Array[StandardMaterial3D] = []
 var _turns: PackedFloat32Array = []
 var _layout: PackedVector4Array = []
 var _meshes: Array[MeshInstance3D] = []
+## Where the helpers below put what they make.
+var _into: Node3D = self
+var _blur_speed := BLUR_SPEED
+## Where a camera in the nose looks out from, and how far it is tilted up.
+var camera_at := Vector3(0.0, 0.03, -0.04)
+var camera_tilt := 25.0
+## How much bigger than the racer this airframe is.
+var size := 1.0
 
 
 ## `layout` is `Drone.get_rotor_layout()`: hub position in x, y, z and the
-## turning direction in w, per rotor.
-func setup(layout: PackedVector4Array, prop_radius: float) -> void:
+## turning direction in w, per rotor. `stance` is how high the centre of
+## mass stands above the ground.
+func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> void:
 	var carbon := _mat(Color(0.035, 0.035, 0.04), 0.55, 0.3)
 	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
-	var hub_y := layout[0].y
-	var reach := Vector2(layout[0].x, layout[0].z).length()
+	var reach := 0.0
+	var coaxial := false
+	for rotor in layout:
+		reach = maxf(reach, Vector2(rotor.x, rotor.z).length())
+		coaxial = coaxial or rotor.y < 0.0
+	size = reach / RACER_REACH
+	var big := prop_radius / RACER_PROP
+	_blur_speed = BLUR_SPEED / sqrt(big)
+	var blades := 3 if big < 1.4 else 2
+	# The arms: level with the centre between coaxial pairs, else just
+	# under the motors.
+	var deck := 0.0 if coaxial else layout[0].y - 0.021 * big
+	var arms: Array[Vector2] = []
+	for rotor in layout:
+		var to := Vector2(rotor.x, rotor.z)
+		var known := false
+		for arm in arms:
+			known = known or arm.distance_to(to) < 0.01
+		if not known:
+			arms.append(to)
+	for to in arms:
+		var length := to.length() + 0.015 * big
+		var arm := _box(Vector3(length, 0.005 * size, 0.016 * size), Vector3(to.x, 0.0, to.y).normalized() * 0.5 * length + Vector3(0.0, deck, 0.0), carbon)
+		arm.rotation.y = -atan2(to.y, to.x)
+		if size > 1.5:
+			# A leg under each arm, with a foot.
+			var foot := Vector3(to.x, 0.0, to.y) * 0.75
+			var drop := deck + stance
+			_cylinder(0.004 * size, drop, foot + Vector3(0.0, deck - 0.5 * drop, 0.0), carbon)
+			_cylinder(0.009 * size, 0.012, foot + Vector3(0.0, 0.006 - stance, 0.0), metal)
 
-	# Frame: two arms crossing, a bottom and a top plate, the stack between.
-	for angle in [45.0, -45.0]:
-		var arm := _box(Vector3(2.0 * reach + 0.03, 0.005, 0.016), Vector3(0.0, hub_y - 0.021, 0.0), carbon)
-		arm.rotation_degrees.y = angle
+	# The body is the racer's, grown: a bottom and a top plate, the stack
+	# between. Its parts are placed as on the racer, hubs 15 mm up.
+	var hub_y := 0.015
+	var body := Node3D.new()
+	body.scale = Vector3.ONE * pow(size, 0.8)
+	body.position.y = deck - (hub_y - 0.021) * body.scale.y
+	add_child(body)
+	_into = body
+	if size > 1.5:
+		camera_at = Vector3(0.0, deck - 0.02 * body.scale.y, -0.09 * body.scale.z)
+		camera_tilt = 10.0
 	_box(Vector3(0.042, 0.004, 0.16), Vector3(0.0, hub_y - 0.021, 0.0), carbon)
 	_box(Vector3(0.038, 0.003, 0.14), Vector3(0.0, hub_y + 0.012, 0.0), carbon)
 	_box(Vector3(0.030, 0.022, 0.030), Vector3(0.0, hub_y - 0.006, 0.005), _mat(Color(0.05, 0.16, 0.10), 0.6, 0.0))
@@ -53,13 +100,16 @@ func setup(layout: PackedVector4Array, prop_radius: float) -> void:
 	light.emission = Color(1.0, 0.05, 0.02)
 	light.emission_energy_multiplier = 4.0
 	_box(Vector3(0.030, 0.006, 0.004), Vector3(0.0, hub_y - 0.008, 0.081), light)
+	_into = self
 
 	# Motors and props.
 	for i in layout.size():
 		var at := Vector3(layout[i].x, layout[i].y, layout[i].z)
 		var front := at.z < 0.0
-		_cylinder(0.0135, 0.016, at + Vector3(0.0, -0.011, 0.0), metal)
-		_cylinder(0.0045, 0.008, at + Vector3(0.0, 0.001, 0.0), metal)
+		# The motor under its prop; over it on the lower rotor of a pair.
+		var side := 1.0 if at.y < 0.0 else -1.0
+		_cylinder(0.0135 * big, 0.016 * big, at + Vector3(0.0, 0.011 * big * side, 0.0), metal)
+		_cylinder(0.0045 * big, 0.008 * big, at + Vector3(0.0, -0.001 * big * side, 0.0), metal)
 		var colour := Color(1.0, 0.42, 0.05) if front else Color(0.12, 0.12, 0.13)
 
 		var prop := Node3D.new()
@@ -69,16 +119,16 @@ func setup(layout: PackedVector4Array, prop_radius: float) -> void:
 		blade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		# Blades are pitched against the way they turn.
 		var pitch: float = 14.0 * layout[i].w
-		for b in BLADES:
+		for b in blades:
 			var arm := Node3D.new()
-			arm.rotation.y = TAU * b / BLADES
+			arm.rotation.y = TAU * b / blades
 			prop.add_child(arm)
 			var blade := MeshInstance3D.new()
 			var mesh := BoxMesh.new()
-			mesh.size = Vector3(prop_radius - 0.004, 0.0012, 0.013)
+			mesh.size = Vector3(prop_radius - 0.004 * big, 0.0012 * big, 0.013 * big)
 			blade.mesh = mesh
 			blade.material_override = blade_mat
-			blade.position.x = 0.004 + 0.5 * mesh.size.x
+			blade.position.x = 0.004 * big + 0.5 * mesh.size.x
 			blade.rotation_degrees.x = pitch
 			arm.add_child(blade)
 			_meshes.append(blade)
@@ -108,7 +158,7 @@ func update(speeds: PackedFloat32Array, delta: float) -> void:
 		# Clockwise seen from above is a negative turn about +Y.
 		_turns[i] = fposmod(_turns[i] - _layout[i].w * speed * delta, TAU)
 		_props[i].rotation.y = _turns[i]
-		var blur := clampf(speed / BLUR_SPEED, 0.0, 1.0)
+		var blur := clampf(speed / _blur_speed, 0.0, 1.0)
 		_blades[i].albedo_color.a = 1.0 - 0.85 * blur
 		_discs[i].albedo_color.a = 0.28 * blur
 
@@ -150,6 +200,6 @@ func _add(mesh: Mesh, at: Vector3, mat: Material) -> MeshInstance3D:
 	node.mesh = mesh
 	node.material_override = mat
 	node.position = at
-	add_child(node)
+	_into.add_child(node)
 	_meshes.append(node)
 	return node

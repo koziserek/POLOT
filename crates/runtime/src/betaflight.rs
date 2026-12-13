@@ -22,7 +22,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use dronesim_core::glam::{Mat3, Quat, Vec3};
-use dronesim_core::{FcInput, FcLinkStats, FlightController};
+use dronesim_core::{FcInput, FcLinkStats, FlightController, PerRotor, MAX_ROTORS};
 
 const PORT_MOTORS: u16 = 9002; // SITL -> us
 const PORT_STATE: u16 = 9003; // us -> SITL
@@ -57,7 +57,7 @@ pub struct BetaflightSitl {
     rc_tx: UdpSocket,
     motors_rx: UdpSocket,
     /// Last motor signals received, 0..1.
-    motors: [f32; 4],
+    motors: PerRotor,
     /// Our own clock for packet timestamps: the firmware rejects time going
     /// backwards, which sim time does on every reset.
     time: f64,
@@ -106,7 +106,7 @@ impl BetaflightSitl {
             state_tx,
             rc_tx,
             motors_rx,
-            motors: [0.0; 4],
+            motors: [0.0; MAX_ROTORS],
             time: 0.0,
             steps: 0,
             link: FcLinkStats::default(),
@@ -150,7 +150,7 @@ impl BetaflightSitl {
 }
 
 impl FlightController for BetaflightSitl {
-    fn step(&mut self, input: &FcInput) -> [f32; 4] {
+    fn step(&mut self, input: &FcInput) -> PerRotor {
         self.time += input.dt as f64;
         self.steps += 1;
 

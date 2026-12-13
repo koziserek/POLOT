@@ -1,8 +1,8 @@
 use glam::{Quat, Vec3};
 
-use crate::params::DroneParams;
+use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
 
-/// Full rigid-body, motor and battery state of the quad.
+/// Full rigid-body, motor and battery state of the aircraft.
 #[derive(Clone, Copy, Debug)]
 pub struct State {
     /// World position of the centre of mass, m.
@@ -14,7 +14,7 @@ pub struct State {
     /// Angular velocity in the body frame, rad/s.
     pub angular_velocity: Vec3,
     /// Speed of each rotor, rad/s.
-    pub rotor_speed: [f32; 4],
+    pub rotor_speed: PerRotor,
     /// Specific force in the body frame, m/s²: what an ideal accelerometer
     /// reads. Zero in free fall, +g along body Y in a level hover.
     pub accel_body: Vec3,
@@ -33,7 +33,7 @@ impl Default for State {
             velocity: Vec3::ZERO,
             rotation: Quat::IDENTITY,
             angular_velocity: Vec3::ZERO,
-            rotor_speed: [0.0; 4],
+            rotor_speed: [0.0; MAX_ROTORS],
             accel_body: Vec3::ZERO,
             battery_used_ah: 0.0,
             battery_voltage: 0.0,
@@ -48,17 +48,17 @@ pub struct Surroundings {
     /// Velocity of the air mass, world frame, m/s.
     pub wind: Vec3,
     /// Height of each rotor above whatever is beneath it, m (infinite if nothing near).
-    pub clearance: [f32; 4],
+    pub clearance: PerRotor,
     /// Per-rotor wake turbulence signal, roughly unit variance.
-    pub turbulence: [f32; 4],
+    pub turbulence: PerRotor,
 }
 
 impl Default for Surroundings {
     fn default() -> Self {
         Self {
             wind: Vec3::ZERO,
-            clearance: [f32::INFINITY; 4],
-            turbulence: [0.0; 4],
+            clearance: [f32::INFINITY; MAX_ROTORS],
+            turbulence: [0.0; MAX_ROTORS],
         }
     }
 }
@@ -96,7 +96,7 @@ impl State {
     pub fn integrate(
         &mut self,
         p: &DroneParams,
-        signals: [f32; 4],
+        signals: PerRotor,
         around: &Surroundings,
         dt: f32,
     ) {
@@ -157,7 +157,12 @@ impl State {
             let ratio = p.prop_radius / (4.0 * around.clearance[i].max(0.5 * p.prop_radius));
             let ground_effect = 1.0 + (1.0 / (1.0 - ratio * ratio) - 1.0) * levelness * levelness;
 
-            let thrust = static_thrust * inflow * translational * wake.max(0.0) * ground_effect;
+            let thrust = static_thrust
+                * mount.efficiency
+                * inflow
+                * translational
+                * wake.max(0.0)
+                * ground_effect;
             // A prop moving into its own airflow is easier to turn.
             let load_torque = p.torque_coeff * static_thrust * (0.4 + 0.6 * inflow.min(1.0));
             // A spinning rotor dragged edge-on through the air resists it.
@@ -203,11 +208,11 @@ impl State {
     /// Battery voltage with the motors drawing what these signals ask for.
     /// Voltage and current depend on each other; ignoring the ESC current
     /// limits there is an exact solution, used here.
-    fn battery_voltage_for(&self, p: &DroneParams, signals: [f32; 4]) -> f32 {
+    fn battery_voltage_for(&self, p: &DroneParams, signals: PerRotor) -> f32 {
         let open = p.open_circuit_voltage(self.battery_used_ah);
         // I = sum u (u V - e) / R  and  V = open - I Rb
         let (mut uu, mut ue) = (0.0, 0.0);
-        for (u, w) in signals.iter().zip(self.rotor_speed) {
+        for (u, w) in signals.iter().zip(self.rotor_speed).take(p.rotors()) {
             uu += u * u;
             ue += u * w / p.motor_kv;
         }

@@ -1,15 +1,17 @@
-//! The sound of the four props, synthesised from their speeds.
+//! The sound of the props, synthesised from their speeds.
 //!
 //! Each rotor is a set of tones locked to its own rotation: the blade-pass
 //! frequency (turns per second times the number of blades) with a few
 //! harmonics, and a faint motor whine. On top comes air noise that pulses
-//! as the blades pass. Because every rotor has its own pitch, the four beat
+//! as the blades pass. Because every rotor has its own pitch, they beat
 //! against each other whenever the flight controller is working, which is
 //! most of what a quad sounds like.
 //!
 //! This is a plausible sound, not a recording or an acoustic model.
 
 use std::f32::consts::TAU;
+
+use dronesim_core::DroneParams;
 
 /// Relative level of the blade-pass tone and its harmonics.
 const HARMONICS: [f32; 4] = [1.0, 0.55, 0.3, 0.15];
@@ -34,27 +36,56 @@ pub struct PropSound {
     /// What the motor whine is a multiple of: its pole pairs.
     pole_pairs: f32,
     /// Speed each rotor had at the end of the last buffer, rad/s.
-    speed: [f32; 4],
+    speed: Vec<f32>,
     /// Rotation of each rotor, in turns (kept within 0..1).
-    turn: [f32; 4],
+    turn: Vec<f32>,
     rng: u32,
     /// State of the noise filters, per rotor: (low-pass, previous input).
-    noise: [(f32, f32); 4],
+    noise: Vec<(f32, f32)>,
+    /// How much of each rotor reaches the left and the right ear.
+    ears: Vec<(f32, f32)>,
+    /// Output level of one rotor at top speed.
+    level: f32,
 }
 
 impl PropSound {
-    /// `top_speed` is the rotor speed (rad/s) at full throttle.
+    /// The sound of a 5" quad. `top_speed` is the rotor speed (rad/s) at
+    /// full throttle.
     pub fn new(sample_rate: f32, top_speed: f32) -> Self {
+        let mut sound = Self::for_airframe(sample_rate, &DroneParams::default());
+        sound.top_speed = top_speed.max(1.0);
+        sound
+    }
+
+    /// The sound of this airframe's rotors: as many as it has, each heard
+    /// from the side it sits on, big props with two blades.
+    pub fn for_airframe(sample_rate: f32, params: &DroneParams) -> Self {
+        let n = params.rotors();
+        let top_speed = params.steady_rotor_speed(1.0, params.open_circuit_voltage(0.0));
+        let (reach, _) = params.reach();
+        let ears = params
+            .motors
+            .iter()
+            .map(|m| {
+                // -1 fully left, +1 fully right.
+                let side = (m.position.x / reach).clamp(-1.0, 1.0);
+                let far = |s: f32| 1.0 - (1.0 - FAR_EAR) * s.max(0.0);
+                (far(side), far(-side))
+            })
+            .collect();
         Self {
             sample_rate,
             top_speed: top_speed.max(1.0),
-            blades: 3.0,
+            blades: if params.prop_radius > 0.09 { 2.0 } else { 3.0 },
             pole_pairs: 7.0,
-            speed: [0.0; 4],
+            speed: vec![0.0; n],
             // Start the rotors out of step so they don't add up to one tone.
-            turn: [0.0, 0.31, 0.57, 0.83],
+            turn: (0..n).map(|r| (r as f32 * 0.31).fract()).collect(),
             rng: 0x9E37_79B9,
-            noise: [(0.0, 0.0); 4],
+            noise: vec![(0.0, 0.0); n],
+            ears,
+            // Twice the rotors are not twice as loud.
+            level: ROTOR_LEVEL * (4.0 / n.max(1) as f32).sqrt(),
         }
     }
 
@@ -66,26 +97,28 @@ impl PropSound {
         (self.rng >> 8) as f32 / 8_388_608.0 - 1.0
     }
 
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
     /// Write the next `out.len()` stereo samples (left, right), with the
     /// rotors moving smoothly from their last speeds to `rotor_speed`
-    /// (rad/s, in Betaflight order: rear right, front right, rear left,
-    /// front left) over the length of the buffer.
-    pub fn render(&mut self, rotor_speed: [f32; 4], out: &mut [(f32, f32)]) {
+    /// (rad/s, in the airframe's rotor order) over the length of the buffer.
+    pub fn render(&mut self, rotor_speed: &[f32], out: &mut [(f32, f32)]) {
         let n = out.len();
         if n == 0 {
             return;
         }
         out.fill((0.0, 0.0));
         let nyquist = 0.45 * self.sample_rate;
-        for r in 0..4 {
+        for r in 0..self.speed.len().min(rotor_speed.len()) {
             let from = self.speed[r];
             let to = rotor_speed[r].abs();
             self.speed[r] = to;
             if from < 1.0 && to < 1.0 {
                 continue;
             }
-            // Rotors 0 and 1 are on the right.
-            let (left, right) = if r < 2 { (FAR_EAR, 1.0) } else { (1.0, FAR_EAR) };
+            let (left, right) = self.ears[r];
             let mut turn = self.turn[r];
             let (mut low, mut last) = self.noise[r];
             for (i, sample) in out.iter_mut().enumerate() {
@@ -114,7 +147,7 @@ impl PropSound {
                 let hiss = low - last;
                 last = low;
                 let chop = 0.6 + 0.4 * (TAU * turn * self.blades).sin();
-                let s = ROTOR_LEVEL * level * (tone + NOISE_LEVEL * hiss * chop);
+                let s = self.level * level * (tone + NOISE_LEVEL * hiss * chop);
                 sample.0 += left * s;
                 sample.1 += right * s;
             }
@@ -149,6 +182,7 @@ mod tests {
     }
 
     fn one_second(sound: &mut PropSound, speed: [f32; 4]) -> Vec<(f32, f32)> {
+        let speed = &speed[..];
         let mut out = vec![(0.0, 0.0); RATE as usize];
         // In buffers of uneven size, as a frame loop would ask for them.
         let mut done = 0;
@@ -207,7 +241,7 @@ mod tests {
         for _ in 0..200 {
             let mut buffer = [(0.0, 0.0); 240];
             speed += 9.0;
-            sound.render([speed; 4], &mut buffer);
+            sound.render(&[speed; 4], &mut buffer);
             out.extend_from_slice(&buffer);
         }
         // Tones only reach a few kHz: neighbouring samples stay close.

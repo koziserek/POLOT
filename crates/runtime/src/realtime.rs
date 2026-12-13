@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dronesim_core::glam::Vec3;
-use dronesim_core::{Controls, FcLinkStats, Sim, State};
+use dronesim_core::{Controls, FcLinkStats, Sim, State, PerRotor, MAX_ROTORS};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -32,7 +32,7 @@ pub struct LoopStats {
 #[derive(Clone, Copy, Debug)]
 pub struct Snapshot {
     pub state: State,
-    pub motor_commands: [f32; 4],
+    pub motor_commands: PerRotor,
     pub on_ground: bool,
     /// Height above whatever is straight below, m, as far as `HEIGHT_REACH`.
     /// For show (motion blur), not for flying: refreshed every 20 ms.
@@ -93,7 +93,7 @@ impl Runtime {
             wind: Mutex::new(sim.wind),
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
-                motor_commands: [0.0; 4],
+                motor_commands: [0.0; MAX_ROTORS],
                 on_ground: false,
                 height: HEIGHT_REACH,
                 armed: false,

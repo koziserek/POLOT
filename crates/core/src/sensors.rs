@@ -5,6 +5,7 @@
 use glam::Vec3;
 
 use crate::dynamics::State;
+use crate::params::{PerRotor, MAX_ROTORS};
 
 /// Rotor speed at which vibration reaches its nominal amplitude, rad/s.
 const VIBRATION_REFERENCE_SPEED: f32 = 3400.0;
@@ -85,16 +86,16 @@ impl Rng {
 pub struct Disturbances {
     rng: Rng,
     /// Rotation angle of each rotor, rad: the phase of its vibration.
-    rotor_angle: [f32; 4],
-    turbulence: [f32; 4],
+    rotor_angle: PerRotor,
+    turbulence: PerRotor,
 }
 
 impl Default for Disturbances {
     fn default() -> Self {
         Self {
             rng: Rng(0x9E37_79B9_7F4A_7C15),
-            rotor_angle: [0.0; 4],
-            turbulence: [0.0; 4],
+            rotor_angle: [0.0; MAX_ROTORS],
+            turbulence: [0.0; MAX_ROTORS],
         }
     }
 }
@@ -123,7 +124,7 @@ impl Disturbances {
 
     /// Advance the per-rotor wake turbulence: smooth random signals of
     /// roughly unit variance.
-    pub fn turbulence(&mut self, dt: f32) -> [f32; 4] {
+    pub fn turbulence(&mut self, dt: f32) -> PerRotor {
         let keep = (-dt / TURBULENCE_TAU).exp();
         let kick = (1.0 - keep * keep).sqrt();
         for t in &mut self.turbulence {

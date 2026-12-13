@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use dronesim_core::glam::Vec3;
-use dronesim_core::{DroneParams, FlightController, Sim};
+use dronesim_core::{Airframe, DroneParams, FlightController, Sim, MAX_ROTORS};
 use dronesim_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Sitl, Runtime, Snapshot};
 
 /// The firmwares use fixed ports: one at a time.
@@ -70,54 +70,123 @@ fn off_axis(other: f32, main: f32) -> bool {
     other.abs() < 0.3 + 0.2 * main.abs()
 }
 
-/// Arm, take off, and check every stick turns the quad the right way.
-fn fly(fc: Box<dyn FlightController>, boot: Duration) {
-    let hub = Arc::new(InputHub::default());
-    let rt = Runtime::start(Sim::with_fc(DroneParams::default(), fc), hub.clone(), Vec3::ZERO, 0.0);
-    println!("--- {}", rt.fc_name());
+/// Which firmware, and how its throttle stick reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Firmware {
+    /// Mid-stick hovers.
+    ArduPilot,
+    /// The stick is the motors' signal.
+    Px4,
+}
 
-    // The firmware refuses to arm while it boots and its estimator settles.
-    // Like a pilot, cycle the switch until the motors start idling.
+impl Firmware {
+    fn launch(self, params: &DroneParams, dir: &Workdir) -> Box<dyn FlightController> {
+        match self {
+            Firmware::ArduPilot => Box::new(
+                ArduPilotSitl::launch(&ArduPilotConfig {
+                    binary: third_party().join("build/arducopter"),
+                    defaults: third_party().join("build/arducopter-defaults.parm"),
+                    workdir: dir.0.clone(),
+                    params: params.clone(),
+                })
+                .expect("launch ArduPilot"),
+            ),
+            Firmware::Px4 => Box::new(
+                Px4Sitl::launch(&Px4Config {
+                    build: third_party().join("px4/build/px4_sitl_default"),
+                    workdir: dir.0.clone(),
+                    params: params.clone(),
+                })
+                .expect("launch PX4"),
+            ),
+        }
+    }
+
+    /// Throttle stick for `level` times the thrust of a hover.
+    fn throttle(self, params: &DroneParams, level: f32) -> f32 {
+        match self {
+            Firmware::ArduPilot => (0.5 * level).min(1.0),
+            // Thrust goes roughly with the square of the signal.
+            Firmware::Px4 => (params.hover_signal() * level.sqrt()).min(1.0),
+        }
+    }
+}
+
+/// Cycle the arm switch, as a pilot would, until the motors idle: the
+/// firmware refuses to arm while it boots and its estimator settles.
+fn arm(rt: &Runtime, hub: &InputHub, rotors: usize) {
     let start = Instant::now();
     loop {
         hub.set_arm_switch(true);
         sleep(Duration::from_millis(3500));
-        if rt.snapshot().motor_commands.iter().all(|&m| m > 0.0) {
-            break;
+        let motors = rt.snapshot().motor_commands;
+        // (PX4 lets single motors rest at zero while it idles.)
+        if motors[..rotors].iter().any(|&m| m > 0.0) {
+            println!("armed after {:.1?}, idling at {:?}", start.elapsed(), &motors[..rotors]);
+            return;
         }
-        println!("  not armed yet: motors {:?}", rt.snapshot().motor_commands);
-        assert!(start.elapsed() < boot, "never armed");
+        println!("  not armed yet: motors {:?}", &motors[..rotors]);
+        assert!(start.elapsed() < Duration::from_secs(90), "never armed");
         hub.set_arm_switch(false);
         sleep(Duration::from_millis(500));
     }
-    println!("armed after {:.1?}, idling at {:?}", start.elapsed(), rt.snapshot().motor_commands);
+}
 
-    hub.set_sticks(0.6, 0.0, 0.0, 0.0);
-    let s = wait_for("climb to 5 m", Duration::from_secs(8), &rt, |s| s.state.position.y > 5.0);
+/// Arm, take off, and check every stick turns the aircraft the right way.
+fn fly(firmware: Firmware, airframe: Airframe) {
+    let _one = exclusive();
+    let params = airframe.params();
+    let dir = Workdir::new(airframe.key());
+    let fc = firmware.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    println!("--- {} flying the {}", rt.fc_name(), airframe.key());
+    arm(&rt, &hub, params.rotors());
+    let throttle = |level: f32| firmware.throttle(&params, level);
+
+    hub.set_sticks(throttle(1.6), 0.0, 0.0, 0.0);
+    let s = wait_for("climb to 5 m", Duration::from_secs(12), &rt, |s| s.state.position.y > 5.0);
     let up = s.state.rotation * Vec3::Y;
     assert!(up.y > 0.97, "tipped over during takeoff: up = {up}");
 
+    // Half stick asks for this much, give or take the firmware's expo.
+    let asked = 0.5 * params.max_rate.to_radians();
+    let turning = |w: f32| w < -0.25 * asked && w > -1.5 * asked;
+    // Each stick in turn, held one way to measure and then as long the
+    // other way, which leaves the aircraft about level again.
+    // Long enough to get up to speed, short enough not to go over.
+    let settle = Duration::from_secs_f32((0.9 / asked).clamp(0.15, 0.35));
+    let turn = |roll: f32, pitch: f32, yaw: f32, longer: u32| {
+        let began = Instant::now();
+        hub.set_sticks(throttle(1.1), roll, pitch, yaw);
+        sleep(settle * longer);
+        let w = mean_rates(&rt);
+        let held = began.elapsed();
+        hub.set_sticks(throttle(1.1), -roll, -pitch, -yaw);
+        sleep(held);
+        hub.set_sticks(throttle(1.1), 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(300));
+        w
+    };
     // Our body axes: +X nose-up, +Y nose-left, +Z roll-left.
-    hub.set_sticks(0.4, 0.5, 0.0, 0.0);
-    sleep(Duration::from_millis(250));
-    let w = mean_rates(&rt);
+    let w = turn(0.5, 0.0, 0.0, 1);
     println!("roll right 50%: {w}");
-    assert!(w.z < -0.5 && off_axis(w.x, w.z) && off_axis(w.y, w.z), "roll: {w}");
+    assert!(turning(w.z) && off_axis(w.x, w.z) && off_axis(w.y, w.z), "roll: {w}");
 
-    hub.set_sticks(0.4, 0.0, 0.5, 0.0);
-    sleep(Duration::from_millis(250));
-    let w = mean_rates(&rt);
+    let w = turn(0.0, 0.5, 0.0, 1);
     println!("pitch forward 50%: {w}");
-    assert!(w.x < -0.5 && off_axis(w.y, w.x) && off_axis(w.z, w.x), "pitch: {w}");
+    assert!(turning(w.x) && off_axis(w.y, w.x) && off_axis(w.z, w.x), "pitch: {w}");
 
-    hub.set_sticks(0.4, 0.0, 0.0, 0.5);
-    sleep(Duration::from_millis(400));
-    let w = mean_rates(&rt);
+    let w = turn(0.0, 0.0, 0.5, 2);
     println!("yaw right 50%: {w}");
-    assert!(w.y < -0.5 && off_axis(w.x, w.y) && off_axis(w.z, w.y), "yaw: {w}");
+    assert!(w.y < -0.25 * 0.75 * asked && off_axis(w.x, w.y) && off_axis(w.z, w.y), "yaw: {w}");
+    let up = rt.snapshot().state.rotation * Vec3::Y;
+    println!("after the turns: up = {up}, height {:.1} m", rt.snapshot().state.position.y);
+    assert!(up.y > 0.3, "did not come back upright: up = {up}");
 
-    hub.set_sticks(0.3, 0.0, 0.0, 0.0);
-    sleep(Duration::from_millis(1000));
+    hub.set_sticks(throttle(1.0), 0.0, 0.0, 0.0);
+    sleep(Duration::from_millis(1200));
     let w = mean_rates(&rt);
     println!("sticks centred: {w}");
     assert!(w.length() < 0.15, "not holding still: {w}");
@@ -128,79 +197,53 @@ fn fly(fc: Box<dyn FlightController>, boot: Duration) {
     assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
 
     hub.set_arm_switch(false);
-    wait_for("motors stop", Duration::from_secs(3), &rt, |s| s.motor_commands == [0.0; 4]);
+    wait_for("motors stop", Duration::from_secs(3), &rt, |s| s.motor_commands == [0.0; MAX_ROTORS]);
 }
 
-#[test]
-#[ignore = "needs scripts/build-ardupilot.sh"]
-fn ardupilot_flies() {
-    let _one = exclusive();
-    let dir = Workdir::new("ardupilot");
-    let fc = ArduPilotSitl::launch(&ArduPilotConfig {
-        binary: third_party().join("build/arducopter"),
-        defaults: third_party().join("build/arducopter-defaults.parm"),
-        workdir: dir.0.clone(),
-    })
-    .expect("launch ArduPilot");
-    fly(Box::new(fc), Duration::from_secs(90));
+macro_rules! flies {
+    ($($name:ident: $firmware:ident, $airframe:ident;)*) => {$(
+        #[test]
+        #[ignore = "needs scripts/build-ardupilot.sh and scripts/build-px4.sh"]
+        fn $name() {
+            fly(Firmware::$firmware, Airframe::$airframe);
+        }
+    )*};
 }
 
-#[test]
-#[ignore = "needs scripts/build-px4.sh"]
-fn px4_flies() {
-    let _one = exclusive();
-    let dir = Workdir::new("px4");
-    let fc = Px4Sitl::launch(&Px4Config {
-        build: third_party().join("px4/build/px4_sitl_default"),
-        workdir: dir.0.clone(),
-    })
-    .expect("launch PX4");
-    fly(Box::new(fc), Duration::from_secs(90));
+flies! {
+    ardupilot_flies_the_racer: ArduPilot, Racer;
+    ardupilot_flies_the_heavy_quad: ArduPilot, Heavy;
+    ardupilot_flies_the_hexa: ArduPilot, Hexa;
+    ardupilot_flies_the_x8: ArduPilot, X8;
+    ardupilot_flies_the_x12: ArduPilot, X12;
+    px4_flies_the_racer: Px4, Racer;
+    px4_flies_the_heavy_quad: Px4, Heavy;
+    px4_flies_the_hexa: Px4, Hexa;
+    px4_flies_the_x8: Px4, X8;
+    px4_flies_the_x12: Px4, X12;
 }
 
-/// Not a check: prints what the quad does on a gentle take-off, for tuning.
+/// Not a check: prints what the aircraft does on a gentle take-off, for
+/// tuning. `TRACE_FC` is `ardupilot` or `px4`, `TRACE_FRAME` an airframe,
+/// `TRACE_LEVEL` the thrust as a multiple of the hover's, `TRACE_STICK`
+/// roll, pitch and yaw held from 1.5 s on.
 #[test]
 #[ignore = "diagnostic"]
 fn trace() {
     let _one = exclusive();
-    let which = std::env::var("TRACE_FC").unwrap_or_else(|_| "ardupilot".into());
+    let env = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
+    let firmware = if env("TRACE_FC", "ardupilot") == "px4" { Firmware::Px4 } else { Firmware::ArduPilot };
+    let airframe = Airframe::from_key(&env("TRACE_FRAME", "racer")).expect("airframe");
+    let params = airframe.params();
     let dir = Workdir::new("trace");
-    let fc: Box<dyn FlightController> = if which == "px4" {
-        Box::new(
-            Px4Sitl::launch(&Px4Config {
-                build: third_party().join("px4/build/px4_sitl_default"),
-                workdir: dir.0.clone(),
-            })
-            .expect("launch PX4"),
-        )
-    } else {
-        Box::new(
-            ArduPilotSitl::launch(&ArduPilotConfig {
-                binary: third_party().join("build/arducopter"),
-                defaults: third_party().join("build/arducopter-defaults.parm"),
-                workdir: dir.0.clone(),
-            })
-            .expect("launch ArduPilot"),
-        )
-    };
+    let fc = firmware.launch(&params, &dir);
     let hub = Arc::new(InputHub::default());
-    let rt = Runtime::start(Sim::with_fc(DroneParams::default(), fc), hub.clone(), Vec3::ZERO, 0.0);
-    let start = Instant::now();
-    loop {
-        hub.set_arm_switch(true);
-        sleep(Duration::from_millis(3500));
-        if rt.snapshot().motor_commands.iter().all(|&m| m > 0.0) {
-            break;
-        }
-        assert!(start.elapsed() < Duration::from_secs(90), "never armed");
-        hub.set_arm_switch(false);
-        sleep(Duration::from_millis(500));
-    }
-    let throttle: f32 = std::env::var("TRACE_THROTTLE").ok().and_then(|t| t.parse().ok()).unwrap_or(0.3);
-    let stick: Vec<f32> = std::env::var("TRACE_STICK")
-        .map(|t| t.split(',').map(|v| v.parse().unwrap()).collect())
-        .unwrap_or_else(|_| vec![0.0, 0.0, 0.0]);
-    for step in 0..30 {
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    arm(&rt, &hub, params.rotors());
+    let throttle = firmware.throttle(&params, env("TRACE_LEVEL", "1.3").parse().unwrap());
+    let stick: Vec<f32> = env("TRACE_STICK", "0,0,0").split(',').map(|v| v.parse().unwrap()).collect();
+    for step in 0..40 {
         let t = step as f32 * 0.1;
         if t < 1.5 {
             hub.set_sticks(throttle, 0.0, 0.0, 0.0);
@@ -218,10 +261,11 @@ fn trace() {
         let shake = (samples.iter().map(|w| (*w - mean).length_squared()).sum::<f32>() / samples.len() as f32).sqrt();
         let s = rt.snapshot();
         let up = s.state.rotation * Vec3::Y;
+        let m = &s.motor_commands[..params.rotors()];
+        let (lo, hi) = m.iter().fold((1.0f32, 0.0f32), |(lo, hi), &v| (lo.min(v), hi.max(v)));
         println!(
-            "t {t:.1} alt {:6.2} up ({:5.2} {:5.2} {:5.2}) rates ({:6.2} {:6.2} {:6.2}) shake {shake:5.2} motors [{:.2} {:.2} {:.2} {:.2}]",
+            "t {t:.1} alt {:6.2} up ({:5.2} {:5.2} {:5.2}) rates ({:6.2} {:6.2} {:6.2}) shake {shake:5.2} motors {lo:.2}..{hi:.2}",
             s.state.position.y, up.x, up.y, up.z, mean.x, mean.y, mean.z,
-            s.motor_commands[0], s.motor_commands[1], s.motor_commands[2], s.motor_commands[3],
         );
     }
 }

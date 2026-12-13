@@ -2,7 +2,7 @@
 
 use glam::Vec3;
 
-use crate::params::DroneParams;
+use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
 
 /// Pilot input. Sticks follow the usual convention: positive roll = right,
 /// positive pitch = nose down (stick forward), positive yaw = nose right.
@@ -172,19 +172,22 @@ impl RateController {
     }
 }
 
-/// Turn a throttle and a body torque demand into four thrust commands in
-/// 0..1 (fractions of full thrust).
+/// Turn a throttle and a body torque demand into a thrust command for each
+/// rotor, 0..1 (fractions of full thrust).
 ///
 /// Behaves like Betaflight's airmode: the torque demand keeps full authority
 /// at any throttle, and throttle is shifted to make room for it.
-pub fn mix(p: &DroneParams, throttle: f32, demand: Vec3) -> [f32; 4] {
-    let mut m = [0.0f32; 4];
+pub fn mix(p: &DroneParams, throttle: f32, demand: Vec3) -> PerRotor {
+    let mut m = [0.0f32; MAX_ROTORS];
+    let n = p.rotors().min(MAX_ROTORS);
+    let (reach_x, reach_z) = p.reach();
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for (out, mount) in m.iter_mut().zip(&p.motors) {
-        // Thrust at this mount pushes the body about X by -z and about Z by +x.
-        *out = -mount.position.z.signum() * demand.x
+        // Thrust at this mount pushes the body about X by -z and about Z by
+        // +x: each rotor does its share in proportion to its lever arm.
+        *out = -mount.position.z / reach_z * demand.x
             + mount.reaction * demand.y
-            + mount.position.x.signum() * demand.z;
+            + mount.position.x / reach_x * demand.z;
         lo = lo.min(*out);
         hi = hi.max(*out);
     }
@@ -195,5 +198,8 @@ pub fn mix(p: &DroneParams, throttle: f32, demand: Vec3) -> [f32; 4] {
 
     let base = p.idle + (1.0 - p.idle) * throttle.clamp(0.0, 1.0);
     let base = base.max(-lo).min(1.0 - hi);
-    m.map(|v| (base + v * scale).clamp(0.0, 1.0))
+    for out in &mut m[..n] {
+        *out = (base + *out * scale).clamp(0.0, 1.0);
+    }
+    m
 }

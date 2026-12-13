@@ -1,5 +1,13 @@
 use glam::Vec3;
 
+use crate::airframe::Airframe;
+
+/// The most rotors an airframe can have.
+pub const MAX_ROTORS: usize = 12;
+/// One value per rotor, in the order of [`DroneParams::motors`]. Entries past
+/// the airframe's last rotor are zero.
+pub type PerRotor = [f32; MAX_ROTORS];
+
 /// One motor/propeller on the airframe.
 #[derive(Clone, Copy, Debug)]
 pub struct MotorMount {
@@ -8,19 +16,27 @@ pub struct MotorMount {
     /// Sign of the reaction torque the spinning prop puts on the body about +Y.
     /// A prop turning clockwise seen from above gives `+1.0`.
     pub reaction: f32,
+    /// Share of its thrust this rotor makes where it sits, 0..1: less than
+    /// one for the lower rotor of a coaxial pair, working in the wash of
+    /// the one above.
+    pub efficiency: f32,
 }
 
-/// Physical description of the quad. Defaults model a typical 5" build on a
-/// 6S battery. The numbers are estimates, not measurements of a real quad.
+/// Physical description of a multirotor. Defaults model a typical 5" quad on
+/// a 6S battery; [`Airframe::params`] has the others. The numbers are
+/// estimates, not measurements of real aircraft.
 #[derive(Clone, Debug)]
 pub struct DroneParams {
     // --- Airframe ---
+    /// Which of the airframes this describes.
+    pub airframe: Airframe,
     /// All-up weight, kg.
     pub mass: f32,
     /// Principal moments of inertia about body X (pitch), Y (yaw), Z (roll), kg·m².
     pub inertia: Vec3,
-    /// Betaflight motor order: rear-right, front-right, rear-left, front-left.
-    pub motors: [MotorMount; 4],
+    /// The rotors, at most [`MAX_ROTORS`]. A quad's are in Betaflight's
+    /// order: rear-right, front-right, rear-left, front-left.
+    pub motors: Vec<MotorMount>,
     /// Drag area (Cd·A) of the frame seen along each body axis, m².
     pub drag_area: Vec3,
     /// Rotational drag, N·m per rad/s.
@@ -72,6 +88,9 @@ pub struct DroneParams {
     // --- Built-in flight controller ---
     /// Thrust fraction commanded while armed at zero throttle, 0..1.
     pub idle: f32,
+    /// Turn rate full stick asks for in roll and pitch, deg/s. The
+    /// autopilots are set up for the same.
+    pub max_rate: f32,
 
     // --- Environment ---
     /// Air density, kg/m³.
@@ -81,9 +100,9 @@ pub struct DroneParams {
 
     // --- Contact ---
     /// The airframe as the world sees it: spheres of `collision_radius`
-    /// centred on these body-frame points. The first four sit under the
-    /// motors and are what it stands on; the last covers the body and battery.
-    pub contact_points: [Vec3; 5],
+    /// centred on these body-frame points: its feet, its body, and on the
+    /// big airframes its rotors.
+    pub contact_points: Vec<Vec3>,
     /// Radius of each contact sphere, m.
     pub collision_radius: f32,
     /// Fraction of impact speed kept after bouncing off something.
@@ -97,24 +116,29 @@ impl Default for DroneParams {
         // 220 mm wheelbase, true X; rotor discs a little above the centre of mass.
         let (a, h) = (0.078, 0.015);
         Self {
+            airframe: Airframe::Racer,
             mass: 0.65,
             inertia: Vec3::new(0.0030, 0.0050, 0.0025),
-            motors: [
+            motors: vec![
                 MotorMount {
                     position: Vec3::new(a, h, a),
                     reaction: 1.0,
+                    efficiency: 1.0,
                 },
                 MotorMount {
                     position: Vec3::new(a, h, -a),
                     reaction: -1.0,
+                    efficiency: 1.0,
                 },
                 MotorMount {
                     position: Vec3::new(-a, h, a),
                     reaction: -1.0,
+                    efficiency: 1.0,
                 },
                 MotorMount {
                     position: Vec3::new(-a, h, -a),
                     reaction: 1.0,
+                    efficiency: 1.0,
                 },
             ],
             drag_area: Vec3::new(0.010, 0.015, 0.008),
@@ -142,11 +166,12 @@ impl Default for DroneParams {
             wash_turbulence: 0.30,
 
             idle: 0.01,
+            max_rate: 720.0,
 
             air_density: 1.225,
             gravity: 9.81,
 
-            contact_points: [
+            contact_points: vec![
                 Vec3::new(a, -0.01, a),
                 Vec3::new(a, -0.01, -a),
                 Vec3::new(-a, -0.01, a),
@@ -213,7 +238,8 @@ impl DroneParams {
 
     /// ESC signal (0..1) that hovers on a full battery, ignoring voltage sag.
     pub fn hover_signal(&self) -> f32 {
-        let need = self.mass * self.gravity / 4.0;
+        let lifting: f32 = self.motors.iter().map(|m| m.efficiency).sum();
+        let need = self.mass * self.gravity / lifting;
         let (mut lo, mut hi) = (0.0f32, 1.0f32);
         for _ in 0..30 {
             let mid = 0.5 * (lo + hi);
@@ -224,5 +250,50 @@ impl DroneParams {
             }
         }
         0.5 * (lo + hi)
+    }
+
+    /// How many rotors the airframe has.
+    pub fn rotors(&self) -> usize {
+        self.motors.len()
+    }
+
+    /// Height of the centre of mass above the ground it stands on, m.
+    pub fn stance(&self) -> f32 {
+        let lowest = self.contact_points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        self.collision_radius - lowest
+    }
+
+    /// How hard the rotors can turn the airframe: angular acceleration
+    /// (rad/s² about body X, Y, Z) for a full-scale difference in thrust
+    /// between the rotors on either side of the axis. Flight controllers'
+    /// gains go with its inverse.
+    pub fn authority(&self) -> Vec3 {
+        let full = self.static_thrust(1.0);
+        let (reach_x, reach_z) = self.reach();
+        let mut torque = Vec3::ZERO;
+        for m in &self.motors {
+            let thrust = full * m.efficiency;
+            // A mixer drives each rotor in proportion to its lever arm.
+            torque.x += thrust * m.position.z * m.position.z / reach_z;
+            torque.z += thrust * m.position.x * m.position.x / reach_x;
+            torque.y += thrust * self.torque_coeff;
+        }
+        torque / self.inertia
+    }
+
+    /// Largest distance of a rotor from the centre of mass sideways (along
+    /// X) and fore and aft (along Z), m.
+    pub fn reach(&self) -> (f32, f32) {
+        let far = |f: fn(&MotorMount) -> f32| self.motors.iter().map(f).fold(1e-3, f32::max);
+        (far(|m| m.position.x.abs()), far(|m| m.position.z.abs()))
+    }
+
+    /// Time a rotor takes to follow a small change of its ESC signal around
+    /// the hover, s.
+    pub fn motor_lag(&self) -> f32 {
+        let w = self.steady_rotor_speed(self.hover_signal(), self.open_circuit_voltage(0.0));
+        let electrical = self.motor_kt() / (self.motor_kv * self.motor_resistance);
+        let aerodynamic = 2.0 * self.torque_coeff * self.thrust_coeff * w;
+        self.rotor_inertia / (electrical + self.rotor_friction + aerodynamic)
     }
 }

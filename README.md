@@ -76,11 +76,35 @@ security.pam.loginLimits = [
 
 Elsewhere add `yourname - rtprio 20` to `/etc/security/limits.conf`.
 
+## Airframes
+
+The core flies any multirotor of up to twelve rotors: an airframe is a list of
+rotors (where each sits, which way it turns, and how much of its thrust it
+keeps if it works in another's wash) plus the numbers for its mass, props,
+motors and battery. There are five (`crates/core/src/airframe.rs`), picked on
+the start screen or with `-- --drone=<name>`:
+
+| Name | What | Weight | Thrust to weight |
+| --- | --- | --- | --- |
+| `racer` | 5" FPV quad on 6S (the default) | 0.65 kg | 15 |
+| `heavy` | heavy-lift quad, 15" props | 8 kg | 2.9 |
+| `hexa` | hexacopter, 10" props, 4S | 2.8 kg | 2.6 |
+| `x8` | coaxial quad, eight 15" rotors on four arms | 14 kg | 3.0 |
+| `x12` | coaxial hexa ("6x2"), twelve 15" rotors on six arms | 24 kg | 2.7 |
+
+All are estimates of typical builds, as the racer is. The built-in controller,
+ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
+by how much less hard an airframe's rotors can turn it and how much more
+slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
+is set up for the racer only. Spawn points, the drawn model, the on-board
+camera and the prop sound follow the airframe.
+
 ## Collisions
 
 Because the sim runs off Godot's thread it cannot use Godot's physics, so the
-core does its own with [Parry](https://parry.rs). The airframe is five spheres
-(one per motor, one in the middle) and every touching sphere gets an impulse at
+core does its own with [Parry](https://parry.rs). The airframe is a handful of
+spheres (the racer's: one per motor, one in the middle; the big ones': feet,
+body and one per rotor) and every touching sphere gets an impulse at
 its contact point, so the quad rests on the ground on its own, bounces off hard
 hits and spins when it clips something off-centre.
 
@@ -313,12 +337,14 @@ their clock from the sim, so they run exactly in step with it. They get a
 gyro, accelerometer, compass, barometer and GPS (the map's origin is put near
 Zurich), and the sticks as an ordinary radio's channels.
 
-Both are set up as an FPV quad: acro mode, armed by the arm switch, no
-failsafes that take the sticks away, and rate gains brought down from their
-stock tunes, which shake an airframe this small and strong. ArduPilot's
-settings are written to `dronesim.parm` in its folder under Godot's user data
-(`ardupilot/`) on first run and can be edited there; PX4's are given on every
-start (`PARAMS` in `crates/runtime/src/px4.rs`).
+Both are set up to be flown from the sticks: acro mode, armed by the arm
+switch, no failsafes that take the sticks away, the frame type that matches
+the airframe (PX4 is given the rotors' positions outright), and rate gains
+worked out for it from the ones that fly the racer cleanly; their stock tunes
+shake an airframe that small and strong. ArduPilot's settings are written to
+`dronesim.parm` in a folder for each airframe under Godot's user data
+(`ardupilot/<name>/`) on first run and can be edited there; PX4's are given
+on every start (`settings_for` in `crates/runtime/src/px4.rs`).
 
 - ArduPilot keeps the motors still for two seconds after arming, and takes
   about ten seconds after starting before it will arm. Mid-stick throttle is
@@ -428,7 +454,7 @@ cargo test                                            # flight model
 cargo test -p dronesim-runtime -- --ignored           # everything below
 cargo test -p dronesim-runtime --test virtual_pad -- --ignored   # stick input, needs /dev/uinput
 cargo test -p dronesim-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
-cargo test -p dronesim-runtime --test autopilots -- --ignored    # needs scripts/build-ardupilot.sh, build-px4.sh
+cargo test -p dronesim-runtime --test autopilots -- --ignored --test-threads=1   # every airframe on ArduPilot and PX4; needs scripts/build-ardupilot.sh, build-px4.sh
 cargo run --release -p dronesim-runtime --example monitor        # loop timing and stick readout
 ```
 

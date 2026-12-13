@@ -1,4 +1,4 @@
-//! Flies the quad with real PX4 firmware, running as its SITL build in a
+//! Flies the aircraft with real PX4 firmware, running as its SITL build in a
 //! child process.
 //!
 //! PX4 connects to its simulator over TCP (port 4560) and speaks MAVLink:
@@ -20,7 +20,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
-use dronesim_core::{FcInput, FcLinkStats, FlightController};
+use dronesim_core::{DroneParams, FcInput, FcLinkStats, FlightController, PerRotor, MAX_ROTORS};
 
 use crate::betaflight::die_with_parent;
 use crate::frames::{geodetic, magnetometer, ned, pressure_at};
@@ -40,10 +40,11 @@ const GPS_EVERY: u64 = 100;
 /// The firmware's motor outputs are expected at least this often, in steps.
 const OUTPUTS_DUE_WITHIN: u32 = 6;
 
-/// Settings laid over PX4's own for a simulated quad: an FPV quad flown in
-/// acro from the sticks, armed by a switch, with nothing that would take the
-/// sticks away from the pilot. Given to the firmware on every start (its
-/// start-up script takes `PX4_PARAM_<name>` from the environment).
+/// Settings laid over PX4's own for a simulated quad, the same for every
+/// airframe: flown in acro from the sticks, armed by a switch, with nothing
+/// that would take the sticks away from the pilot. Given to the firmware on
+/// every start (its start-up script takes `PX4_PARAM_<name>` from the
+/// environment).
 const PARAMS: &[(&str, &str)] = &[
     // The sticks come from us as a radio's channels: roll, pitch, throttle,
     // yaw, the arm switch on 5 and a mode switch on 6 that is acro throughout.
@@ -62,22 +63,9 @@ const PARAMS: &[(&str, &str)] = &[
     ("COM_FLTMODE5", "6"),
     ("COM_FLTMODE6", "6"),
     ("MAN_ARM_GESTURE", "0"),
-    // Acro as on a racing quad.
-    ("MC_ACRO_R_MAX", "667"),
-    ("MC_ACRO_P_MAX", "667"),
-    ("MC_ACRO_Y_MAX", "667"),
     ("MC_AIRMODE", "1"),
     // The throttle stick straight to the motors, not re-centred on a hover.
     ("MPC_THR_CURVE", "1"),
-    // PX4's stock tune is for a heavier, weaker quad and shakes this one:
-    // the gains brought down and the gyro filter opened up for a 5-inch
-    // racer.
-    ("MC_ROLLRATE_K", "0.5"),
-    ("MC_PITCHRATE_K", "0.5"),
-    ("MC_YAWRATE_K", "0.8"),
-    ("MC_ROLLRATE_I", "0.6"),
-    ("MC_PITCHRATE_I", "0.6"),
-    ("IMU_GYRO_CUTOFF", "80"),
     // The rate loop at the sim's own rate.
     ("IMU_GYRO_RATEMAX", "1000"),
     // Nothing lands, returns or disarms the quad on its own.
@@ -89,12 +77,59 @@ const PARAMS: &[(&str, &str)] = &[
     ("GF_ACTION", "0"),
 ];
 
+/// PX4's stock tune is for a mid-sized camera quad. These are the rate
+/// loop's overall gain and integral gain found to fly the 5-inch racer
+/// cleanly; every other airframe's are worked out from them, see
+/// [`settings_for`].
+const RACER_ROLL_PITCH: (f32, f32) = (0.5, 0.6);
+const RACER_YAW_GAIN: f32 = 0.8;
+
+/// The parameters for one airframe: where its rotors are and which way they
+/// turn, its rates, and the racer's gains scaled by how much less hard its
+/// rotors can turn it and how much more slowly they answer.
+pub fn settings_for(p: &DroneParams) -> Vec<(String, String)> {
+    let racer = DroneParams::default();
+    let weaker = racer.authority() / p.authority();
+    let quicker = (racer.motor_lag() / p.motor_lag()).min(1.0);
+    let mut out: Vec<(String, String)> =
+        PARAMS.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+    let mut set = |name: String, value: f32| out.push((name, value.to_string()));
+
+    // The airframe, in PX4's body axes (forward, right, down), with the
+    // rotors in our own order on outputs 1 and up.
+    set("CA_AIRFRAME".into(), 0.0);
+    set("CA_ROTOR_COUNT".into(), p.rotors() as f32);
+    for (i, m) in p.motors.iter().enumerate() {
+        set(format!("CA_ROTOR{i}_PX"), -m.position.z);
+        set(format!("CA_ROTOR{i}_PY"), m.position.x);
+        set(format!("CA_ROTOR{i}_PZ"), -m.position.y);
+        // Positive for a propeller turning anticlockwise seen from above.
+        set(format!("CA_ROTOR{i}_KM"), -0.05 * m.reaction);
+        set(format!("PWM_MAIN_FUNC{}", i + 1), 101.0 + i as f32);
+    }
+
+    set("MC_ACRO_R_MAX".into(), p.max_rate);
+    set("MC_ACRO_P_MAX".into(), p.max_rate);
+    set("MC_ACRO_Y_MAX".into(), 0.75 * p.max_rate);
+    let (gain, integral) = RACER_ROLL_PITCH;
+    set("MC_ROLLRATE_K".into(), gain * weaker.z * quicker);
+    set("MC_PITCHRATE_K".into(), gain * weaker.x * quicker);
+    set("MC_YAWRATE_K".into(), RACER_YAW_GAIN * weaker.y * quicker);
+    set("MC_ROLLRATE_I".into(), integral * quicker);
+    set("MC_PITCHRATE_I".into(), integral * quicker);
+    set("IMU_GYRO_CUTOFF".into(), (80.0 * quicker).max(20.0));
+    out
+}
+
 pub struct Px4Config {
     /// PX4's SITL build directory (`build/px4_sitl_default` in its tree, see
     /// `scripts/build-px4.sh`), holding `bin/px4` and `etc`.
     pub build: PathBuf,
-    /// Where the firmware keeps its saved parameters and logs.
+    /// Where the firmware keeps its saved parameters and logs, in a folder
+    /// for each airframe.
     pub workdir: PathBuf,
+    /// The airframe it is to fly.
+    pub params: DroneParams,
 }
 
 pub struct Px4Sitl {
@@ -103,8 +138,9 @@ pub struct Px4Sitl {
     link_to: Option<TcpStream>,
     /// Bytes received and not yet made sense of.
     pending: Vec<u8>,
-    /// Last motor signals received, 0..1, in our order (RR, FR, RL, FL).
-    motors: [f32; 4],
+    /// Last motor signals received, 0..1, in our order.
+    motors: PerRotor,
+    rotors: usize,
     /// Our own clock for the firmware: sim time starts again on a reset.
     time: f64,
     steps: u64,
@@ -123,28 +159,29 @@ impl Px4Sitl {
                 format!("PX4 SITL not found at {} (run scripts/build-px4.sh)", binary.display()),
             ));
         }
-        fs::create_dir_all(&config.workdir)?;
+        let workdir = config.workdir.join(config.params.airframe.key());
+        fs::create_dir_all(&workdir)?;
 
         // Listen before starting the firmware, which connects to us: a
         // second instance fails here.
         let listener = TcpListener::bind(("127.0.0.1", PORT))?;
         listener.set_nonblocking(true)?;
 
-        let log = File::create(config.workdir.join("sitl.log"))?;
+        let log = File::create(workdir.join("sitl.log"))?;
         let mut command = Command::new(&binary);
         command
-            .current_dir(&config.workdir)
+            .current_dir(&workdir)
             // No shell on the terminal: it runs as a daemon.
             .arg("-d")
             .arg(config.build.join("etc"))
             .args(["-s", "etc/init.d-posix/rcS"])
             .arg("-w")
-            .arg(&config.workdir)
+            .arg(&workdir)
             .env("PX4_SIM_MODEL", "none_iris")
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
-        for (name, value) in PARAMS {
+        for (name, value) in settings_for(&config.params) {
             command.env(format!("PX4_PARAM_{name}"), value);
         }
         die_with_parent(&mut command);
@@ -155,7 +192,8 @@ impl Px4Sitl {
             listener,
             link_to: None,
             pending: Vec::with_capacity(4096),
-            motors: [0.0; 4],
+            motors: [0.0; MAX_ROTORS],
+            rotors: config.params.rotors(),
             time: 1.0,
             steps: 0,
             sequence: 0,
@@ -184,7 +222,7 @@ impl Px4Sitl {
                 Ok(0) => {
                     // The firmware has gone.
                     self.link_to = None;
-                    self.motors = [0.0; 4];
+                    self.motors = [0.0; MAX_ROTORS];
                     return false;
                 }
                 Ok(n) => self.pending.extend_from_slice(&buf[..n]),
@@ -194,16 +232,15 @@ impl Px4Sitl {
         let mut got = false;
         let mut at = 0;
         while let Some((id, payload, next)) = next_frame(&self.pending, at) {
-            if id == HIL_ACTUATOR_CONTROLS && payload.len() >= 16 + 4 * 4 {
-                // PX4's quad X: motor 1 front right, 2 rear left, 3 front
-                // left, 4 rear right. Ours: rear right, front right, rear
-                // left, front left. The propellers turn the same way.
-                let control = |i: usize| {
-                    let b = &payload[16 + i * 4..20 + i * 4];
-                    f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+            if id == HIL_ACTUATOR_CONTROLS {
+                // A time and flags, then sixteen outputs. MAVLink cuts
+                // zeros off the end, so some may be missing.
+                let control = |i: usize| match payload.get(16 + i * 4..20 + i * 4) {
+                    Some(b) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                    None => 0.0,
                 };
-                for (motor, output) in self.motors.iter_mut().zip([3, 0, 1, 2]) {
-                    let signal = control(output);
+                for (i, motor) in self.motors.iter_mut().enumerate().take(self.rotors) {
+                    let signal = control(i);
                     *motor = if signal.is_finite() { signal.clamp(0.0, 1.0) } else { 0.0 };
                 }
                 got = true;
@@ -288,7 +325,7 @@ impl Px4Sitl {
 }
 
 impl FlightController for Px4Sitl {
-    fn step(&mut self, input: &FcInput) -> [f32; 4] {
+    fn step(&mut self, input: &FcInput) -> PerRotor {
         self.time += input.dt as f64;
         self.steps += 1;
         if self.link_to.is_none() {

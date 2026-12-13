@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dronesim_core::glam::{Quat, Vec3};
-use dronesim_core::{DroneParams, FlightController, Sim, World};
+use dronesim_core::{Airframe, DroneParams, FlightController, Sim, World, MAX_ROTORS};
 use dronesim_runtime::{
     spawn_device_reader, ArduPilotConfig, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
     BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Sitl, Runtime,
@@ -35,6 +35,8 @@ struct Drone {
     runtime: Option<Runtime>,
     last: Option<Snapshot>,
     spawn: (Vec3, f32),
+    /// The airframe being flown.
+    params: DroneParams,
     /// Collision geometry being assembled, until the node enters the tree.
     building: Option<World>,
     world: Arc<World>,
@@ -72,6 +74,7 @@ impl INode3D for Drone {
             runtime: None,
             last: None,
             spawn: (Vec3::ZERO, 0.0),
+            params: DroneParams::default(),
             building: Some(World::default()),
             world: Arc::new(World::default()),
             sound: None,
@@ -125,11 +128,11 @@ impl INode3D for Drone {
             sound.samples.resize(frames, (0.0, 0.0));
             // Paused: the props fall silent.
             let speeds = if snapshot.paused {
-                [0.0; 4]
+                [0.0; MAX_ROTORS]
             } else {
                 snapshot.state.rotor_speed
             };
-            sound.synth.render(speeds, &mut sound.samples);
+            sound.synth.render(&speeds, &mut sound.samples);
             let buffer: PackedVector2Array = sound
                 .samples
                 .iter()
@@ -156,11 +159,9 @@ impl Drone {
             .get_stream_playback()?
             .try_cast::<AudioStreamGeneratorPlayback>()
             .ok()?;
-        let params = DroneParams::default();
-        let top_speed = params.steady_rotor_speed(1.0, params.open_circuit_voltage(0.0));
         let capacity = playback.get_frames_available().max(0) as usize;
         Some(Sound {
-            synth: PropSound::new(rate, top_speed),
+            synth: PropSound::for_airframe(rate, &self.params),
             player,
             skips: playback.get_skips(),
             playback,
@@ -178,13 +179,14 @@ impl Drone {
         // ports before a new one can claim them.
         self.runtime = None;
         self.hub.request_reset();
-        let params = DroneParams::default();
+        let params = self.params.clone();
         let mut sim = match fc {
             Some(fc) => Sim::with_fc(params, fc),
             None => Sim::new(params),
         };
         sim.world = self.world.clone();
-        let runtime = Runtime::start(sim, self.hub.clone(), self.spawn.0, self.spawn.1);
+        let runtime =
+            Runtime::start(sim, self.hub.clone(), self.spawn.0 + self.lift(), self.spawn.1);
         runtime.set_paused(self.paused);
         runtime.set_wind(self.wind);
         self.runtime = Some(runtime);
@@ -192,6 +194,24 @@ impl Drone {
 }
 
 impl Drone {
+    /// Spawn points are placed for the racer standing on its feet: how much
+    /// higher the centre of this airframe has to be to stand there.
+    fn lift(&self) -> Vec3 {
+        Vec3::Y * (self.params.stance() - DroneParams::default().stance())
+    }
+
+    /// Betaflight is set up for the racer; anything else gets the built-in
+    /// controller and this to say why.
+    fn betaflight_cannot_fly(&mut self) -> Option<GString> {
+        if self.params.airframe == Airframe::Racer {
+            return None;
+        }
+        self.start(None);
+        Some(GString::from(
+            "Betaflight here flies the 5-inch racer only: pick ArduPilot or PX4 for this airframe",
+        ))
+    }
+
     fn start_or_fall_back<F: FlightController + 'static>(
         &mut self,
         fc: std::io::Result<F>,
@@ -372,6 +392,35 @@ impl Drone {
         best
     }
 
+    /// Which airframe to fly: "racer", "heavy", "hexa", "x8" or "x12". Best
+    /// called before the node enters the tree; later it restarts the flight
+    /// on the built-in controller. False if there is no such airframe.
+    #[func]
+    fn set_airframe(&mut self, key: GString) -> bool {
+        let Some(airframe) = Airframe::from_key(&key.to_string()) else {
+            return false;
+        };
+        self.params = airframe.params();
+        if self.runtime.is_some() {
+            self.start(None);
+        }
+        if let Some(sound) = &mut self.sound {
+            sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
+        }
+        true
+    }
+
+    #[func]
+    fn get_airframe(&self) -> GString {
+        GString::from(self.params.airframe.key())
+    }
+
+    /// Height of the centre of mass above the ground the aircraft stands on, m.
+    #[func]
+    fn get_stance(&self) -> f32 {
+        self.params.stance()
+    }
+
     /// Fly with the simple built-in rate controller (the default).
     #[func]
     fn use_builtin_fc(&mut self) {
@@ -392,6 +441,9 @@ impl Drone {
         sitl_binary: GString,
         workdir: GString,
     ) -> GString {
+        if let Some(why) = self.betaflight_cannot_fly() {
+            return why;
+        }
         self.runtime = None;
         let fc = BetaflightInProcess::launch(BetaflightInProcessConfig {
             library: library.to_string().into(),
@@ -406,6 +458,9 @@ impl Drone {
     /// Arguments and return value as there.
     #[func]
     fn use_betaflight_sitl(&mut self, sitl_binary: GString, workdir: GString) -> GString {
+        if let Some(why) = self.betaflight_cannot_fly() {
+            return why;
+        }
         self.runtime = None;
         let fc = BetaflightSitl::launch(&BetaflightConfig {
             binary: sitl_binary.to_string().into(),
@@ -425,6 +480,7 @@ impl Drone {
             binary: sitl_binary.to_string().into(),
             defaults: defaults.to_string().into(),
             workdir: workdir.to_string().into(),
+            params: self.params.clone(),
         });
         self.start_or_fall_back(fc)
     }
@@ -438,6 +494,7 @@ impl Drone {
         let fc = Px4Sitl::launch(&Px4Config {
             build: build.to_string().into(),
             workdir: workdir.to_string().into(),
+            params: self.params.clone(),
         });
         self.start_or_fall_back(fc)
     }
@@ -467,7 +524,7 @@ impl Drone {
     #[func]
     fn respawn_at(&mut self, position: Vector3, yaw: f32) {
         self.spawn = (Vec3::new(position.x, position.y, position.z), yaw);
-        self.hub.request_reset_at(self.spawn.0, yaw);
+        self.hub.request_reset_at(self.spawn.0 + self.lift(), yaw);
     }
 
     /// Freeze the flight where it is, or let it carry on. A reset or a
@@ -499,19 +556,20 @@ impl Drone {
         self.paused
     }
 
-    /// Speed of each rotor, rad/s, in Betaflight order: RR, FR, RL, FL.
+    /// Speed of each rotor, rad/s, in the order of `get_rotor_layout` (a
+    /// quad's is Betaflight's: RR, FR, RL, FL).
     #[func]
     fn get_rotor_speeds(&self) -> PackedFloat32Array {
-        let w = self.last.map_or([0.0; 4], |s| s.state.rotor_speed);
-        PackedFloat32Array::from(&w[..])
+        let w = self.last.map_or([0.0; MAX_ROTORS], |s| s.state.rotor_speed);
+        PackedFloat32Array::from(&w[..self.params.rotors()])
     }
 
-    /// Where the rotors are, for drawing the quad: per rotor (same order)
+    /// Where the rotors are, for drawing the aircraft: per rotor
     /// the hub position relative to the node in x, y, z and, in w, which
     /// way the prop turns: +1 clockwise seen from above, -1 the other way.
     #[func]
     fn get_rotor_layout(&self) -> PackedVector4Array {
-        DroneParams::default()
+        self.params
             .motors
             .iter()
             .map(|m| Vector4::new(m.position.x, m.position.y, m.position.z, m.reaction))
@@ -521,7 +579,7 @@ impl Drone {
     /// Prop radius, m.
     #[func]
     fn get_prop_radius(&self) -> f32 {
-        DroneParams::default().prop_radius
+        self.params.prop_radius
     }
 
     /// Loudness of the prop sound: 1 is the default, 0 is silent.
@@ -608,11 +666,11 @@ impl Drone {
         })
     }
 
-    /// Current ESC signals (0..1) in Betaflight order: RR, FR, RL, FL.
+    /// Current ESC signals (0..1), per rotor as in `get_rotor_layout`.
     #[func]
     fn get_motor_commands(&self) -> PackedFloat32Array {
-        let m = self.last.map_or([0.0; 4], |s| s.motor_commands);
-        PackedFloat32Array::from(&m[..])
+        let m = self.last.map_or([0.0; MAX_ROTORS], |s| s.motor_commands);
+        PackedFloat32Array::from(&m[..self.params.rotors()])
     }
 
     /// For an external flight controller: fraction of sim steps in the last
