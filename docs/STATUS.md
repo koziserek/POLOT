@@ -197,6 +197,12 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 `sudo gdb -p <pid> -batch -ex "thread apply all bt 25"`.
 
 **Flight.**
+- Turtle mode (`Z`) is the simulator's own: which motors turn for which
+  stick is as described in the README and was not compared with Betaflight's
+  mixing. It is tested on the built-in controller only; with a firmware
+  flying, nobody has checked that it arms again cleanly afterwards.
+- The flight displays (`Y`) were checked in pictures on the ground, not in
+  flight.
 - PX4 and ArduCopter run their control loops at 250 and 400 Hz against
   Betaflight's 1 kHz, and will feel softer on the racer.
 - ArduCopter's throttle hovers at mid-stick; the others' is direct.
@@ -219,9 +225,13 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
   ground: the flat map, or the catapult.
 - The citadel's cherry trees are costly to draw.
 - With the bought kits the citadel is heavy: 20 to 45 million triangles a
-  frame. `citadel_simple` is the same city without them (about 2 million).
+  frame. `citadel_simple` is the same city without them (2 to 3.5 million).
   It was measured on the RTX 5090 only, never run on a weak card, and it has
   no wall towers, so the two cities are not solid in exactly the same places.
+- The outer wall's galleries, tower passages and wall-walk were checked by
+  dropping the drone onto them and in pictures; nobody has flown them.
+  Houses on tier 1 that are taller than 10 m stand in front of some arches
+  of the lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly
   confirmed in pictures.
 

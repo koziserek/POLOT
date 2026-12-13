@@ -264,7 +264,8 @@ func _build_towers() -> void:
 ## in the inner one.
 func _build_loopholes() -> void:
 	var made := 0
-	for k in 7:
+	# Not the outer wall: citadel_ramparts.gd gives it real slits.
+	for k in range(1, 7):
 		var thick := 10.0 if k == 0 else (3.0 if k == 6 else 4.0)
 		var floor_y := k * STEP
 		var top := 30.0 if k == 0 else floor_y + (5.0 if k == 6 else 10.0)

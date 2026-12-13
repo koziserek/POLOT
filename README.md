@@ -195,7 +195,8 @@ plan of the city that comes with it (start with `DESIGN_BRIEF.md`).
 `maps/citadel.gd` dresses that model when the map loads and does not change
 it: blocks become houses with stone walls, windows, doors and tiled roofs,
 finished by what kind of building they are; walls, cliffs and streets get
-masonry and paving; the ring walls get battlements; the mountain, fields,
+masonry and paving; the ring walls get machicolated parapets and the outer wall is rebuilt
+hollow (see below); the mountain, fields,
 streams and trees are filled in. To change the layout, edit and rerun the
 generator; the dressing follows whatever the model contains. To replace a
 block with a real building, see "How to find and replace things" in the brief.
@@ -237,6 +238,21 @@ through the keel tunnel, up the sloping tunnel into the citadel court, round
 the white tower and back onto the keel. Spawn point 2 is just before the
 start arch.
 
+The outer wall is built by `maps/citadel_ramparts.gd` in place of the
+greybox's solid ring, to the same plan (10 m thick, radius 470 m). It has a
+solid foot 10 m high, then three roofed galleries one over the other (floors
+at 10, 16 and 22 m): each a corridor 5.4 m wide and 4.8 m high with an
+archer's slit through the field side every 4.5 m and an arcade of arches
+open to the city. On top, at 28 m, is the wall-walk, with a parapet and
+merlons standing out on corbels: machicolations. A round tower 23 m across
+stands every 15 degrees, with two taller ones at the main gate; the
+galleries and the wall-walk pass through all of them, the lowest gallery
+opens into the gate passage, and the top one crosses over it. All of it is
+solid as drawn except the corbels, and all of it is there to fly through.
+The inside of the galleries is limewashed so that it is not too dark to
+see. The ring walls of tiers 2 to 7 get the same parapet on corbels in
+white stone (not solid, as before).
+
 `maps/citadel_fancy.tscn` is the same map with `fancy` switched on. The sky
 is a panorama photograph, which also lights the scene, and each drawn surface
 keeps its colour and layout but takes its stones, stains, bumps and roughness
@@ -254,9 +270,9 @@ there: houses are the plain blocks with drawn windows of
 `maps/citadel_houses.gd`, trees are those of `maps/vegetation.gd`, and there
 are no wall towers, gate banners or kit props. The sun casts two ranges of
 shadow instead of four, out to 600 m instead of 1300 m, into a 4096 shadow
-map instead of 8192, and ambient occlusion is off. That comes to about
-2 million triangles in 600 to 1,000 draw calls. Walls, streets, land, water
-works, the lap and the spawn points are the same, so a line learnt on one
+map instead of 8192, and ambient occlusion is off. That comes to 2 to 3.5
+million triangles in 700 to 1,200 draw calls. Walls, streets, land, water
+works, the outer wall, the lap and the spawn points are the same, so a line learnt on one
 map holds on the others, except round the wall towers, which only the kit
 maps have.
 
@@ -493,7 +509,7 @@ surfaces and haze the sun shines through, at a cost in frame rate), V changes
 the view (on board, chase, from the ground at the spawn point; in the chase
 view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
-hide the flight readout, the race readout and the settings lines, Shift+M turns the prop sound on and off, Esc quits. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
+hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off, Esc quits. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
 (the citadel) the number keys jump between them.
 
 ## Radio
@@ -518,6 +534,43 @@ station, is remembered between starts; it keeps playing on the start screen.
 A file that will not play is passed over. `[` and `]` turn the music down
 and up, `-` and `=` the props; both volumes are remembered. The prop
 sound's switch moved to `Shift+M`.
+
+## Flight displays
+
+`Y` goes through four styles of flight readout; `U` shows and hides whichever
+is chosen, and the choice is remembered. `--hud=0` to `3` picks one from the
+command line. They are drawn by `godot/osd.gd`.
+
+| Style | |
+| --- | --- |
+| plain text | The lines at the top left: state, throttle, speed, altitude, battery. |
+| analog | Big blocky characters with a black edge on a coarse grid, as a flight controller burns them into an analog video feed: battery and cell voltage, flight time, speed, altitude, mAh, current, throttle, a crosshair with a horizon bar, the distance home and an arrow towards it, warnings in the middle. |
+| digital | Small clean readouts on dark plates, as digital goggles show them: battery along the bottom left, distance, height and speeds in the middle, time on the right, a compass strip with a home marker on top. |
+| glass cockpit | A business jet's primary flight display laid over the view: a pitch ladder lying on the real horizon, roll scale, speed and altitude tapes with the height over the ground, vertical speed, a compass tape, a green flight path marker where the craft is actually going, a magenta diamond on the next gate and a bug for it on the compass, power and battery as an engine page, wind, load in g. |
+
+The analog and digital styles show the craft's own attitude, as a flight
+controller would; the glass cockpit follows the camera when the view is from
+on board, so its ladder lies on the world. With the fisheye lens the flight
+path marker and the gate diamond are left out, since they would be in the
+wrong place.
+
+## Turtle mode and noclip
+
+`Z` switches turtle mode on and off, for a multirotor lying on its back.
+With it on and the craft armed, the flight controller is left out and the
+roll and pitch stick turns motors backwards: those on the side the stick
+points to (the right pair for roll right, the front pair for stick forward,
+one corner for a diagonal), as hard as it is pushed. That lifts that side
+and tips the craft over the other. A prop turning backwards makes 60 % of
+its usual thrust. Then switch the mode off and fly on. Betaflight has this
+as "flip over after crash" and ArduPilot as its Turtle mode, both needing
+DShot ESCs that the firmwares' simulator builds do not have, so here the
+simulator does it itself and it works the same whichever flight controller
+is flying; the firmware sees a disarmed craft meanwhile and has to arm
+again afterwards.
+
+`X` switches noclip on and off: nothing is solid, the ground included, so
+keep flying or it falls for ever. `R` brings it back.
 
 ## Test
 

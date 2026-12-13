@@ -105,6 +105,7 @@ var _means := {}
 const Houses := preload("res://maps/citadel_houses.gd")
 const Clutter := preload("res://maps/citadel_clutter.gd")
 var _houses: Houses
+var _ramparts: RefCounted
 var _land: Land
 
 
@@ -686,72 +687,11 @@ func _top_at(x: float, z: float) -> float:
 	return best
 
 
-## Merlons along the outer edge of every ring wall, found by probing the
-## wall tops from outside in. With the gothic kit (see citadel_kits.gd) the
-## edge gets its crenellated parapet instead, piece after piece.
+## The outer wall with its galleries and towers, and the machicolated
+## parapets of every ring wall: see citadel_ramparts.gd.
 func _build_battlements() -> void:
-	var white := Color(0.92, 0.91, 0.88)
-	var parapet: Mesh = null
-	if Houses.Kits.available():
-		parapet = Houses.Kits.new(self)._mesh(Houses.Kits.GOTHIC + "Parapet_Crenel")
-	for wall_name in ["wall_outer", "walls"]:
-		var node := model.find_child(wall_name, true, false) as MeshInstance3D
-		if node == null:
-			continue
-		_tops.clear()
-		_index_tops(node)
-		var placed: Array[Transform3D] = []
-		var rings := [[TIER_RADIUS[0], 20.0]] if wall_name == "wall_outer" else []
-		if wall_name == "walls":
-			for k in range(1, 7):
-				rings.append([TIER_RADIUS[k], k * STEP + 3.0])
-		for ring in rings:
-			var radius: float = ring[0]
-			var count := int(TAU * radius / (2.0 if parapet != null else 2.5))
-			var last := radius
-			for i in count:
-				var angle := TAU * i / count
-				var dir := Vector2(cos(angle), sin(angle))
-				# Usually the edge is where it was a step ago.
-				var r := last + 1.0
-				if _top_at(dir.x * r, dir.y * r) >= ring[1] or _top_at(dir.x * (r - 1.5), dir.y * (r - 1.5)) < ring[1]:
-					r = radius + 16.0
-				while r > radius - 8.0 and _top_at(dir.x * r, dir.y * r) < ring[1]:
-					r -= 0.5
-				if r <= radius - 8.0:
-					continue
-				last = r
-				var top := _top_at(dir.x * r, dir.y * r)
-				if parapet != null:
-					# The piece runs along its X with its outside to +Z.
-					var along := Basis(Vector3.UP, PI * 0.5 - angle).scaled_local(Vector3(r * TAU / count / 2.0 * 1.02, 1.0, 1.0))
-					placed.append(Transform3D(along, Vector3(dir.x * (r - 0.6), top + 0.5, dir.y * (r - 0.6))))
-					continue
-				if i % 2 == 1:
-					continue
-				var basis := Basis(Vector3.UP, -angle)
-				placed.append(Transform3D(basis, Vector3(dir.x * (r - 0.3), top + 0.6, dir.y * (r - 0.3))))
-		var merlon := BoxMesh.new()
-		merlon.size = Vector3(0.55, 1.2, 1.25)
-		merlon.material = _stone_mat(Color(0.15, 0.15, 0.17) if wall_name == "wall_outer" else white, Color(0.5, 0.5, 0.5), Vector2(1.0, 0.5), 1.0)
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = merlon if parapet == null else parapet
-		mm.instance_count = placed.size()
-		for i in placed.size():
-			mm.set_instance_transform(i, placed[i])
-		var inst := MultiMeshInstance3D.new()
-		inst.name = "Battlements_" + wall_name
-		inst.multimesh = mm
-		if parapet != null:
-			# The kit's own stone, as dark or as pale as the wall it stands on.
-			var stone := parapet.surface_get_material(0).duplicate() as BaseMaterial3D
-			if stone != null:
-				stone.albedo_color = Color(0.3, 0.3, 0.34) if wall_name == "wall_outer" else Houses.Kits.WHITE
-				inst.material_override = stone
-		inst.add_to_group("no_collision")
-		_dressing.add_child(inst)
-	_tops.clear()
+	_ramparts = preload("res://maps/citadel_ramparts.gd").new()
+	_ramparts.build(self)
 
 
 func _add_banner(at: Vector3, size: Vector2, tint: Color, pole: float) -> void:
@@ -841,8 +781,9 @@ func _build_tower_top() -> void:
 			_dressing.add_child(cap)
 	_add_banner(top + Vector3(0.0, half * 4.0 - 2.0, 0.0), Vector2(14.0, 8.0), Color(0.92, 0.92, 0.95), 16.0)
 	# Either side of the main gate.
-	for z in [-16.0, 16.0]:
-		_add_banner(Vector3(TIER_RADIUS[0] + 2.0, 44.0, z), Vector2(9.0, 5.0), Color(0.03, 0.035, 0.06), 12.0)
+	if _ramparts != null:
+		for foot: Vector3 in _ramparts.banner_feet():
+			_add_banner(foot, Vector2(9.0, 5.0), Color(0.03, 0.035, 0.06), 12.0)
 
 
 # --- Trees -------------------------------------------------------------------
