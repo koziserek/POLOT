@@ -235,9 +235,33 @@ for th in range(-165, 166, 15):
         continue
     polar_box("wall_outer", R[0] + 1, th, 0, 16, 16, 36)
 item("G1", "Main gate", "gate", 1, (R[0] - WALL1_T / 2, 0, 0), (14, WALL1_T, 18), 90, priority=1, node="wall_outer",
-     notes="Opening 14 m wide, 18 m high, facing east, between two 44 m towers. Needs doors and a gatehouse.")
+     notes="Opening 14 m wide, 18 m high, facing east, under a pointed arch, between the two gate towers (GATE-TOWERS). "
+           "The lowest gallery of the wall opens into the passage on both sides; the top gallery and the wall-walk cross above it. "
+           "Needs doors and a gatehouse.")
 item("WALL1", "Outer wall", "wall", 1, (0, 0, 0), (2 * R[0], 2 * R[0], WALL1_H), 0, priority=2, node="wall_outer",
-     notes="Dark stone, 10 m thick, 30 m high, with a bastion every 15 degrees.")
+     notes="Dark stone, 10 m thick. The block in the model (a solid ring 30 m high with a square block every 15 degrees) is a "
+           "stand-in that the map hides: the wall itself is built when the map loads, hollow, to the same plan. See 'The outer wall' "
+           "and the items GALLERIES, WALL-WALK, WALL-TOWERS and GATE-TOWERS.")
+ramparts = dict(status="dressed", node="Ramparts (citadel_ramparts.gd)")
+item("GALLERIES", "Galleries in the outer wall", "military", 1, (0, 0, 10), (2 * R[0], 2 * R[0], 18), 0, priority=1, **ramparts,
+     notes="Three roofed corridors one over the other, floors at 10, 16 and 22 m, each 5.4 m wide and 4.8 m high, from the main gate "
+           "round to the saddle on both sides. A slit for an archer through 3 m of wall on the field side every 4.5 m; an arcade of "
+           "round arches with a low sill on the city side. Limewashed inside. They run on behind every tower.")
+item("WALL-WALK", "Wall-walk of the outer wall", "military", 1, (0, 0, 28), (2 * R[0], 2 * R[0], 2.5), 0, priority=1, **ramparts,
+     notes="The top of the wall, 28 m up and 10 m wide. Towards the field a parapet with merlons stands 1.1 m out on corbels, the "
+           "gaps between the corbels open to drop things through (machicolations); towards the city a low parapet. It passes "
+           "through every tower by a passage 3.4 m wide and 4.4 m high.")
+item("WALL-TOWERS", "Towers of the outer wall", "military", 1, (R[0] + 2, 0, 0), (23, 23, 52), 0, priority=1, **ramparts,
+     notes="22 round towers, one every 15 degrees from bearing 15 to 165 on both sides, 23 m across, their middles 2 m outside "
+           "the wall's face so that they stand 13.5 m proud of it. A sloped foot, a floor at 38.5 m behind a machicolated parapet, "
+           "a slate cone to 53 m. Solid: their slits are drawn on.")
+item("GATE-TOWERS", "Towers of the main gate", "military", 1, (R[0] + 2, 0, 0), (21, 58, 60), 0, priority=1, **ramparts,
+     notes="Two round towers 21 m across, 18.5 m north and south of the gate's middle, like the wall's towers but taller: floor at "
+           "46 m, roof to 60 m, a banner on each.")
+item("PARAPETS", "Machicolated parapets of the ring walls", "military", 0, (0, 0, H[1] + WALL_H), (2 * R[1], 2 * R[1], 3.8), 0, priority=2,
+     **ramparts,
+     notes="Along the outer edge of the walls of tiers 2 to 7: a parapet with merlons standing 0.9 m out on corbels, in the walls' "
+           "own white stone. Drawn only; not solid.")
 
 inner_walls = []
 for k in range(1, 6):
@@ -1238,7 +1262,8 @@ if DESIGN:
               "- **`bearing_deg`** and **`radius_m`** give the same place the way the city is laid out: bearing from east, positive "
               "to the north, and distance from the centre.\n"
               "- **Status** is `greybox` (a placeholder block exists), `planned` (nothing built yet; the model has an empty node "
-              "named `TODO ...` at the spot) or `dressed` (not in the model: built when the map loads, by `maps/citadel_water.gd`).\n"
+              "named `TODO ...` at the spot) or `dressed` (not in the model: built when the map loads, by `maps/citadel_water.gd` or "
+              "`maps/citadel_ramparts.gd`).\n"
               "- **Heights outside the walls**: the model and these lists put everything on the plain at y = 0. In the map the land has "
               "a shape, and each thing stands that much higher or lower: add `land_height(x, z) + 0.3` (see `maps/citadel.gd`).\n"
               "- **Priority** 1 = landmarks and things the city cannot work without, 2 = facilities that shape a street, 3 = fill.\n"
@@ -1307,6 +1332,23 @@ if DESIGN:
         dict(a="Fire", b="Stone city, shared ovens on tier 3, forges kept to the tier-1 wall",
              c="No fire-breaks. The channels on the walls of tiers 3 and 5 put running water above most of the south side."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
+    md.append("\n### The outer wall\n")
+    md.append("The model has the outer wall as a solid ring. The map hides that and builds the wall itself when it loads "
+              "(`maps/citadel_ramparts.gd`), to the same plan: outer face at 470 m, 10 m thick, cut by the main gate in the east and "
+              "ending in the saddle's rock in the west.\n")
+    md.append("- **Foot**: solid for the first 10 m, the height of most houses that lean on it.\n"
+              "- **Galleries**: three roofed corridors above it, floors at 10, 16 and 22 m, each 5.4 m wide and 4.8 m high. Archers' "
+              "slits to the field every 4.5 m, an arcade of arches open to the city. Houses of tier 1 taller than 10 m stand in front "
+              "of some arches of the lower two.\n"
+              "- **Wall-walk**: on top at 28 m, 10 m wide, with a parapet and merlons standing out on corbels towards the field: "
+              "machicolations.\n"
+              "- **Towers**: 22 round towers 23 m across, one every 15 degrees, standing 13.5 m proud of the wall, and two taller ones "
+              "at the main gate. The galleries and the wall-walk run on through all of them.\n"
+              "- **Main gate**: the lowest gallery opens into the gate passage on both sides; the top gallery and the wall-walk cross "
+              "above it.\n"
+              "- **Ring walls**: the walls of tiers 2 to 7 keep the model's shape and get the same parapet on corbels.\n")
+    md.append("Not there yet: stairs between the galleries, the wall-walk and the ground; doors and a portcullis for the gate; rooms "
+              "inside the towers, which are solid.\n")
     md.append("\n### Water and the saddle\n")
     md.append("The saddle, the ridge that joins the city to the mountain, is the city's water main and its kitchen garden.\n")
     md.append(f"- **Source**: a waterfall on the mountain's east flank drops into a basin at the head of the saddle, behind the House of the Kings.\n"
@@ -1382,6 +1424,8 @@ if DESIGN:
               "carries only the tombs. "
               "The houses of healing, the stables, the old guesthouse, the lampwrights' street, the closed door, the tombs, the "
               "fountain, the tower and the keel come from the book.\n"
+              "- The outer wall's galleries, its round towers and the machicolations everywhere are this plan's inventions: the "
+              "book gives the wall its height, thickness, hardness and dark colour, and no more.\n"
               "- Foot stairs and the goods hoist are marked optional: they ease the single-road bottleneck but are not in the book.\n"
               "- Outside the walls, the out-wall, the forts, the harbour, the river city, the farmland with its homesteads, orchards and "
               "streams come from the book. The villages and their names, the courses of the streams and roads, the mills, the "

@@ -281,8 +281,10 @@ the firmware paths and build scripts do not fit.
   to the geometry lands in all three. The outer wall
   (`godot/maps/citadel_ramparts.gd`) is about 495,000 triangles and replaces
   the greybox's `wall_outer`, which stays in the model, hidden, because the
-  houses that lean on the wall still read it. The design brief still
-  describes the greybox's solid wall with square bastions.
+  houses that lean on the wall still read it. The design brief describes
+  the built wall; it is generated, so change
+  `godot/maps/citadel/tools/build_citadel.py` and run it again, not the
+  brief.
 - **Flight displays** are drawn by `godot/osd.gd`; `godot/main.gd` hands it
   the numbers every frame. The chosen style is kept in `hud.cfg` in the
   game's user-data folder.
