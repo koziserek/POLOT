@@ -24,6 +24,14 @@ pub struct Sim {
     /// Control surface positions from the most recent step, -1..1.
     pub surface_commands: Surfaces,
     pub on_ground: bool,
+    /// Fly through everything: nothing is solid, the ground included.
+    pub noclip: bool,
+    /// Turtle mode, for turning a multirotor that lies on its back the
+    /// right way up without touching it: while armed the flight controller
+    /// is left out, the motors on the side the roll and pitch stick points
+    /// to turn backwards, as hard as the stick is pushed, and lift that
+    /// side. Betaflight calls it "flip over after crash".
+    pub turtle: bool,
     /// Simulated time since the last reset, s.
     pub time: f64,
     dt: f32,
@@ -62,6 +70,8 @@ impl Sim {
             motor_commands: [0.0; MAX_ROTORS],
             surface_commands: [0.0; MAX_SURFACES],
             on_ground: false,
+            noclip: false,
+            turtle: false,
             time: 0.0,
             dt: Self::DT,
             hits: Vec::new(),
@@ -129,8 +139,12 @@ impl Sim {
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
         let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
-        let Outputs { motors, surfaces } = self.fc.step(&FcInput {
-            controls,
+        let turtle = self.turtle && !self.params.is_plane();
+        // In turtle mode the flight controller sees a disarmed craft and
+        // keeps out of it.
+        let held = Controls { armed: false, ..*controls };
+        let Outputs { mut motors, surfaces } = self.fc.step(&FcInput {
+            controls: if turtle { &held } else { controls },
             imu,
             state: &self.state,
             on_ground: self.on_ground,
@@ -139,6 +153,9 @@ impl Sim {
             dt,
         });
 
+        if turtle {
+            motors = if controls.armed { self.turtle_motors(controls) } else { [0.0; MAX_ROTORS] };
+        }
         self.motor_commands = motors;
         self.surface_commands = surfaces;
 
@@ -147,11 +164,37 @@ impl Sim {
             self.time += dt as f64;
             return;
         }
-        let around = self.surroundings(dt);
+        let mut around = self.surroundings(dt);
+        around.reversed = turtle;
         self.state
             .integrate(&self.params, motors, surfaces, &around, dt);
-        self.collide(dt);
+        if self.noclip {
+            self.on_ground = false;
+        } else {
+            self.collide(dt);
+        }
         self.time += dt as f64;
+    }
+
+    /// Turtle mode's motor signals: the motors on the side of the airframe
+    /// the stick points to (right for roll right, front for stick forward),
+    /// as hard as it is pushed. A diagonal picks out one corner.
+    fn turtle_motors(&self, controls: &Controls) -> PerRotor {
+        // Body frame: +X right, -Z ahead; stick forward is pitch positive.
+        let stick = Vec3::new(controls.roll, 0.0, -controls.pitch);
+        let push = stick.length().min(1.0);
+        let mut motors = [0.0; MAX_ROTORS];
+        if push < 0.15 {
+            return motors;
+        }
+        let toward = stick / stick.length();
+        for (signal, mount) in motors.iter_mut().zip(&self.params.motors) {
+            let arm = Vec3::new(mount.position.x, 0.0, mount.position.z).normalize_or_zero();
+            if arm.dot(toward) > 0.3 {
+                *signal = push * push;
+            }
+        }
+        motors
     }
 
     fn surroundings(&mut self, dt: f32) -> Surroundings {
@@ -169,6 +212,7 @@ impl Sim {
             wind: self.wind,
             clearance,
             turbulence: self.disturbances.turbulence(dt),
+            reversed: false,
         }
     }
 
@@ -280,6 +324,62 @@ mod tests {
         for _ in 0..(seconds * Sim::RATE_HZ) as u32 {
             sim.step(controls);
         }
+    }
+
+    #[test]
+    fn turtle_mode_turns_a_quad_off_its_back() {
+        let mut sim = Sim::default();
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        // On its back, on the ground.
+        sim.state.rotation = Quat::from_rotation_z(std::f32::consts::PI);
+        run(&mut sim, 1.5, &Controls::default());
+        let up = |sim: &Sim| (sim.state.rotation * Vec3::Y).y;
+        assert!(up(&sim) < -0.9, "should lie on its back, up.y = {}", up(&sim));
+        // Armed the usual way it cannot get up: the stick does nothing useful.
+        sim.turtle = true;
+        let push = Controls { roll: 1.0, armed: true, ..Default::default() };
+        let mut flipped_after = None;
+        for step in 0..3000 {
+            sim.step(&push);
+            if up(&sim) > 0.3 {
+                flipped_after = Some(step);
+                break;
+            }
+        }
+        assert!(flipped_after.is_some(), "never came over, up.y = {}", up(&sim));
+        // Stick let go, mode off: it settles the right way up.
+        sim.turtle = false;
+        run(&mut sim, 2.0, &Controls::default());
+        assert!(up(&sim) > 0.9, "should rest upright, up.y = {}", up(&sim));
+        assert!(sim.on_ground);
+    }
+
+    #[test]
+    fn turtle_mode_does_nothing_until_armed_and_pushed() {
+        let mut sim = Sim::default();
+        sim.reset(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        sim.turtle = true;
+        run(&mut sim, 0.5, &Controls { roll: 1.0, ..Default::default() });
+        assert!(sim.motor_commands.iter().all(|&m| m == 0.0));
+        run(&mut sim, 0.5, &Controls { throttle: 0.8, armed: true, ..Default::default() });
+        assert!(sim.motor_commands.iter().all(|&m| m == 0.0), "throttle alone turns nothing");
+        run(&mut sim, 0.1, &Controls { roll: 1.0, armed: true, ..Default::default() });
+        let turning = sim.motor_commands.iter().filter(|&&m| m > 0.0).count();
+        assert_eq!(turning, 2, "roll right turns the two motors on the right");
+    }
+
+    #[test]
+    fn noclip_falls_through_the_ground() {
+        let mut sim = Sim::default();
+        sim.reset(Vec3::new(0.0, 1.0, 0.0), 0.0);
+        sim.noclip = true;
+        run(&mut sim, 2.0, &Controls::default());
+        assert!(sim.state.position.y < -5.0 && !sim.on_ground);
+        sim.noclip = false;
+        sim.reset(Vec3::new(0.0, 1.0, 0.0), 0.0);
+        run(&mut sim, 2.0, &Controls::default());
+        assert!(sim.state.position.y > 0.0 && sim.on_ground);
     }
 
     #[test]

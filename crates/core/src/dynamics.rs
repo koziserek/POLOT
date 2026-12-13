@@ -42,6 +42,9 @@ impl Default for State {
     }
 }
 
+/// Thrust of a propeller turning backwards, as a fraction of its usual.
+pub const REVERSED_THRUST: f32 = 0.6;
+
 /// The surroundings of the quad for one step, supplied by the sim.
 #[derive(Clone, Copy, Debug)]
 pub struct Surroundings {
@@ -51,6 +54,9 @@ pub struct Surroundings {
     pub clearance: PerRotor,
     /// Per-rotor wake turbulence signal, roughly unit variance.
     pub turbulence: PerRotor,
+    /// The motors are turning backwards (turtle mode): the props push the
+    /// other way, and poorly, being shaped for the usual direction.
+    pub reversed: bool,
 }
 
 impl Default for Surroundings {
@@ -59,6 +65,7 @@ impl Default for Surroundings {
             wind: Vec3::ZERO,
             clearance: [f32::INFINITY; MAX_ROTORS],
             turbulence: [0.0; MAX_ROTORS],
+            reversed: false,
         }
     }
 }
@@ -214,6 +221,9 @@ impl State {
             // A spinning rotor dragged edge-on through the air resists it.
             let rotor_drag = -p.rotor_drag_coeff * w * edge_on;
 
+            // Backwards, a prop makes a little over half its thrust.
+            let turn = if around.reversed { -1.0 } else { 1.0 };
+            let thrust = if around.reversed { -REVERSED_THRUST * thrust } else { thrust };
             let rotor_force = axis * thrust + rotor_drag;
             if i == 0 {
                 // Momentum theory: far behind the disc the air has gained
@@ -233,10 +243,11 @@ impl State {
             let new_w = (w + (shaft_torque - load_torque) / p.rotor_inertia * dt).max(0.0);
             // The frame feels the opposite of what the motor does to the rotor:
             // holding it against prop drag, and spinning it up or down.
-            torque += axis * (mount.reaction * (load_torque + p.rotor_inertia * (new_w - w) / dt));
+            torque += axis
+                * (turn * mount.reaction * (load_torque + p.rotor_inertia * (new_w - w) / dt));
             self.rotor_speed[i] = new_w;
             // Clockwise props (reaction +1) spin about the axis backwards.
-            rotor_momentum -= axis * (mount.reaction * p.rotor_inertia * new_w);
+            rotor_momentum -= axis * (turn * mount.reaction * p.rotor_inertia * new_w);
         }
 
         self.battery_current = battery_current;

@@ -71,6 +71,8 @@ impl Snapshot {
 struct Shared {
     running: AtomicBool,
     paused: AtomicBool,
+    noclip: AtomicBool,
+    turtle: AtomicBool,
     /// Steady wind the sim flies in, world frame, m/s.
     wind: Mutex<Vec3>,
     snapshot: Mutex<Snapshot>,
@@ -92,6 +94,8 @@ impl Runtime {
         let shared = Arc::new(Shared {
             running: AtomicBool::new(true),
             paused: AtomicBool::new(false),
+            noclip: AtomicBool::new(sim.noclip),
+            turtle: AtomicBool::new(sim.turtle),
             wind: Mutex::new(sim.wind),
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
@@ -135,6 +139,16 @@ impl Runtime {
     /// a reset still takes effect.
     pub fn set_paused(&self, paused: bool) {
         self.shared.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// Nothing is solid any more, or everything is again (`Sim::noclip`).
+    pub fn set_noclip(&self, on: bool) {
+        self.shared.noclip.store(on, Ordering::Relaxed);
+    }
+
+    /// Turtle mode on or off (`Sim::turtle`).
+    pub fn set_turtle(&self, on: bool) {
+        self.shared.turtle.store(on, Ordering::Relaxed);
     }
 
     /// Steady wind, world frame, m/s: the velocity of the air.
@@ -210,6 +224,8 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             continue;
         }
         sim.wind = *shared.wind.lock().unwrap();
+        sim.noclip = shared.noclip.load(Ordering::Relaxed);
+        sim.turtle = shared.turtle.load(Ordering::Relaxed);
         // Sample the sticks as late as possible, right before they are used.
         let (input, _) = hub.latest();
         // Like a real FC: the switch arms only once throttle is low, and

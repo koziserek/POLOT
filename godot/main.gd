@@ -79,6 +79,11 @@ var drone: Drone
 ## On-screen readouts: flight (top left), race (top middle), settings and
 ## system (bottom left). U, I and O show and hide them.
 var hud: Label
+## The drawn flight displays (Y), see osd.gd, and whether the flight readout
+## in whichever style is shown (U).
+var osd: Control
+var flight_shown := true
+const HUD_FILE := "user://hud.cfg"
 var hud_race: Label
 var hud_info: Label
 ## Lap timing, or null on a map without a course.
@@ -263,7 +268,16 @@ func _ready() -> void:
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	osd = preload("res://osd.gd").new()
+	layer.add_child(osd)
+	var saved_hud := ConfigFile.new()
+	if saved_hud.load(HUD_FILE) == OK:
+		osd.mode = clampi(saved_hud.get_value("hud", "style", 0), 0, osd.NAMES.size() - 1)
+	for arg in args:
+		if arg.begins_with("--hud="):
+			osd.mode = clampi(int(arg.trim_prefix("--hud=")), 0, osd.NAMES.size() - 1)
 	hud = _readout(layer, Control.PRESET_TOP_LEFT, HORIZONTAL_ALIGNMENT_LEFT)
+	_show_flight(true)
 	hud_race = _readout(layer, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER)
 	hud_race.add_theme_font_size_override("font_size", 22)
 	hud_info = _readout(layer, Control.PRESET_BOTTOM_LEFT, HORIZONTAL_ALIGNMENT_LEFT)
@@ -415,7 +429,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			# A question mark, wherever the keyboard has it.
 			_show_help(help_layer == null or not help_layer.visible)
 			return
-		if help_layer and help_layer.visible and event.keycode in [KEY_U, KEY_I, KEY_O]:
+		if help_layer and help_layer.visible and event.keycode in [KEY_U, KEY_I, KEY_O, KEY_Y]:
 			# The readouts are off while the help is up.
 			return
 		match event.keycode:
@@ -431,8 +445,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ENTER, KEY_KP_ENTER:
 				if race:
 					_go_to_spawn(race.start_spawn(spawns))
+			KEY_X:
+				drone.set_noclip(not drone.is_noclip())
+				Radio.say("noclip on: nothing is solid" if drone.is_noclip() else "noclip off")
+			KEY_Z:
+				if drone.is_plane():
+					Radio.say("turtle mode is for multirotors")
+				else:
+					drone.set_turtle(not drone.is_turtle())
+					Radio.say("turtle mode on: arm, then push the stick towards the side to lift" if drone.is_turtle() else "turtle mode off")
 			KEY_U:
-				hud.visible = not hud.visible
+				_show_flight(not flight_shown)
+			KEY_Y:
+				osd.mode = (osd.mode + 1) % osd.NAMES.size()
+				_show_flight(flight_shown)
+				Radio.say("flight display: " + osd.NAMES[osd.mode])
+				var saved_hud := ConfigFile.new()
+				saved_hud.set_value("hud", "style", osd.mode)
+				saved_hud.save(HUD_FILE)
 			KEY_I:
 				hud_race.visible = not hud_race.visible
 				if race:
@@ -499,6 +529,8 @@ const HELP := [
 		["T", "catapult the plane into the air"],
 		["F2", "next flight controller"],
 		["P", "pause"],
+		["Z", "turtle mode: armed, the stick turns that side's motors backwards to flip off its back"],
+		["X", "noclip: fly through everything"],
 		["W / S", "keyboard: throttle up / down"],
 		["A / D", "keyboard: yaw left / right"],
 		["Arrows", "keyboard: pitch and roll"],
@@ -508,6 +540,7 @@ const HELP := [
 	]],
 	["Screen", [
 		["U", "flight readout"],
+		["Y", "next style of flight readout: text, analog, digital, glass cockpit"],
 		["I", "race readout and the pointer to the next gate"],
 		["O", "settings and system lines"],
 		["F1 or ?", "this help"],
@@ -597,12 +630,12 @@ func _show_help(on: bool) -> void:
 		return
 	help_layer.visible = on
 	if on:
-		_shown_before = [hud.visible, hud_race.visible, hud_info.visible]
-		hud.visible = false
+		_shown_before = [flight_shown, hud_race.visible, hud_info.visible]
+		_show_flight(false)
 		hud_race.visible = false
 		hud_info.visible = false
 	else:
-		hud.visible = _shown_before[0]
+		_show_flight(_shown_before[0])
 		hud_race.visible = _shown_before[1]
 		hud_info.visible = _shown_before[2]
 	if race:
@@ -782,6 +815,51 @@ func _tilt_camera(by_deg: float) -> void:
 	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x + by_deg, 0.0, CAMERA_TILT_MAX_DEG)
 
 
+## Show or hide the flight readout, in the style chosen with Y.
+func _show_flight(on: bool) -> void:
+	flight_shown = on
+	hud.visible = on and osd.mode == 0
+	osd.visible = on and osd.mode != 0
+
+
+## Hand the drawn displays what they show.
+func _update_osd(state: String) -> void:
+	if not osd.visible:
+		return
+	var on_board := view == VIEW_ON_BOARD
+	var eye := get_viewport().get_camera_3d()
+	osd.attitude = drone.global_transform.basis.orthonormalized()
+	osd.sight = camera.global_transform.basis.orthonormalized() if on_board else osd.attitude
+	osd.bottom = hud_info.size.y + 14.0 if hud_info.visible else 0.0
+	osd.target_marked = hud_race.visible
+	osd.lens = eye if on_board and not fisheye else null
+	osd.fov = eye.fov if eye else CAMERA_FOV_DEG
+	osd.armed = drone.is_armed()
+	osd.state = state
+	osd.paused = drone.is_paused()
+	osd.flag = ("TURTLE" if drone.is_turtle() else "") + (" NOCLIP" if drone.is_noclip() else "")
+	osd.throttle = drone.get_sticks().x
+	osd.velocity = drone.get_velocity()
+	osd.place = drone.position
+	osd.above_ground = drone.get_height()
+	var battery := drone.get_battery()
+	osd.volts = battery.x
+	osd.amps = battery.y
+	osd.used_mah = battery.z
+	osd.home = spawns[current_spawn].global_position if not spawns.is_empty() else Vector3.ZERO
+	osd.wind = drone.get_wind()
+	osd.controller = drone.get_flight_controller()
+	osd.craft = drone.get_airframe()
+	osd.has_target = race != null and not race.gates.is_empty()
+	if osd.has_target:
+		var piece: Node3D = race.gates[race.next]
+		var opening: Array = piece.get_meta("course_opening")
+		osd.target = piece.global_transform * (opening[0] as Vector3)
+		var number := int(piece.get_meta("course_number"))
+		osd.target_name = "START" if race.state == 0 else ("FINISH" if number == 0 else "GATE %d" % number)
+	osd.advance(0.0 if drone.is_paused() else get_process_delta_time())
+
+
 func _update_hud() -> void:
 	var state := "DISARMED"
 	var paused := "PAUSED (P)\n" if drone.is_paused() else ""
@@ -795,6 +873,10 @@ func _update_hud() -> void:
 			state = "ARM SWITCH ON, FLIGHT CONTROLLER NOT READY (cycle the switch)"
 	elif drone.is_arm_pending():
 		state = "LOWER THROTTLE TO ARM"
+	if drone.is_turtle():
+		state = "TURTLE MODE (Z): push the stick to a side" if drone.is_armed() else "TURTLE MODE (Z): arm to turn over"
+	if drone.is_noclip():
+		state += "  |  NOCLIP (X)"
 	var device := drone.get_stick_device()
 	if device.is_empty():
 		device = "keyboard"
@@ -817,6 +899,7 @@ func _update_hud() -> void:
 		battery.z,
 	]
 	hud_race.text = race.readout() if race else ""
+	_update_osd(state)
 	var air := drone.get_wind()
 	if track_name != "":
 		device += "  |  track: " + track_name

@@ -42,6 +42,8 @@ struct Drone {
     world: Arc<World>,
     sound: Option<Sound>,
     paused: bool,
+    noclip: bool,
+    turtle: bool,
     wind: Vec3,
     base: Base<Node3D>,
 }
@@ -79,6 +81,8 @@ impl INode3D for Drone {
             world: Arc::new(World::default()),
             sound: None,
             paused: false,
+            noclip: false,
+            turtle: false,
             wind: Vec3::ZERO,
             base,
         }
@@ -188,6 +192,8 @@ impl Drone {
         let runtime =
             Runtime::start(sim, self.hub.clone(), self.spawn.0 + self.lift(), self.spawn.1);
         runtime.set_paused(self.paused);
+        runtime.set_noclip(self.noclip);
+        runtime.set_turtle(self.turtle);
         runtime.set_wind(self.wind);
         self.runtime = Some(runtime);
     }
@@ -559,6 +565,37 @@ impl Drone {
         if let Some(runtime) = &self.runtime {
             runtime.set_paused(paused);
         }
+    }
+
+    /// Fly through everything, the ground included, or make it all solid
+    /// again.
+    #[func]
+    fn set_noclip(&mut self, on: bool) {
+        self.noclip = on;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_noclip(on);
+        }
+    }
+
+    #[func]
+    fn is_noclip(&self) -> bool {
+        self.noclip
+    }
+
+    /// Turtle mode: while armed, the roll and pitch stick turns the motors
+    /// on that side backwards to flip a multirotor off its back. The flight
+    /// controller is left out of it, whichever one is flying.
+    #[func]
+    fn set_turtle(&mut self, on: bool) {
+        self.turtle = on;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_turtle(on);
+        }
+    }
+
+    #[func]
+    fn is_turtle(&self) -> bool {
+        self.turtle
     }
 
     /// Steady wind: the velocity of the air in world coordinates, m/s.
