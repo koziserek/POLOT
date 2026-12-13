@@ -218,6 +218,10 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 - Tracks and spawn points are laid out for multirotors. A plane wants open
   ground: the flat map, or the catapult.
 - The citadel's cherry trees are costly to draw.
+- With the bought kits the citadel is heavy: 20 to 45 million triangles a
+  frame. `citadel_simple` is the same city without them (about 2 million).
+  It was measured on the RTX 5090 only, never run on a weak card, and it has
+  no wall towers, so the two cities are not solid in exactly the same places.
 - The towers' shadow shapes are in the built map but were never clearly
   confirmed in pictures.
 

@@ -163,6 +163,7 @@ start from, on the number keys.
 | `maps/citadel.tscn` | A seven-tier white city on a mountain spur, a kilometre across and 300 m tall, with farmland out to a river. Eight spawn points. See below. |
 | `maps/citadel_race.tscn` | The same city with a 12-gate race lap through it. |
 | `maps/citadel_fancy.tscn` | The same city under a photographed sky, with photographed stone, plaster, roof tiles, rock and grass laid over it. |
+| `maps/citadel_simple.tscn` | The same city for a weaker graphics card: plain houses and trees drawn by the map's own scripts, lighter shadows. About a tenth of the triangles and draw calls. Needs none of the bought kits. |
 | `maps/flat.tscn` | Level checkered ground, a slalom and a few towers. For tuning. |
 
 The sim opens on a start screen (`godot/menu.gd`) to pick the map, the time
@@ -243,6 +244,21 @@ from a photographed one (`maps/shaders/surface.gdshaderinc`). The pictures
 are in `maps/citadel/fancy/`, about 100 MB, all from
 [Poly Haven](https://polyhaven.com) under CC0. Their `.import` files are kept
 in the repository because the compression and mipmap settings in them matter.
+
+`maps/citadel_simple.tscn` is the same map with `simple` switched on, for a
+graphics card that cannot keep up with the other two. With the bought kits
+installed, `citadel` and `citadel_fancy` draw 20 to 45 million triangles in
+6,500 to 16,000 draw calls a frame, nearly all of it kit houses, kit trees
+and their shadows. The simple map leaves the kits out even when they are
+there: houses are the plain blocks with drawn windows of
+`maps/citadel_houses.gd`, trees are those of `maps/vegetation.gd`, and there
+are no wall towers, gate banners or kit props. The sun casts two ranges of
+shadow instead of four, out to 600 m instead of 1300 m, into a 4096 shadow
+map instead of 8192, and ambient occlusion is off. That comes to about
+2 million triangles in 600 to 1,000 draw calls. Walls, streets, land, water
+works, the lap and the spawn points are the same, so a line learnt on one
+map holds on the others, except round the wall towers, which only the kit
+maps have.
 
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 

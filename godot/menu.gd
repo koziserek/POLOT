@@ -15,6 +15,7 @@ const CLASSIC := {
 	"valley": "The valley's own course: 14 gates round the lake, with a dive tower.",
 	"citadel": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
 	"citadel_fancy": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
+	"citadel_simple": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
 	"flat": "A slalom of eight gates and a ring of towers. No lap timing.",
 }
 ## Scenes in the maps folder that are not offered: they are another map
@@ -26,6 +27,7 @@ const ABOUT := {
 	"valley": "A lake valley with a 14-gate course: forest edge, gates on the water, a dive tower.",
 	"citadel": "A seven-tier white city on a mountain spur, a kilometre across. Eight places to start from.",
 	"citadel_fancy": "The citadel under a photographed sky, with photographed stone, plaster, tiles and rock.",
+	"citadel_simple": "The citadel for a weaker graphics card: plain houses and trees, a tenth of the triangles.",
 	"flat": "Level ground, a slalom and a few towers. For tuning.",
 }
 const COMPASS := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]

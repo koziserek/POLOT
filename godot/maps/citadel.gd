@@ -70,6 +70,12 @@ const KIND_COLORS := {
 ## polyhaven.com (CC0).
 @export var fancy := false
 
+## The same city for a weaker graphics card, as `citadel_simple.tscn`: houses
+## and trees drawn by this map's own scripts instead of from the bought kits
+## (a twentieth of the triangles), no towers or kit props, shorter and
+## coarser shadows, no ambient occlusion.
+@export var simple := false
+
 const FANCY_DIR := "res://maps/citadel/fancy/"
 ## The photographed skies, by time of day (see `daylight.gd`): the picture,
 ## and where the sun is in it: degrees round from the middle of the picture,
@@ -138,6 +144,12 @@ func _ready() -> void:
 	if race_course:
 		_build_course()
 	# The model's own "Spawn_..." nodes are the places to start from.
+
+
+func _exit_tree() -> void:
+	if simple:
+		# The shadow map's size is the whole game's: give it back.
+		RenderingServer.directional_shadow_atlas_set_size(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size"), true)
 
 
 ## Height of the open land outside the city at (x, z), m. Anything placed
@@ -224,6 +236,14 @@ func _build_sky_and_light() -> void:
 	if fancy:
 		sun.light_color = Color(1.0, 0.96, 0.90)
 		sun.light_energy = 3.2
+	if simple:
+		# Two ranges of shadow instead of four, reaching half as far, in a
+		# shadow map a quarter the size: every range is the whole city drawn
+		# once more.
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = 600.0
+		sun.directional_shadow_split_1 = 0.12
+		RenderingServer.directional_shadow_atlas_set_size(4096, true)
 	add_child(sun)
 
 	var sky_mat := ShaderMaterial.new()
@@ -264,7 +284,7 @@ func _build_sky_and_light() -> void:
 	env.glow_intensity = 0.5
 	env.glow_bloom = 0.03
 	env.glow_hdr_threshold = 1.2
-	env.ssao_enabled = true
+	env.ssao_enabled = not simple
 	env.ssao_radius = 2.5
 	env.ssao_intensity = 2.0
 	env.adjustment_enabled = true

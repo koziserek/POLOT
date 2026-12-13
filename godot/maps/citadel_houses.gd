@@ -69,7 +69,7 @@ func _init(the_map: Node3D) -> void:
 	prop_mat = ShaderMaterial.new()
 	prop_mat.shader = preload("res://maps/shaders/prop.gdshader")
 	prop_mat.set_shader_parameter("noise_tex", map.get("_noise_tex"))
-	if Kits.available():
+	if Kits.available() and not map.get("simple"):
 		kits = Kits.new(map)
 
 
