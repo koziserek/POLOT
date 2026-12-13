@@ -427,7 +427,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.unicode == 63 or event.keycode == KEY_QUESTION:
 			# A question mark, wherever the keyboard has it.
-			_show_help(help_layer == null or not help_layer.visible)
+			if leaving:
+				_ask_to_leave(false)
+			else:
+				_show_help(help_layer == null or not help_layer.visible)
+			return
+		if leaving:
+			# Only two answers: Q leaves, Escape (or the help's own keys)
+			# goes back to the flight.
+			if event.keycode == KEY_Q:
+				if Settings.from_menu:
+					get_tree().change_scene_to_file("res://menu.tscn")
+				else:
+					get_tree().quit()
+			elif event.keycode in [KEY_ESCAPE, KEY_F1]:
+				_ask_to_leave(false)
 			return
 		if help_layer and help_layer.visible and event.keycode in [KEY_U, KEY_I, KEY_O, KEY_Y]:
 			# The readouts are off while the help is up.
@@ -505,10 +519,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				if help_layer and help_layer.visible:
 					_show_help(false)
-				elif Settings.from_menu:
-					get_tree().change_scene_to_file("res://menu.tscn")
 				else:
-					get_tree().quit()
+					_ask_to_leave(true)
 			_:
 				var number: int = event.keycode - KEY_1
 				if number >= 0 and number < spawns.size() and spawns.size() > 1:
@@ -544,7 +556,7 @@ const HELP := [
 		["I", "race readout and the pointer to the next gate"],
 		["O", "settings and system lines"],
 		["F1 or ?", "this help"],
-		["Esc", "close this help; back to the start screen, or quit"],
+		["Esc", "close this help; else pause and ask before leaving (Q confirms)"],
 	]],
 	[],
 	["Camera", [
@@ -575,6 +587,45 @@ var _shown_before := [true, true, true]
 
 ## Put the list of keys up, alone on a darkened screen, or take it down and
 ## bring back what was showing. The flight goes on underneath.
+## Escape does not leave at once: the flight is paused and the keys are
+## shown with "confirm exit (Q)" over them. Q leaves; Escape again carries
+## on from where it was.
+var leaving := false
+var _paused_before := false
+var _leave_note: PanelContainer
+
+
+func _ask_to_leave(on: bool) -> void:
+	if on == leaving:
+		return
+	leaving = on
+	if on:
+		_paused_before = drone.is_paused()
+		drone.set_paused(true)
+	elif not _paused_before:
+		drone.set_paused(false)
+	_show_help(on)
+	if _leave_note == null:
+		_leave_note = PanelContainer.new()
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(0.45, 0.07, 0.05, 0.96)
+		box.border_color = Color(1.0, 0.85, 0.8)
+		box.set_border_width_all(2)
+		box.set_corner_radius_all(10)
+		box.set_content_margin_all(26)
+		_leave_note.add_theme_stylebox_override("panel", box)
+		var text := Label.new()
+		text.text = "CONFIRM EXIT (Q)\nEsc: back to the flight"
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		text.add_theme_font_size_override("font_size", 34)
+		_leave_note.add_child(text)
+		help_layer.add_child(_leave_note)
+		_leave_note.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		_leave_note.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_leave_note.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_leave_note.visible = on
+
+
 func _show_help(on: bool) -> void:
 	if help_layer == null:
 		help_layer = CanvasLayer.new()
@@ -904,7 +955,7 @@ func _update_hud() -> void:
 	if track_name != "":
 		device += "  |  track: " + track_name
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
-	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc quit, F1 or ? all keys  |  radio: %s (M)" % [
+	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc then Q quit, F1 or ? all keys  |  radio: %s (M)" % [
 		roundi(camera.rotation_degrees.x),
 		roundi(camera.fov),
 		"fisheye lens" if fisheye else "flat lens",

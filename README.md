@@ -269,8 +269,7 @@ under wherever a road crosses a stream (eight), a barred water gate drawn on
 the out-wall where each stream leaves (five), a wood yard at two villages,
 the head of each tier's cistern on its square (a roofed draw-well and a
 grating; the cisterns themselves are not there), the water mains as cover
-slabs up the ramps, a valve house, the two storm drain outfalls with their
-ditches, a foot stair up the cliff from each of tiers 1 to 5 to the next,
+slabs up the ramps, a valve house, a foot stair up the cliff from each of tiers 1 to 5 to the next,
 and the goods hoist beside the keel. Bridges, foot stairs, well kerbs and
 the hoist's posts are solid.
 
@@ -280,24 +279,34 @@ cistern into the model's rock, a hall 12 m wide and 6 m high with a ramp
 4 m wide down from either end of the square, and the script floods it.
 Gates 2 to 6 each get a gatehouse between their towers, leaves standing
 open and a portcullis drawn up; the seventh gate's tunnel gets lamps, a low
-wall round its mouth in the court and a lodge. Each tier's main street has
-a drain grating every 24 m. Out in the townlands there are 16 patrol posts
+wall round its mouth in the court and a lodge. Out in the townlands there are 16 patrol posts
 on the out-wall, a wheel, a mill race and a ford of stepping stones at each
 of the 12 watermills, a well and a cross on a green and fenced garden plots
 in each of the 11 villages, and 70 field barns. Gatehouses, patrol posts,
 barns and the cisterns are solid; the rest is drawn only.
 
-Tiers 2 to 7 have sewers, cut into the model's rock by the generator like
-the cisterns. Under each main street of tiers 2 to 6 a drain 3.4 m wide and
-3.4 m high runs right round the tier, its floor 14 m down so that it passes
-under the cistern; the citadel has a smaller ring under its court. Each
-falls to the tier below by a chute of about 50 degrees at bearing 30,
-followed by a level run. Each of tiers 2 to 6 also opens through the cliff
-below its own wall, at bearing 80 or -80 (tier 2 at both): a square hole in
-the rock 21 m above the tier beneath, which is the way in from outside. The
-map adds a runnel of water and a lamp every 30 degrees. Tier 1 has no
-sewer, since its floor is not rock: tier 2's two openings are the end of
-the system. The gratings in the streets are not joined to it.
+Waste water has its own system, cut into the model's rock by the generator
+like the cisterns, and it pierces no wall and no cliff. Down the middle of
+each main street runs a gutter 0.5 m wide that falls 1 in 200 to an inlet
+every 48 m: steel bars over a shaft 1.4 m square. On tiers 2 to 6 the shaft
+drops into a covered sewer under the street, 3.4 m wide and 3.4 m high, 14 m
+down at its high point so that it passes under the cistern. Each sewer
+falls 1 in 100 both ways round the tier to a low point on the far side; the
+citadel has a smaller one under its court. From each low point a chute and
+a short run lead down to the high point of the sewer below, so the low
+points lie east and west by turns. Tier 2's low point is in the west: from
+there a main runs on inside the saddle's rock, under tier 1 and the line of
+the outer wall, to a cavern 170 m long cut in the saddle outside the wall,
+where it falls into a pool. Nothing leads out of the cavern. The map adds
+the water, a lamp every 30 degrees and the bars. The bars are drawn, not
+solid, so the inlet shafts are the way in for a drone. Tier 1 has gutters
+and barred sumps but no sewer, since its floor is not rock.
+
+Fresh water falls too: every open channel drops at least 1 in 200 along its
+length. The canal and the leat on the saddle stand on walls that are
+tallest at the basin under the waterfall, the trough on tier 5's wall
+starts on a plinth 2.9 m high, and the arcades on tier 3's wall have their
+tallest piers where the water comes on.
 
 The town has three smithies: a farrier's forge near the main gate on the
 north side, an armourer's by the garrison barracks on the south, and a
@@ -600,7 +609,7 @@ surfaces and haze the sun shines through, at a cost in frame rate), V changes
 the view (on board, chase, from the ground at the spawn point; in the chase
 view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
-hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off, Esc quits. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
+hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off. Esc pauses the flight and shows the list of keys with "confirm exit (Q)" over it: Q leaves (to the start screen, or out), Esc again carries on. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
 (the citadel) the number keys jump between them.
 
 ## Radio

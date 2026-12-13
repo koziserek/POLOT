@@ -12,8 +12,6 @@ extends RefCounted
 ## - the water mains from tier to tier, as a line of cover slabs up each
 ##   ramp with an iron cover at either end;
 ## - the valve house where the pressure main goes into the rock;
-## - the two storm drain outfalls at the foot of the outer wall, each with
-##   its ditch out on to the plain;
 ## - a foot stair up the cliff from each tier to the next, away from the
 ##   road, ending at a postern door;
 ## - the goods hoist beside the keel: a timber tower with a treadwheel.
@@ -26,14 +24,15 @@ extends RefCounted
 ## - a gatehouse over each of gates 2 to 6, with the gate's leaves standing
 ##   open and a portcullis drawn up; lamps down the sloping tunnel of the
 ##   seventh gate, a low wall round its mouth in the court and a lodge;
-## - a grating every 24 m along each tier's main street, for the drains;
+## - steel bars over every inlet of the street gutters (the gutters, the
+##   shafts under the inlets, the sewers and the cavern they end in are cut
+##   in the model by the generator);
 ## - a patrol post on the out-wall about every 3 km;
 ## - at each watermill a wheel, a mill race and a ford of stepping stones;
 ## - in each village a well and a cross on a green, and garden plots
 ##   behind the houses;
 ## - field barns out among the plots;
-## - in the sewers the generator cuts under tiers 2 to 7, the water that
-##   runs along them and a lamp now and then;
+## - in the sewers, the water that runs along them and a lamp now and then;
 ## - three smithies in the town, each in a lot of tier 1's outer row that
 ##   the houses leave empty: the forge of the bought village kit where it
 ##   is installed (and the map is not the simple one), else one drawn here,
@@ -62,6 +61,7 @@ const SOIL := Color(0.16, 0.11, 0.07)
 const LEAF := Color(0.13, 0.25, 0.07)
 const WATER := Color(0.03, 0.07, 0.10)
 const LAMP := Color(1.0, 0.72, 0.36)
+const STEEL := Color(0.30, 0.31, 0.33)
 ## Bearing of the gate into each of tiers 2 to 6, as in the design brief.
 const GATES: Array[float] = [-45.0, 45.0, -50.0, 52.0, -68.0]
 ## Middle of each tier's main street, as a distance from the city's centre.
@@ -136,6 +136,10 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 					_smithy(work)
 				"sewer":
 					_sewer(work)
+				"sewer_main":
+					_sewer_main(work)
+				"gutters":
+					_gutters(work)
 			continue
 		if id.begins_with("BRIDGE-"):
 			_bridge(work)
@@ -149,8 +153,6 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 			_water_main(work)
 		elif id == "W-RISER":
 			_valve_house(work)
-		elif id.begins_with("DRAIN-"):
-			_drain(work)
 		elif id.begins_with("STAIR-"):
 			_stair(work)
 		elif id == "HOIST":
@@ -164,7 +166,6 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 	for k in GATES.size():
 		_gatehouse(k + 1, GATES[k])
 	_seventh_gate()
-	_street_drains()
 	_add(_far_walls, "Posts_and_barns", _grey, true)
 	_add(_far_roofs, "Post_roofs", _tiles, true)
 	var thatch := StandardMaterial3D.new()
@@ -576,35 +577,6 @@ func _valve_house(work: Dictionary) -> void:
 	things.cyl(at * Vector3(1.2, 1.1, 1.72), at.basis.x * 0.7, at.basis.z * 0.08, Vector3(0, 0.7, 0), IRON)
 
 
-# --- Drains ------------------------------------------------------------------
-
-## Where the city's street drains leave under the outer wall: a barred arch
-## at the wall's foot and a stone-lined ditch out across the open ground.
-func _drain(work: Dictionary) -> void:
-	var at := _v(work["pos"])
-	# The plan puts them due north and south, where a tower now stands: they
-	# come out half way to the next tower.
-	var out := Vector3(at.x, 0.0, at.z).normalized().rotated(Vector3.UP, deg_to_rad(7.5))
-	var side := Vector3.UP.cross(out)
-	var face := out * (TIER_RADIUS[0] + 0.02)
-	var ground: float = houses.call("ground_at", face.x + out.x * 2.0, face.z + out.z * 2.0, 3.0)
-	if ground == -INF:
-		ground = 0.0
-	_water_gate(face + Vector3.UP * ground, out, 2.6, 2.4, Color(0.30, 0.30, 0.32))
-	var long := 90.0
-	var pieces := 30
-	for k in pieces:
-		var a := out * (TIER_RADIUS[0] + 0.3 + long * k / pieces)
-		var b := out * (TIER_RADIUS[0] + 0.3 + long * (k + 1) / pieces)
-		var ya: float = maxf(houses.call("ground_at", a.x, a.z, 3.0), -5.0)
-		var yb: float = maxf(houses.call("ground_at", b.x, b.z, 3.0), -5.0)
-		var mid := (a + b) * 0.5 + Vector3.UP * (ya + yb) * 0.5
-		var run := (b - a) + Vector3.UP * (yb - ya)
-		things.box(mid + Vector3.UP * 0.05, run, Vector3(0, 0.06, 0), side * 1.7, Color(0.03, 0.045, 0.05))
-		for hand: float in [-1.0, 1.0]:
-			things.box(mid + side * hand * 1.1 + Vector3.UP * 0.17, run, Vector3(0, 0.34, 0), side * 0.45, Color(0.40, 0.39, 0.37))
-
-
 # --- Foot stairs -------------------------------------------------------------
 
 ## A stair up the cliff from one tier to the next: 2.2 m wide against the
@@ -820,27 +792,6 @@ func _seventh_gate() -> void:
 		_add(roofs, "G7_lodge_roof", _tiles, true)
 		_door(spot + Vector3(0.0, 0.0, -hand * 1.9), Vector3(0.0, 0.0, -hand), 1.0, 2.0)
 		break
-
-
-# --- Street drains -----------------------------------------------------------
-
-## An iron grating in the paving every 24 m along each tier's main street.
-func _street_drains() -> void:
-	for tier in STREETS.size():
-		var radius := STREETS[tier]
-		var floor_y := tier * STEP
-		var count := int(TAU * radius / 24.0)
-		for n in count:
-			var angle := TAU * n / count
-			var p := Vector3(radius * cos(angle), floor_y, -radius * sin(angle))
-			if not houses.call("open_ground", p, {}, 0.08, 1.0):
-				continue
-			var out := Vector3(p.x, 0.0, p.z).normalized()
-			var along := Vector3.UP.cross(out)
-			grates.box(p + Vector3.UP * 0.02, along * 1.2, Vector3(0, 0.03, 0), out * 0.6, DARK)
-			for bar in 5:
-				grates.box(p + along * (bar - 2) * 0.24 + Vector3.UP * 0.035, along * 0.07, Vector3(0, 0.03, 0), out * 0.6, IRON)
-			grates.box(p + Vector3.UP * 0.015, along * 1.45, Vector3(0, 0.03, 0), out * 0.85, Color(0.55, 0.54, 0.51))
 
 
 # --- Out in the townlands ----------------------------------------------------
@@ -1135,47 +1086,88 @@ func _drawn_forge(holder: Node3D, forge: Transform3D) -> void:
 		things.box(forge * Vector3(0.5, 1.0, -2.35 + tool * 0.26), x * 0.04, Vector3(0, 0.6 + (tool % 3) * 0.1, 0), z * 0.04, IRON)
 
 
-# --- Sewers ------------------------------------------------------------------
+# --- Sewers and street drains ------------------------------------------------
 
-## The drain itself is cut in the model's rock (see the generator). Here it
-## gets a runnel of water down the middle of its floor, out along each way
-## through the cliff and down the chute to the tier below, and a lamp on
-## the wall every 30 degrees.
+## A barred inlet in the paving: a stone kerb and steel bars. `open` if
+## there is a real shaft under it (then nothing dark is laid beneath).
+func _inlet(p: Vector3, wide: float, open: bool) -> void:
+	var out := Vector3(p.x, 0.0, p.z).normalized()
+	var along := Vector3.UP.cross(out)
+	if not open:
+		grates.box(p + Vector3.UP * 0.02, along * wide, Vector3(0, 0.03, 0), out * wide, DARK)
+	for hand: float in [-1.0, 1.0]:
+		grates.box(p + out * hand * (wide * 0.5 + 0.1) + Vector3.UP * 0.03, along * (wide + 0.4), Vector3(0, 0.08, 0), out * 0.2, Color(0.55, 0.54, 0.51))
+		grates.box(p + along * hand * (wide * 0.5 + 0.1) + Vector3.UP * 0.03, along * 0.2, Vector3(0, 0.08, 0), out * wide, Color(0.55, 0.54, 0.51))
+	var bars := maxi(4, roundi(wide / 0.17))
+	for bar in bars:
+		grates.box(p + along * (bar + 0.5 - bars * 0.5) * (wide / bars) + Vector3.UP * 0.035, along * 0.05, Vector3(0, 0.05, 0), out * wide, STEEL)
+	for cross: float in [-0.3, 0.3]:
+		grates.box(p + out * cross * wide + Vector3.UP * 0.03, along * wide, Vector3(0, 0.04, 0), out * 0.05, STEEL)
+
+
+## Tier 1 has gutters but no sewer under them: its inlets are sumps.
+func _gutters(work: Dictionary) -> void:
+	for bearing: float in work["inlets"]:
+		_inlet(Ramparts._p(bearing, work["radius"], work["top"]), 1.0, false)
+
+
+## The sewer itself is cut in the model's rock (see the generator): a ring
+## under the street that falls 1 in 100 both ways from its high point to its
+## low point, then a chute down to the sewer below. Here it gets the water
+## that runs along it, a lamp every 30 degrees, and the steel bars over each
+## inlet in the street above.
 func _sewer(work: Dictionary) -> void:
 	var radius: float = work["radius"]
-	var floor_y: float = work["floor"]
+	var top: float = work["top"]
+	var high_at: float = work["high_at"]
+	var floor_at := func(bearing: float) -> float:
+		var off := absf(wrapf(bearing - high_at, -180.0, 180.0))
+		return top - float(work["depth"]) - float(work["fall"]) * radius * deg_to_rad(off)
 	var count := maxi(24, roundi(TAU * radius / 5.0))
 	for n in count:
 		var a := 360.0 * n / count
 		var b := 360.0 * (n + 1) / count
-		var from := Ramparts._p(a, radius, floor_y + 0.04)
-		var to := Ramparts._p(b, radius, floor_y + 0.04)
+		var from := Ramparts._p(a, radius, float(floor_at.call(a)) + 0.04)
+		var to := Ramparts._p(b, radius, float(floor_at.call(b)) + 0.04)
 		var run := to - from
-		grates.box((from + to) * 0.5, run * 1.02, Vector3(0, 0.06, 0), run.normalized().cross(Vector3.UP) * 0.9, WATER)
+		var across := Vector3(run.x, 0.0, run.z).normalized().cross(Vector3.UP)
+		grates.box((from + to) * 0.5, run * 1.02, run.normalized().cross(across) * 0.06, across * 0.9, WATER)
 	for n in 12:
 		var bearing := 15.0 + 30.0 * n
-		var on_wall := Ramparts._p(bearing, radius + float(work["wide"]) * 0.5 - 0.12, floor_y + 2.3)
+		var on_wall := Ramparts._p(bearing, radius + float(work["wide"]) * 0.5 - 0.12, float(floor_at.call(bearing)) + 2.3)
 		var out := Ramparts._p(bearing, 1.0, 0.0)
 		grates.box(on_wall, Vector3.UP.cross(out) * 0.26, Vector3(0, 0.34, 0), out * 0.2, LAMP, Soup.lamp(1.0))
-	for key: String in ["adit_a", "adit_b"]:
-		if work[key] == null:
-			continue
-		var bearing: float = work[key]
-		var from := Ramparts._p(bearing, radius, floor_y + 0.04)
-		var to := Ramparts._p(bearing, float(work["adit_to"]) - 2.2, floor_y + 0.04)
-		grates.box((from + to) * 0.5, to - from, Vector3(0, 0.06, 0), (to - from).normalized().cross(Vector3.UP) * 0.9, WATER)
-		# Where it comes out of the cliff: a stain of wet down the rock.
-		var lip := Ramparts._p(bearing, float(work["adit_to"]) - 1.95, floor_y - 6.0)
-		var face := Ramparts._p(bearing, 1.0, 0.0)
-		things.box(lip, Vector3.UP.cross(face) * 1.6, Vector3(0, 12.0, 0), face * 0.06, Color(0.20, 0.22, 0.19))
-	if work["link_bearing"] != null:
-		var bearing: float = work["link_bearing"]
-		var top := Ramparts._p(bearing, radius, floor_y + 0.04)
-		var turn := Ramparts._p(bearing, float(work["link_turn"]), float(work["link_to_floor"]) + 0.04)
-		var foot := Ramparts._p(bearing, float(work["link_to_radius"]), float(work["link_to_floor"]) + 0.04)
-		var across := Vector3.UP.cross(Ramparts._p(bearing, 1.0, 0.0))
-		for piece: Array in [[top, turn], [turn, foot]]:
-			var a: Vector3 = piece[0]
-			var b: Vector3 = piece[1]
+	for bearing: float in work["inlets"]:
+		_inlet(Ramparts._p(bearing, radius, top), 1.4, true)
+	if work["link_turn"] != null:
+		var low_at: float = work["low_at"]
+		var points := [Ramparts._p(low_at, radius, float(floor_at.call(low_at)) + 0.04),
+				Ramparts._p(low_at, float(work["link_turn"]), float(work["link_turn_floor"]) + 0.04),
+				Ramparts._p(low_at, float(work["link_to_radius"]), float(work["link_to_floor"]) + 0.04)]
+		var across := Vector3.UP.cross(Ramparts._p(low_at, 1.0, 0.0))
+		for k in 2:
+			var a: Vector3 = points[k]
+			var b: Vector3 = points[k + 1]
 			var run := b - a
 			grates.box((a + b) * 0.5, run, run.normalized().cross(across) * 0.06, across * 0.9, WATER)
+
+
+## From tier 2's low point the main runs west inside the saddle to the
+## cavern: its water, the fall from its mouth, and the pool it ends in.
+func _sewer_main(work: Dictionary) -> void:
+	var from := Vector3(-float(work["from_radius"]), float(work["from_floor"]) + 0.04, 0.0)
+	var to := Vector3(-float(work["to_radius"]), float(work["to_floor"]) + 0.04, 0.0)
+	var pieces := 12
+	for k in pieces:
+		var a := from.lerp(to, float(k) / pieces)
+		var b := from.lerp(to, float(k + 1) / pieces)
+		things.box((a + b) * 0.5, b - a, Vector3(0, 0.06, 0), Vector3(0, 0, 0.9), WATER)
+	var pool: float = float(work["cavern_floor"]) + 1.0
+	var long: float = float(work["cavern_to"]) - float(work["cavern_from"])
+	var middle := Vector3(-(float(work["cavern_to"]) + float(work["cavern_from"])) * 0.5, pool, 0.0)
+	things.box(middle, Vector3(long + 20.0, 0, 0), Vector3(0, 0.1, 0), Vector3(0, 0, 60.0), Color(0.035, 0.05, 0.04))
+	# The fall from the main's mouth down to the pool.
+	things.box(to + Vector3(-0.3, (pool - to.y) * 0.5, 0.0), Vector3(0.25, 0, 0), Vector3(0, to.y - pool, 0), Vector3(0, 0, 1.2), Color(0.16, 0.2, 0.17))
+	for k in 6:
+		var at := Vector3(-lerpf(float(work["cavern_from"]) + 20.0, float(work["cavern_to"]) - 20.0, k / 5.0), pool + 9.0, 21.0 if k % 2 == 0 else -21.0)
+		things.box(at, Vector3(0.4, 0, 0), Vector3(0, 0.5, 0), Vector3(0, 0, 0.4), LAMP, Soup.lamp(1.0))

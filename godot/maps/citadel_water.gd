@@ -34,6 +34,21 @@ const WATER_DEPTH := 0.6
 const BANK_HEIGHT := 0.9
 ## Where the two arcades on tier 3's wall and their chutes leave the saddle.
 const CHUTE_X := -327.0
+## Every open channel of fresh water falls at least this much along its
+## length (1 in 200), from the basin under the waterfall to the last water
+## tower. The lower end of each is where it was; the upper end is raised:
+## the canal and the leat stand on walls along the saddle, the trough on
+## tier 5's wall starts on a plinth, and the arcades' piers are tallest at
+## their head.
+const FALL := 0.005
+## The canal on the saddle: where it starts and where it ends in the
+## dividing basin.
+const CANAL_HEAD_X := -748.0
+const CANAL_END_X := -214.0
+## The trough on tier 5's wall: its radii, and the bearing it ends at.
+const TROUGH_INNER := 206.5
+const TROUGH_OUTER := 208.3
+const TROUGH_TO := -8.0
 const MOUNTAIN_CENTRE_X := -2300.0
 const MOUNTAIN_RADIUS := 1750.0
 const MOUNTAIN_HEIGHT := 2300.0
@@ -332,7 +347,7 @@ func _build_waterfall() -> void:
 		# Narrow at the spring, wide where it pools on the shelf.
 		widths.append(lerpf(4.0, 13.0, smoothstep(-1128.0, -900.0, x)) + 10.0 * exp(-pow((x + 938.0) / 16.0, 2.0)))
 		x += 2.5
-	path.append(Vector3(FACE_X + 0.6, SADDLE + WATER_DEPTH + 0.05, 0.0))
+	path.append(Vector3(FACE_X + 0.6, _canal_level(CANAL_HEAD_X) + 0.05, 0.0))
 	widths.append(13.0)
 	_fall(path, widths, Vector3(0.0, 0.0, 1.0), 1.6)
 
@@ -438,6 +453,35 @@ func _build_court_fountain() -> void:
 ## saddle behind the House of the Kings, the canal along the south edge to
 ## a basin by the city, the leat along the north edge, and sluices out to the
 ## edge where water leaves for the aqueducts.
+## Where the trough on tier 5's wall leaves the saddle, as a bearing.
+func _trough_from() -> float:
+	return -180.0 + rad_to_deg(asin((SADDLE_HALF + 0.3) / 207.4))
+
+
+## Water level in the trough on tier 5's wall at `bearing`: 0.55 m over the
+## wall at its end, and rising 1 in 200 back to the saddle.
+func _trough_level(bearing: float) -> float:
+	var wall_top := STEP * 4.0 + 10.0
+	return wall_top + 0.55 + FALL * 207.4 * deg_to_rad(absf(TROUGH_TO - clampf(bearing, _trough_from(), TROUGH_TO)))
+
+
+## Water level of the channels on the saddle at `x`: that of the head of
+## the trough at the dividing basin, and rising 1 in 200 from there back
+## to the basin under the waterfall.
+func _canal_level(x: float) -> float:
+	return _trough_level(_trough_from()) + FALL * (CANAL_END_X - clampf(x, CANAL_HEAD_X, CANAL_END_X))
+
+
+## A bank or wall on the saddle from x0 to x1 and z0 to z1, its top 0.3 m
+## over the water beside it all the way.
+func _bank(x0: float, x1: float, z0: float, z1: float) -> void:
+	var foot := SADDLE - 0.2
+	var top0 := _canal_level(x0) + 0.3
+	var top1 := _canal_level(x1) + 0.3
+	_solid(_stone, [Vector3(x0, foot, z0), Vector3(x1, foot, z0), Vector3(x1, foot, z1), Vector3(x0, foot, z1)],
+			[Vector3(x0, top0, z0), Vector3(x1, top1, z0), Vector3(x1, top1, z1), Vector3(x0, top0, z1)])
+
+
 func _build_canals() -> void:
 	var edge := SADDLE_HALF + 0.3
 	var pools: Array[Rect2] = []
@@ -453,12 +497,15 @@ func _build_canals() -> void:
 	]
 	for c: Array in cuts:
 		pools.append(Rect2(c[0], c[2], c[1] - c[0], c[3] - c[2]))
-	var top := SADDLE + BANK_HEIGHT
-	var level := SADDLE + WATER_DEPTH
 	const BANK := 0.9
 	for pool in pools:
-		_quad(_water, Vector3(pool.position.x, level, pool.position.y), Vector3(pool.end.x, level, pool.position.y),
-				Vector3(pool.end.x, level, pool.end.y), Vector3(pool.position.x, level, pool.end.y), Vector3.UP)
+		var level_0 := _canal_level(pool.position.x)
+		var level_1 := _canal_level(pool.end.x)
+		_quad(_water, Vector3(pool.position.x, level_0, pool.position.y), Vector3(pool.end.x, level_1, pool.position.y),
+				Vector3(pool.end.x, level_1, pool.end.y), Vector3(pool.position.x, level_0, pool.end.y), Vector3.UP)
+		# The bed the water runs on, where the channel stands above the rock.
+		_solid(_stone, [Vector3(pool.position.x, SADDLE - 0.2, pool.position.y), Vector3(pool.end.x, SADDLE - 0.2, pool.position.y), Vector3(pool.end.x, SADDLE - 0.2, pool.end.y), Vector3(pool.position.x, SADDLE - 0.2, pool.end.y)],
+				[Vector3(pool.position.x, level_0 - WATER_DEPTH, pool.position.y), Vector3(pool.end.x, level_1 - WATER_DEPTH, pool.position.y), Vector3(pool.end.x, level_1 - WATER_DEPTH, pool.end.y), Vector3(pool.position.x, level_0 - WATER_DEPTH, pool.end.y)])
 		# A bank along each side, except where another stretch of water joins.
 		for side in 4:
 			var along_x := side < 2
@@ -502,12 +549,13 @@ func _build_canals() -> void:
 					var lo := Vector2(start, at + (0.0 if outward > 0.0 else -BANK))
 					var hi := Vector2(stop, at + (BANK if outward > 0.0 else 0.0))
 					if along_x:
-						_box(_stone, Vector3(lo.x, SADDLE - 0.2, lo.y), Vector3(hi.x, top, hi.y))
+						_bank(lo.x, hi.x, lo.y, hi.y)
 					else:
-						_box(_stone, Vector3(lo.y, SADDLE - 0.2, lo.x), Vector3(hi.y, top, hi.x))
+						_bank(lo.y, hi.y, lo.x, hi.x)
 				start = gap.y
 	# Slab bridges over the canal and the leat, on the way to the edge.
 	for x: float in [-700.0, -592.0, -484.0, -376.0, -268.0]:
+		var top := _canal_level(x) + 0.3
 		_box(_stone, Vector3(x - 1.5, top - 0.05, CANAL_IN - 1.0), Vector3(x + 1.5, top + 0.3, CANAL_OUT + 1.0))
 		_box(_stone, Vector3(x - 1.5, top - 0.05, -LEAT_OUT - 1.0), Vector3(x + 1.5, top + 0.3, -LEAT_OUT + 4.0))
 	# The greybox's cased pipe lay where the leat now runs.
@@ -546,16 +594,25 @@ func _castellum(foot: Vector3, along: Vector3, half_long: float, half_wide: floa
 ## A sluice house stands above each fountain it feeds.
 func _build_rampart_channel() -> void:
 	var wall_top := STEP * 4.0 + 10.0
-	const INNER := 206.5
-	const OUTER := 208.3
-	var from := -180.0 + rad_to_deg(asin((SADDLE_HALF + 0.3) / 207.4))
-	var to := -8.0
-	_ring_bar(_stone, INNER - 0.4, INNER, wall_top - 0.1, wall_top + 0.85, from, to)
-	_ring_bar(_stone, OUTER, OUTER + 0.4, wall_top - 0.1, wall_top + 0.85, from, to)
-	_ring_water(INNER, OUTER, wall_top + 0.55, from, to)
-	for bearing: float in [-140.0, -95.0, -82.0, -40.0, to + 1.0]:
+	var from := _trough_from()
+	var pieces := maxi(1, ceili(absf(TROUGH_TO - from) / 1.5))
+	for k in pieces:
+		var a := lerpf(from, TROUGH_TO, float(k) / pieces)
+		var b := lerpf(from, TROUGH_TO, float(k + 1) / pieces)
+		var la := _trough_level(a)
+		var lb := _trough_level(b)
+		# Two kerbs, the bed between them (a plinth where the water is high
+		# over the wall), and the water.
+		for kerb: Array in [[TROUGH_INNER - 0.4, TROUGH_INNER, 0.3], [TROUGH_OUTER, TROUGH_OUTER + 0.4, 0.3], [TROUGH_INNER, TROUGH_OUTER, -0.45]]:
+			var r0: float = kerb[0]
+			var r1: float = kerb[1]
+			var over: float = kerb[2]
+			_solid(_stone, [_on_ring(a, r0, wall_top - 0.1), _on_ring(a, r1, wall_top - 0.1), _on_ring(b, r1, wall_top - 0.1), _on_ring(b, r0, wall_top - 0.1)],
+					[_on_ring(a, r0, la + over), _on_ring(a, r1, la + over), _on_ring(b, r1, lb + over), _on_ring(b, r0, lb + over)])
+		_quad(_water, _on_ring(a, TROUGH_INNER, la), _on_ring(a, TROUGH_OUTER, la), _on_ring(b, TROUGH_OUTER, lb), _on_ring(b, TROUGH_INNER, lb), Vector3.UP)
+	for bearing: float in [-140.0, -95.0, -82.0, -40.0, TROUGH_TO + 1.0]:
 		var b := deg_to_rad(bearing)
-		_castellum(_on_ring(bearing, 207.4, wall_top), Vector3(sin(b), 0.0, cos(b)), 2.2, 1.7, 3.4)
+		_castellum(_on_ring(bearing, 207.4, wall_top), Vector3(sin(b), 0.0, cos(b)), 2.2, 1.7, 3.4 + _trough_level(bearing) - _trough_level(TROUGH_TO))
 
 
 ## An arcade standing on tier 3's wall, carrying a channel 8 m above it from
@@ -570,7 +627,10 @@ func _build_arcade(from: float, to: float, towers: Array, side: String) -> void:
 	const SPRING := 4.0
 	const DECK := 7.2
 	const KERB := 8.6
-	var level := wall_top + 8.3
+	# The channel falls 1 in 200 from the chute to its far end: it is this
+	# much higher at its head, and the piers that much taller.
+	var drop := FALL * RADIUS * deg_to_rad(absf(to - from))
+	var level := wall_top + 8.3 + drop
 	var count := maxi(1, roundi(absf(to - from) * PI / 180.0 * RADIUS / SPAN))
 	var arch := (RADIUS * deg_to_rad(absf(to - from)) / count - PIER) * 0.5
 	for k in count + 1:
@@ -579,7 +639,9 @@ func _build_arcade(from: float, to: float, towers: Array, side: String) -> void:
 		var tangent := Vector3(-sin(b), 0.0, -cos(b)) * signf(to - from)
 		var radial := Vector3(cos(b), 0.0, -sin(b))
 		var p := _on_ring(bearing, RADIUS, wall_top)
-		_block(_stone, p - Vector3(0.0, 0.1, 0.0), tangent, PIER * 0.5, HALF, DECK + 0.1)
+		var rise := drop * (1.0 - float(k) / count)
+		var rise_next := drop * (1.0 - float(k + 1) / count)
+		_block(_stone, p - Vector3(0.0, 0.1, 0.0), tangent, PIER * 0.5, HALF, DECK + 0.1 + rise)
 		if k == count:
 			break
 		var q := _on_ring(lerpf(from, to, float(k + 1) / count), RADIUS, wall_top)
@@ -591,36 +653,43 @@ func _build_arcade(from: float, to: float, towers: Array, side: String) -> void:
 		for i in STEPS:
 			var f0 := PI * i / STEPS
 			var f1 := PI * (i + 1) / STEPS
-			var a0 := mid - along * arch * cos(f0) + Vector3(0.0, SPRING + arch * sin(f0), 0.0)
-			var a1 := mid - along * arch * cos(f1) + Vector3(0.0, SPRING + arch * sin(f1), 0.0)
-			var t0 := Vector3(a0.x, wall_top + DECK, a0.z)
-			var t1 := Vector3(a1.x, wall_top + DECK, a1.z)
+			var a0 := mid - along * arch * cos(f0) + Vector3(0.0, SPRING + rise_next + arch * sin(f0), 0.0)
+			var a1 := mid - along * arch * cos(f1) + Vector3(0.0, SPRING + rise_next + arch * sin(f1), 0.0)
+			var t0 := Vector3(a0.x, wall_top + DECK + lerpf(rise, rise_next, 0.5 - 0.5 * cos(f0)), a0.z)
+			var t1 := Vector3(a1.x, wall_top + DECK + lerpf(rise, rise_next, 0.5 - 0.5 * cos(f1)), a1.z)
 			for face: float in [-1.0, 1.0]:
 				var off := radial * HALF * face
 				_quad(_stone, a0 + off, a1 + off, t1 + off, t0 + off, radial * face)
 			# The underside of the arch.
-			_quad(_stone, a0 - radial * HALF, a1 - radial * HALF, a1 + radial * HALF, a0 + radial * HALF, mid + Vector3(0.0, SPRING, 0.0) - (a0 + a1) * 0.5)
-		# The deck: a slab, two kerbs and the water between them.
-		var deck := mid + Vector3(0.0, DECK, 0.0)
-		_block(_stone, deck, along, length * 0.5 + 0.02, HALF + 0.25, 0.5)
-		for face: float in [-1.0, 1.0]:
-			_block(_stone, deck + radial * face * (HALF - 0.05) + Vector3(0.0, 0.5, 0.0), along, length * 0.5 + 0.02, 0.2, KERB - DECK - 0.5)
-	_ring_water(RADIUS - HALF + 0.1, RADIUS + HALF - 0.1, level, from, to)
+			_quad(_stone, a0 - radial * HALF, a1 - radial * HALF, a1 + radial * HALF, a0 + radial * HALF, mid + Vector3(0.0, SPRING + rise_next, 0.0) - (a0 + a1) * 0.5)
+		# The deck: a slab, two kerbs and the water between them, all
+		# sloping with the channel.
+		var pa := p - along * 0.02 + Vector3(0.0, DECK + rise, 0.0)
+		var qa := q + along * 0.02 + Vector3(0.0, DECK + rise_next, 0.0)
+		for part: Array in [[-(HALF + 0.25), HALF + 0.25, 0.0, 0.5], [-(HALF + 0.15), -(HALF - 0.25), 0.5, KERB - DECK], [HALF - 0.25, HALF + 0.15, 0.5, KERB - DECK]]:
+			var in_r: Vector3 = radial * float(part[0])
+			var out_r: Vector3 = radial * float(part[1])
+			var low := Vector3(0.0, part[2], 0.0)
+			var high := Vector3(0.0, part[3], 0.0)
+			_solid(_stone, [pa + in_r + low, pa + out_r + low, qa + out_r + low, qa + in_r + low], [pa + in_r + high, pa + out_r + high, qa + out_r + high, qa + in_r + high])
+		var wet := Vector3(0.0, 8.3 - DECK, 0.0)
+		_quad(_water, pa + radial * (-HALF + 0.1) + wet, pa + radial * (HALF - 0.1) + wet, qa + radial * (HALF - 0.1) + wet, qa + radial * (-HALF + 0.1) + wet, Vector3.UP)
 	for bearing: float in towers + [to]:
 		var b := deg_to_rad(bearing)
-		_castellum(_on_ring(bearing, RADIUS, wall_top), Vector3(-sin(b), 0.0, -cos(b)), 2.6, 1.9, KERB + 2.6)
+		var rise_here := drop * (1.0 - absf(bearing - from) / absf(to - from))
+		_castellum(_on_ring(bearing, RADIUS, wall_top), Vector3(-sin(b), 0.0, -cos(b)), 2.6, 1.9, KERB + 2.6 + rise_here)
 	# The chute: a stone rib on the saddle's face, water running down its
 	# front into a tank at the head of the arcade.
 	var s := 1.0 if side == "south" else -1.0
 	var face_z := s * SADDLE_HALF
-	_box(_stone, Vector3(CHUTE_X - 2.3, wall_top, minf(face_z, face_z + s * 1.4)), Vector3(CHUTE_X + 2.3, SADDLE + BANK_HEIGHT, maxf(face_z, face_z + s * 1.4)))
+	_box(_stone, Vector3(CHUTE_X - 2.3, wall_top, minf(face_z, face_z + s * 1.4)), Vector3(CHUTE_X + 2.3, _canal_level(CHUTE_X) + 0.3, maxf(face_z, face_z + s * 1.4)))
 	_box(_stone, Vector3(CHUTE_X - 3.2, wall_top - 0.1, minf(face_z, face_z + s * 3.6)), Vector3(CHUTE_X + 3.2, level - 0.4, maxf(face_z, face_z + s * 3.6)))
 	for rim: Array in [[-3.2, -2.8, 0.0, 3.6], [2.8, 3.2, 0.0, 3.6], [-3.2, 3.2, 3.2, 3.6]]:
 		_box(_stone, Vector3(CHUTE_X + rim[0], level - 0.4, minf(face_z + s * rim[2], face_z + s * rim[3])),
 				Vector3(CHUTE_X + rim[1], level + 0.3, maxf(face_z + s * rim[2], face_z + s * rim[3])))
 	_quad(_water, Vector3(CHUTE_X - 2.8, level, face_z + s * 1.4), Vector3(CHUTE_X + 2.8, level, face_z + s * 1.4),
 			Vector3(CHUTE_X + 2.8, level, face_z + s * 3.2), Vector3(CHUTE_X - 2.8, level, face_z + s * 3.2), Vector3.UP)
-	_fall(PackedVector3Array([Vector3(CHUTE_X, SADDLE + WATER_DEPTH, face_z - s * 0.5), Vector3(CHUTE_X, SADDLE + WATER_DEPTH, face_z + s * 1.5),
+	_fall(PackedVector3Array([Vector3(CHUTE_X, _canal_level(CHUTE_X), face_z - s * 0.5), Vector3(CHUTE_X, _canal_level(CHUTE_X), face_z + s * 1.5),
 			Vector3(CHUTE_X, level, face_z + s * 1.5)]), PackedFloat32Array([3.0, 3.0, 3.0]), Vector3(1.0, 0.0, 0.0), 0.0, Vector3(0.0, 0.3, s))
 
 

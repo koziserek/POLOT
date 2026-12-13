@@ -445,6 +445,8 @@ func _mesh(piece: String) -> Mesh:
 			if not nodes.is_empty():
 				found = (nodes[0] as MeshInstance3D).mesh
 				if whole:
+					found = _completed(found)
+					(nodes[0] as MeshInstance3D).mesh = found
 					_adopt(nodes[0] as MeshInstance3D)
 				for surface in found.get_surface_count():
 					var leaf := found.surface_get_material(surface) as BaseMaterial3D
@@ -457,6 +459,83 @@ func _mesh(piece: String) -> Mesh:
 			push_warning("Kit piece missing: " + piece)
 		_meshes[piece] = found
 	return _meshes[piece]
+
+
+## Some surfaces of the packs made for Unreal came through their conversion
+## without normals or tangents (the bark of the alpine pack's tree, say):
+## they are lit wrongly, and Godot warns about each one every time it is
+## drawn. This gives such a surface smooth normals and tangents worked out
+## from its triangles, keeping its vertices in order so that the simpler
+## forms made on import still fit. A mesh that lacks nothing comes back as
+## it is.
+static func _completed(mesh: Mesh) -> Mesh:
+	var source := mesh as ArrayMesh
+	if source == null:
+		return mesh
+	var lacking := false
+	for surface in source.get_surface_count():
+		var format := source.surface_get_format(surface)
+		if format & Mesh.ARRAY_FORMAT_TEX_UV and not (format & Mesh.ARRAY_FORMAT_NORMAL and format & Mesh.ARRAY_FORMAT_TANGENT):
+			lacking = true
+	if not lacking:
+		return mesh
+	var out := ArrayMesh.new()
+	for surface in source.get_surface_count():
+		var arrays := source.surface_get_arrays(surface)
+		var format := source.surface_get_format(surface)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var lods := {}
+		if format & Mesh.ARRAY_FORMAT_TEX_UV and not (format & Mesh.ARRAY_FORMAT_NORMAL and format & Mesh.ARRAY_FORMAT_TANGENT) \
+				and source.surface_get_primitive_type(surface) == Mesh.PRIMITIVE_TRIANGLES and arrays[Mesh.ARRAY_INDEX] != null:
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+			var normals := PackedVector3Array()
+			normals.resize(vertices.size())
+			var along := PackedVector3Array()
+			along.resize(vertices.size())
+			for t in indices.size() / 3:
+				var i0 := indices[t * 3]
+				var i1 := indices[t * 3 + 1]
+				var i2 := indices[t * 3 + 2]
+				var e1 := vertices[i1] - vertices[i0]
+				var e2 := vertices[i2] - vertices[i0]
+				# Godot's triangles wind clockwise seen from outside.
+				var face := e2.cross(e1)
+				var d1 := uvs[i1] - uvs[i0]
+				var d2 := uvs[i2] - uvs[i0]
+				var det := d1.x * d2.y - d2.x * d1.y
+				var tangent := (e1 * d2.y - e2 * d1.y) / det if absf(det) > 1e-12 else e1
+				for i in [i0, i1, i2]:
+					normals[i] += face
+					along[i] += tangent
+			var tangents := PackedFloat32Array()
+			tangents.resize(vertices.size() * 4)
+			for i in vertices.size():
+				var n := normals[i].normalized() if normals[i].length_squared() > 0.0 else Vector3.UP
+				normals[i] = n
+				var t := along[i] - n * n.dot(along[i])
+				t = t.normalized() if t.length_squared() > 1e-16 else n.cross(Vector3.RIGHT if absf(n.x) < 0.9 else Vector3.UP).normalized()
+				tangents[i * 4] = t.x
+				tangents[i * 4 + 1] = t.y
+				tangents[i * 4 + 2] = t.z
+				tangents[i * 4 + 3] = 1.0
+			arrays[Mesh.ARRAY_NORMAL] = normals
+			arrays[Mesh.ARRAY_TANGENT] = tangents
+		# The simpler forms: lists of the same vertices, as bytes.
+		var stored: Dictionary = RenderingServer.mesh_get_surface(source.get_rid(), surface)
+		for lod: Dictionary in stored.get("lods", []):
+			var bytes: PackedByteArray = lod["index_data"]
+			var list := PackedInt32Array()
+			if vertices.size() <= 65536:
+				list.resize(bytes.size() / 2)
+				for k in list.size():
+					list[k] = bytes.decode_u16(k * 2)
+			else:
+				list = bytes.to_int32_array()
+			lods[float(lod["edge_length"])] = list
+		out.add_surface_from_arrays(source.surface_get_primitive_type(surface), arrays, [], lods)
+		out.surface_set_material(out.get_surface_count() - 1, source.surface_get_material(surface))
+	return out
 
 
 ## The packs made for Unreal keep their materials on the scene, not on the

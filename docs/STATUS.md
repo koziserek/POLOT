@@ -286,13 +286,14 @@ wants tangents its mesh has not got. Harmless; not silenced.
   village, one mill and one gate were looked at in pictures.
 - A house of tier 1 may stand in front of the passage into a tower.
 - The three smithies were looked at in pictures on `citadel` (kit forge)
-  and `citadel_simple` (drawn forge). Tiers 2 to 7 have sewers cut in the rock, checked by setting the drone
-  down in three of them, in a way out and at the head of a chute, and in
-  pictures of tier 3's; not flown. They are 3.4 m square: tight. Tier 1
-  has none, and nothing joins the street gratings or tier 1's outfalls to
-  them.
-  Houses on tier 1 that are taller than 10 m stand in front of some arches
-  of the lowest galleries.
+  and `citadel_simple` (drawn forge). The sewers, the main under the saddle and the cavern were checked by
+  setting the drone down in them and down an inlet shaft, and in pictures;
+  not flown. They are 3.4 m square and the inlet shafts 1.4 m: tight. The
+  bars over the inlets are drawn only. Tier 1 has gutters but no sewer.
+  The falls (gutters and fresh water 1 in 200, sewers 1 in 100) are built
+  into the geometry; no water is simulated flowing.
+- Houses on tier 1 that are taller than 10 m stand in front of some arches
+  of the outer wall's lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly
   confirmed in pictures.
 
@@ -387,7 +388,7 @@ the firmware paths and build scripts do not fit.
 8. Run `citadel_simple` on a weak graphics card.
 9. Citadel, still open: the brief asks for nothing more except a pond at
    each mill. Not built: cisterns under tier 1 and the citadel, a sewer
-   under tier 1, shafts from the street gratings down to the sewers, the
+   under tier 1, the
    inside of the towers above the wall-walk, gates that move.
 10. The radio through the flight controller's receiver: fly with it in the
     game and check throttle, yaw and the arm switch; measure its delay
