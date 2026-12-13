@@ -1,6 +1,7 @@
 # Where droneSim stands
 
-Written 2026-12-13, describing the code as of the commit that added this page. The README describes how things work;
+Written 2026-12-13 and last brought up to date the same day, after the commit
+`15298e9` (flight displays, turtle mode, noclip). The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 
@@ -9,7 +10,7 @@ what to remember when coming back to it.
 A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
 1 kHz on its own thread, drawn by Godot 4.7. Six airframes, four kinds of
 flight controller (a built-in one and three real firmwares running in the
-loop), several maps with generated race tracks. Developed and run on one
+loop), several maps with generated race tracks, four styles of flight display. Developed and run on one
 Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
 multirotors, the plane) has been verified by automated flights, not by a
 pilot on the sticks.
@@ -45,7 +46,11 @@ DRONESIM_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
 Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
 `ardupilot-sitl`, `px4-sitl`. F2 cycles them in flight. Other switches:
 `--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
-`--aa=off|smaa|2x|4x|8x` (default `2x`).
+`--aa=off|smaa|2x|4x|8x` (default `2x`), `--hud=0..3` (flight display:
+text, analog, digital, glass cockpit).
+
+Keys added last: `Y` next flight display, `Z` turtle mode, `X` noclip.
+`F1` or `?` lists every key.
 
 One-off firmware builds, all already done on this machine:
 
@@ -157,7 +162,7 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (21 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult | pass |
+| Core (24 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip | pass |
 | Runtime units (10) | Frames, MAVLink framing, sound, loop | pass |
 | `betaflight` (6) | Both Betaflight options fly the racer; attitude estimate; reboot; determinism | pass |
 | `autopilots` (14) | ArduPilot and PX4 each fly all five multirotors and the plane, and fly the plane off the catapult | pass |
@@ -172,7 +177,12 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - **By automated flight in the test harness:** everything in the table above.
 - **In the game, by script:** every airframe draws correctly; ArduPilot
   started with the x12 and PX4 with the hexa; the plane flew away off the
-  catapult on the built-in controller, ArduPlane and PX4.
+  catapult on the built-in controller, ArduPlane and PX4. The citadel's
+  outer wall: the drone was dropped onto each gallery, the wall-walk, the
+  passages through a wall tower and a gate tower, and a tower's top, and
+  came to rest where it should. The keys `Y`, `U`, `Z` and `X` were pressed
+  by script and did what they should; the three drawn displays were looked
+  at in screenshots.
 - **By a pilot with the radio:** the racer on Betaflight and the built-in
   controller, on the maps.
 
@@ -184,6 +194,9 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   only that telemetry arrives on UDP 14550 was confirmed.
 - Landing the plane, flying it in wind, or anything beyond rate mode.
 - Any platform other than this Linux machine.
+- Flying through the citadel's galleries and tower passages, flying with
+  any of the drawn displays, or getting off its back with turtle mode in
+  the game. `citadel_simple` on a weak graphics card.
 
 ## Caveats and known problems
 
@@ -227,7 +240,9 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 - With the bought kits the citadel is heavy: 20 to 45 million triangles a
   frame. `citadel_simple` is the same city without them (2 to 3.5 million).
   It was measured on the RTX 5090 only, never run on a weak card, and it has
-  no wall towers, so the two cities are not solid in exactly the same places.
+  none of the kit's white towers on the ring walls of tiers 2 to 7, so the
+  two cities are not solid in exactly the same places. The outer wall and
+  its towers are the same on all three.
 - The outer wall's galleries, tower passages and wall-walk were checked by
   dropping the drone onto them and in pictures; nobody has flown them.
   Houses on tier 1 that are taller than 10 m stand in front of some arches
@@ -260,6 +275,20 @@ the firmware paths and build scripts do not fit.
 - **Left out of commits on purpose:** local edits to
   `godot/addons/godotfab/unreal/install_commandlet.sh` and the untracked
   top-level `maps/` folder.
+- **The citadel's three scenes share everything.** `citadel`,
+  `citadel_fancy` and `citadel_simple` are one script
+  (`godot/maps/citadel.gd`) with the switches `fancy` and `simple`; a change
+  to the geometry lands in all three. The outer wall
+  (`godot/maps/citadel_ramparts.gd`) is about 495,000 triangles and replaces
+  the greybox's `wall_outer`, which stays in the model, hidden, because the
+  houses that lean on the wall still read it. The design brief still
+  describes the greybox's solid wall with square bastions.
+- **Flight displays** are drawn by `godot/osd.gd`; `godot/main.gd` hands it
+  the numbers every frame. The chosen style is kept in `hud.cfg` in the
+  game's user-data folder.
+- **Turtle mode and noclip** live in the core (`Sim::turtle`,
+  `Sim::noclip` in `crates/core/src/sim.rs`), so they work the same under
+  every flight controller.
 - **Commits go straight to `main`** and are pushed to GitHub
   (`koziserek/droneSim`) only when asked.
 - **Tools come from Nix.** Godot, cargo and make are run through
@@ -290,3 +319,8 @@ the firmware paths and build scripts do not fit.
 4. A setting for antialiasing on the start screen (command line only today).
 5. More planes (flying wing, V-tail), self-levelling modes, and landing are
    untouched.
+6. Fly the citadel's galleries and the new displays; decide whether the
+   limewashed gallery interiors stay.
+7. Compare turtle mode's choice of motors with Betaflight's, and try it
+   with each firmware flying.
+8. Run `citadel_simple` on a weak graphics card.

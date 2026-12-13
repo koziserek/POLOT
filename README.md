@@ -268,13 +268,14 @@ installed, `citadel` and `citadel_fancy` draw 20 to 45 million triangles in
 and their shadows. The simple map leaves the kits out even when they are
 there: houses are the plain blocks with drawn windows of
 `maps/citadel_houses.gd`, trees are those of `maps/vegetation.gd`, and there
-are no wall towers, gate banners or kit props. The sun casts two ranges of
+are none of the kit's white towers on the ring walls, gate banners or
+kit props. The sun casts two ranges of
 shadow instead of four, out to 600 m instead of 1300 m, into a 4096 shadow
 map instead of 8192, and ambient occlusion is off. That comes to 2 to 3.5
 million triangles in 700 to 1,200 draw calls. Walls, streets, land, water
-works, the outer wall, the lap and the spawn points are the same, so a line learnt on one
-map holds on the others, except round the wall towers, which only the kit
-maps have.
+works, the outer wall with its towers, the lap and the spawn points are the
+same, so a line learnt on one map holds on the others, except round the
+white towers on the ring walls, which only the kit maps have.
 
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 
@@ -422,7 +423,8 @@ on every start (`settings_for` in `crates/runtime/src/px4.rs`).
 | `crates/core` | Flight model (rigid body, motors, drag), collision world and contact response, the `FlightController` trait and the built-in controller. Depends only on `glam` and `parry3d`. |
 | `crates/runtime` | Real-time loop, direct stick input, and the bridges to Betaflight, ArduPilot and PX4. |
 | `crates/godot` | GDExtension exposing a `Drone` node. |
-| `godot/` | Godot project: map loading, FPV camera, HUD. Maps are in `godot/maps/`. |
+| `godot/` | Godot project: start screen (`menu.gd`), map loading, cameras and keys (`main.gd`), flight displays (`osd.gd`), lap timing (`race.gd`), radio (`radio.gd`). Maps are in `godot/maps/`. |
+| `docs/STATUS.md` | What state everything is in: what was checked and how, caveats, things to remember. |
 | `patches/`, `scripts/` | Betaflight patch, and the build scripts of the three firmwares. |
 
 Coordinates follow Godot everywhere: X right, Y up, -Z forward.
