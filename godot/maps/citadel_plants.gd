@@ -204,7 +204,9 @@ func _cover(x: float, z: float) -> int:
 	if _houses != null and _houses.inside_block(Vector3(x, h + 1.0, z), {}, 1.0):
 		return -1
 	var plot := _plot(x, z)
-	return _use_cover[plot[0]] if plot[1] > 0.0 else _rough
+	var use: int = plot[0]
+	var edge: float = plot[1]
+	return _use_cover[use] if edge > 0.0 else _rough
 
 
 ## True where a tree may not stand: on or beside a road or stream, in the

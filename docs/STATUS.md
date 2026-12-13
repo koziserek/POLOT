@@ -1,7 +1,7 @@
 # Where droneSim stands
 
 Written 2026-12-13 and last brought up to date the same day, after the commit
-`15298e9` (flight displays, turtle mode, noclip). The README describes how things work;
+`7840595` (the radio through a flight controller's receiver). The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 
@@ -10,8 +10,11 @@ what to remember when coming back to it.
 A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
 1 kHz on its own thread, drawn by Godot 4.7. Six airframes, four kinds of
 flight controller (a built-in one and three real firmwares running in the
-loop), several maps with generated race tracks, four styles of flight display. Developed and run on one
-Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
+loop), several maps with generated race tracks, four styles of flight
+display. The largest map, the citadel, is a whole city: hollow ramparts,
+cisterns and sewers cut in the rock, smithies, bridges, villages. Sticks
+come from a radio by cable or through a flight controller's receiver.
+Developed and run on one Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
 multirotors, the plane) has been verified by automated flights, not by a
 pilot on the sticks.
 
@@ -50,6 +53,11 @@ Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
 text, analog, digital, glass cockpit).
 
 Keys added last: `Y` next flight display, `Z` turtle mode, `X` noclip.
+
+Environment: `DRONESIM_RECEIVER=off|auto|<port>` (the radio through a
+flight controller's receiver; default `auto`), `DRONESIM_RECEIVER_BIND=1`
+(bind a new receiver once), `DRONESIM_MUSIC=<folder>`, `DRONESIM_WINDOW`,
+`DRONESIM_FPS`, `DRONESIM_DISPLAY`, `DRONESIM_SCHED=default`.
 `F1` or `?` lists every key.
 
 One-off firmware builds, all already done on this machine:
@@ -163,7 +171,7 @@ The firmware tests use fixed ports, so run them one at a time
 | Suite | What it does | Last result |
 | --- | --- | --- |
 | Core (24 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip | pass |
-| Runtime units (10) | Frames, MAVLink framing, sound, loop | pass |
+| Runtime units (15) | Frames, MAVLink framing, sound, loop, CRSF frames and the bind command | pass |
 | `betaflight` (6) | Both Betaflight options fly the racer; attitude estimate; reboot; determinism | pass |
 | `autopilots` (14) | ArduPilot and PX4 each fly all five multirotors and the plane, and fly the plane off the catapult | pass |
 
@@ -208,6 +216,23 @@ under XWayland and once under Wayland. Cause unknown. The next thing to try
 is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 `~/nixos-config/hosts/xs/configuration.nix`). A stack trace needs
 `sudo gdb -p <pid> -batch -ex "thread apply all bt 25"`.
+
+**A crash just after a map loaded** (seen once, 2026-12-13, on the citadel;
+there are older core dumps that may be the same). Not the freeze above. A
+worker thread scattering ground cover jumped to address zero inside Godot's
+script interpreter. For an operator between untyped values Godot caches
+what it looked up in the function's own bytecode, and that write is not
+safe when several threads run the line for the first time together, which
+six cover workers did. Fixed in `godot/maps/vegetation.gd`: the workers'
+sums are typed (`_ground`), and one cell of each layer is scattered alone
+before six go at once. It could not be reproduced before or after the fix
+(18 stress runs), so the fix rests on the core dump, not on a failing test.
+Anything else run on worker threads must keep to typed arithmetic. A core
+dump of a crash can be read with
+`coredumpctl debug <pid> --debugger=gdb` (gdb from `nix shell nixpkgs#gdb`).
+
+The log also fills with warnings that the alpine pack's tree bark shader
+wants tangents its mesh has not got. Harmless; not silenced.
 
 **Flight.**
 - Turtle mode (`Z`) is the simulator's own: which motors turn for which
@@ -354,12 +379,16 @@ the firmware paths and build scripts do not fit.
 4. A setting for antialiasing on the start screen (command line only today).
 5. More planes (flying wing, V-tail), self-levelling modes, and landing are
    untouched.
-6. Fly the citadel's galleries, stairs and bridges and the new displays;
-   decide whether the limewashed gallery interiors stay.
-9. Citadel, still open: the brief asks for nothing more except a pond at
-   each mill. Not built: cisterns under tier 1 and the citadel, a sewer
-   under tier 1 and shafts from the street gratings down to the sewers, the inside of the towers above the wall-walk, gates
-   that move.
+6. Fly the citadel's galleries, stairs, bridges, cisterns and sewers and
+   the new displays; decide whether the limewashed gallery interiors stay
+   and whether the sewers (3.4 m square) want widening.
 7. Compare turtle mode's choice of motors with Betaflight's, and try it
    with each firmware flying.
 8. Run `citadel_simple` on a weak graphics card.
+9. Citadel, still open: the brief asks for nothing more except a pond at
+   each mill. Not built: cisterns under tier 1 and the citadel, a sewer
+   under tier 1, shafts from the street gratings down to the sewers, the
+   inside of the towers above the wall-walk, gates that move.
+10. The radio through the flight controller's receiver: fly with it in the
+    game and check throttle, yaw and the arm switch; measure its delay
+    against the cable.

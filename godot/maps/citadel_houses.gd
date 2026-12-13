@@ -476,11 +476,19 @@ func block_at(p: Vector3, own: Dictionary = {}, margin := 0.0) -> Dictionary:
 	for e: Dictionary in _grid.get(Vector2i(floori(p.x / GRID), floori(p.z / GRID)), []):
 		if is_same(e, own):
 			continue
+		# Typed, every one: the plants' worker threads run this too, and
+		# sums on untyped values are not safe there (see `_ground` in
+		# vegetation.gd).
 		var c: Vector3 = e["c"]
-		if p.y < c.y - 1.0 or p.y > c.y + e["top"]:
+		var top: float = e["top"]
+		if p.y < c.y - 1.0 or p.y > c.y + top:
 			continue
 		var d := p - c
-		if absf(d.dot(e["a"])) < e["ha"] + margin and absf(d.dot(e["b"])) < e["hb"] + margin:
+		var a: Vector3 = e["a"]
+		var b: Vector3 = e["b"]
+		var ha: float = e["ha"]
+		var hb: float = e["hb"]
+		if absf(d.dot(a)) < ha + margin and absf(d.dot(b)) < hb + margin:
 			return e
 	return {}
 

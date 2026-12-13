@@ -181,6 +181,8 @@ var _covers := []
 var _densest := 0.0
 var _bushiest := 0.0
 var _patches := FastNoiseLite.new()
+## Layers of ground cover of which a cell has been scattered: see `_most_tasks`.
+var _proven := {}
 ## Lines: coarse cell -> [[from, to, what], ...] (x, z as Vector2).
 var _lines := {}
 ## Far hedges: block -> Soup.
@@ -986,7 +988,7 @@ func _stream(layer: int, eye: Vector3, cell: float, reach: float) -> void:
 			for node in cells[key]:
 				node.queue_free()
 			cells.erase(key)
-	if _tasks.size() >= 6:
+	if _tasks.size() >= _most_tasks():
 		return
 	var span := int(ceil((reach + cell) / cell))
 	var here := Vector2i((flat / cell).floor())
@@ -1002,7 +1004,7 @@ func _stream(layer: int, eye: Vector3, cell: float, reach: float) -> void:
 	wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return ((Vector2(a) + Vector2(0.5, 0.5)) * cell).distance_squared_to(flat) < ((Vector2(b) + Vector2(0.5, 0.5)) * cell).distance_squared_to(flat))
 	for key in wanted:
-		if _tasks.size() >= 6:
+		if _tasks.size() >= _most_tasks():
 			break
 		cells[key] = null
 		var id := WorkerThreadPool.add_task(_scatter.bind(layer, key))
@@ -1018,6 +1020,7 @@ func _collect() -> void:
 		var layer: int = _tasks[id][0]
 		var key: Vector2i = _tasks[id][1]
 		_tasks.erase(id)
+		_proven[layer] = true
 		_lock.lock()
 		var result: Array = _done[[layer, key]]
 		_done.erase([layer, key])
@@ -1038,6 +1041,27 @@ func _collect() -> void:
 		_cells[layer][key] = nodes
 
 
+## The ground's height as a number the compiler knows is one.
+##
+## Everything the workers run must do its sums on typed values. For an
+## operator between values of unknown type, Godot looks the operator up the
+## first time the line runs and writes what it found into the function's
+## own code. Two threads running such a line for the first time together
+## can meet that half-written, and one of them then jumps to nowhere: a
+## crash, seen once in a while just after a map loaded, when six workers
+## all started on their first cell at once. `height_at.call(x, z) - 0.1`
+## was such a line; `_ground(x, z) - 0.1` is not.
+func _ground(x: float, z: float) -> float:
+	return height_at.call(x, z)
+
+
+## How many cells may be scattered at once. One, until a cell of each layer
+## has been through: whatever untyped sum is still left in what the workers
+## run is then looked up by one thread alone.
+func _most_tasks() -> int:
+	return 6 if _proven.has(0) and _proven.has(1) else 1
+
+
 ## Scatter one cell. Runs on a worker thread: reads only.
 func _scatter(layer: int, key: Vector2i) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -1045,7 +1069,7 @@ func _scatter(layer: int, key: Vector2i) -> void:
 	var cell := FINE_CELL if layer == 0 else COARSE_CELL
 	var corner := Vector2(key) * cell
 	var middle := corner + Vector2(cell, cell) * 0.5
-	var origin := Vector3(middle.x, height_at.call(middle.x, middle.y), middle.y)
+	var origin := Vector3(middle.x, _ground(middle.x, middle.y), middle.y)
 	var tufts := PackedFloat32Array()
 	var bushes := PackedFloat32Array()
 	if layer == 0:
@@ -1059,7 +1083,7 @@ func _scatter(layer: int, key: Vector2i) -> void:
 			var spec: Dictionary = _covers[cover]
 			if roll * _densest > float(spec["density"]):
 				continue
-			_append_tuft(tufts, spec, Vector3(x, height_at.call(x, z), z), rng, origin)
+			_append_tuft(tufts, spec, Vector3(x, _ground(x, z), z), rng, origin)
 	else:
 		for i in int(cell * cell * _bushiest + rng.randf()):
 			var x := corner.x + rng.randf() * cell
@@ -1069,7 +1093,7 @@ func _scatter(layer: int, key: Vector2i) -> void:
 			if cover < 0 or roll * _bushiest > float(_covers[cover]["bushes"]):
 				continue
 			var wide := rng.randf_range(1.2, 2.8)
-			_append_plant(bushes, Vector3(x, height_at.call(x, z) - 0.1, z) - origin, rng.randf() * TAU, wide, wide * rng.randf_range(0.6, 0.95), _bush_tint(rng), rng.randf())
+			_append_plant(bushes, Vector3(x, _ground(x, z) - 0.1, z) - origin, rng.randf() * TAU, wide, wide * rng.randf_range(0.6, 0.95), _bush_tint(rng), rng.randf())
 		var box := Rect2(corner, Vector2(cell, cell))
 		for line in _lines.get(key, []):
 			_scatter_line(line[0], line[1], line[2], box, origin, rng, tufts, bushes)
@@ -1123,7 +1147,7 @@ func _scatter_line(from: Vector2, to: Vector2, what: int, box: Rect2, origin: Ve
 		if what == Line.HEDGE:
 			at += across * rng.randf_range(-0.25, 0.25)
 			var wide := rng.randf_range(1.7, 2.3)
-			_append_plant(bushes, Vector3(at.x, height_at.call(at.x, at.y) - 0.15, at.y) - origin, rng.randf() * TAU, wide, rng.randf_range(1.6, 2.3), _bush_tint(rng), rng.randf())
+			_append_plant(bushes, Vector3(at.x, _ground(at.x, at.y) - 0.15, at.y) - origin, rng.randf() * TAU, wide, rng.randf_range(1.6, 2.3), _bush_tint(rng), rng.randf())
 		else:
 			at += across * rng.randf_range(-2.2, 2.2) + dir * rng.randf_range(-0.3, 0.3)
 			var tall := rng.randf_range(1.1, 2.1)
@@ -1131,7 +1155,7 @@ func _scatter_line(from: Vector2, to: Vector2, what: int, box: Rect2, origin: Ve
 			var c := cos(yaw) * tall * 0.55
 			var s := sin(yaw) * tall * 0.55
 			var gain := rng.randf_range(0.8, 1.1)
-			var p := Vector3(at.x, height_at.call(at.x, at.y) - 0.05, at.y) - origin
+			var p := Vector3(at.x, _ground(at.x, at.y) - 0.05, at.y) - origin
 			tufts.append_array([c, 0.0, s, p.x, 0.0, tall, 0.0, p.y, -s, 0.0, c, p.z,
 					gain, gain, gain * 0.9, 1.0, float(Cover.REED), rng.randf(), COARSE_REACH * rng.randf_range(0.55, 0.95), 0.0])
 

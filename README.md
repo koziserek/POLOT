@@ -478,7 +478,7 @@ on every start (`settings_for` in `crates/runtime/src/px4.rs`).
 | Path | What |
 | --- | --- |
 | `crates/core` | Flight model (rigid body, motors, drag), collision world and contact response, the `FlightController` trait and the built-in controller. Depends only on `glam` and `parry3d`. |
-| `crates/runtime` | Real-time loop, direct stick input, and the bridges to Betaflight, ArduPilot and PX4. |
+| `crates/runtime` | Real-time loop, stick input (a USB radio or gamepad, or a radio receiver behind a flight controller's USB port), and the bridges to Betaflight, ArduPilot and PX4. |
 | `crates/godot` | GDExtension exposing a `Drone` node. |
 | `godot/` | Godot project: start screen (`menu.gd`), map loading, cameras and keys (`main.gd`), flight displays (`osd.gd`), lap timing (`race.gd`), radio (`radio.gd`). Maps are in `godot/maps/`. |
 | `docs/STATUS.md` | What state everything is in: what was checked and how, caveats, things to remember. |
