@@ -209,7 +209,11 @@ fn read(port: Port, hub: &Weak<InputHub>) {
         return;
     }
     if std::env::var_os("DRONESIM_RECEIVER_BIND").is_some_and(|v| v != "0") {
-        port.write(&BIND);
+        // More than once: a single frame has been seen to go unheeded.
+        for _ in 0..3 {
+            port.write(&BIND);
+            thread::sleep(Duration::from_millis(150));
+        }
         eprintln!("dronesim: receiver told to go into bind mode; now choose Bind on the radio");
     }
     let mut parser = Parser::default();

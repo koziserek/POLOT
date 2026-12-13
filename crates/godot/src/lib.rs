@@ -44,6 +44,7 @@ struct Drone {
     paused: bool,
     noclip: bool,
     turtle: bool,
+    manual_clock: bool,
     wind: Vec3,
     base: Base<Node3D>,
 }
@@ -83,6 +84,7 @@ impl INode3D for Drone {
             paused: false,
             noclip: false,
             turtle: false,
+            manual_clock: false,
             wind: Vec3::ZERO,
             base,
         }
@@ -194,6 +196,7 @@ impl Drone {
         runtime.set_paused(self.paused);
         runtime.set_noclip(self.noclip);
         runtime.set_turtle(self.turtle);
+        runtime.set_manual_clock(self.manual_clock);
         runtime.set_wind(self.wind);
         self.runtime = Some(runtime);
     }
@@ -564,6 +567,24 @@ impl Drone {
         self.paused = paused;
         if let Some(runtime) = &self.runtime {
             runtime.set_paused(paused);
+        }
+    }
+
+    /// Take the sim off the clock (or put it back): it then stands still
+    /// until `advance` is called. For rendering a film frame by frame.
+    #[func]
+    fn set_manual_clock(&mut self, on: bool) {
+        self.manual_clock = on;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_manual_clock(on);
+        }
+    }
+
+    /// Off the clock: fly on by `seconds`, and come back when that is done.
+    #[func]
+    fn advance(&self, seconds: f32) {
+        if let Some(runtime) = &self.runtime {
+            runtime.advance((seconds * 1000.0).round().max(0.0) as u32);
         }
     }
 

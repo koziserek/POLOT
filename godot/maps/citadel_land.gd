@@ -17,6 +17,9 @@ const GROUND := -0.3
 ## Flat things on the ground are cut into pieces no longer than this before
 ## they are laid on it, m.
 const DRAPE_PIECE := 12.0
+## The city's own stone floor reaches 495 m from its middle; the land is
+## left out within this, m.
+const CITY_FLOOR := 488.0
 ## The farmland's rings of plots, as the generator lays them out: the first
 ## ring's inner radius, a ring's depth, a plot's length along the ring, the
 ## bare strip round each plot, and the sector they fill (degrees either side
@@ -438,6 +441,10 @@ func build_ground(parent: Node3D, mat: ShaderMaterial) -> void:
 						var x := -half + (i0 + i + 0.5) * cell
 						var z := -half + (j0 + j + 0.5) * cell
 						if absf(x) < hole and absf(z) < hole:
+							continue
+						# Under the city the ground is the model's stone
+						# floor, with drains cut in it: no land there.
+						if k == 0 and Vector2(absf(x) + cell * 0.5, absf(z) + cell * 0.5).length() < CITY_FLOOR:
 							continue
 						var a := j * w + i
 						indices.append_array([a, a + 1, a + w + 1, a, a + w + 1, a + w])

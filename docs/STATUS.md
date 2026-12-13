@@ -289,9 +289,28 @@ wants tangents its mesh has not got. Harmless; not silenced.
   and `citadel_simple` (drawn forge). The sewers, the main under the saddle and the cavern were checked by
   setting the drone down in them and down an inlet shaft, and in pictures;
   not flown. They are 3.4 m square and the inlet shafts 1.4 m: tight. The
-  bars over the inlets are drawn only. Tier 1 has gutters but no sewer.
-  The falls (gutters and fresh water 1 in 200, sewers 1 in 100) are built
+  bars over the inlets are drawn only. Tier 1 has a groove instead of a sewer, up to 7 m deep and 0.6 m wide,
+  under solid tiles with holes. The falls
+  (gutters, the groove and fresh water 1 in 200, sewers 1 in 100) are built
   into the geometry; no water is simulated flowing.
+- Tier 1 now stands on a stone floor in the model, and the land mesh is
+  left out under the city (`CITY_FLOOR` in `citadel_land.gd`). The cavern
+  is wholly below the plain, because the land's surface would otherwise
+  cut through it.
+- On the kit maps no cherry tree is planted on tiers 1 to 5 any more (a
+  birch or a cypress stands in its place: a quarter of the triangles), the
+  street trees stand closer together (1,355 trees in all, 1,267 before),
+  and no tree may stand on the road: `on_the_road` in `citadel_extras.gd`
+  bars each tier's main street, the ramps, the ground at every gate and the
+  gate court. Looked at in four pictures.
+- The barbican before the main gate and the tiles over tier 1's groove were
+  checked by dropping the drone on them and in pictures. The first gate of
+  the citadel's lap stands inside the barbican's passage.
+- The canal along tier 2's wall passes through the bases of the kit's
+  towers on the kit maps (not looked at there), and the trough in the
+  lowest gallery crosses each arcade opening at hand height, which leaves
+  about 2.5 m of opening above it. The risers that would fill the trough's
+  tanks are not modelled.
 - Houses on tier 1 that are taller than 10 m stand in front of some arches
   of the outer wall's lowest galleries.
 - The towers' shadow shapes are in the built map but were never clearly
@@ -387,8 +406,7 @@ the firmware paths and build scripts do not fit.
    with each firmware flying.
 8. Run `citadel_simple` on a weak graphics card.
 9. Citadel, still open: the brief asks for nothing more except a pond at
-   each mill. Not built: cisterns under tier 1 and the citadel, a sewer
-   under tier 1, the
+   each mill. Not built: cisterns under tier 1 and the citadel, the
    inside of the towers above the wall-walk, gates that move.
 10. The radio through the flight controller's receiver: fly with it in the
     game and check throttle, yaw and the arm switch; measure its delay

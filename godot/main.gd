@@ -89,6 +89,9 @@ var hud_info: Label
 ## Lap timing, or null on a map without a course.
 var race: Node
 var key_throttle := 0.0
+## Something else is flying (a film script): the keyboard's sticks are not
+## written every frame.
+var scripted := false
 var fc_error := ""
 var current_fc := FC_BUILTIN
 ## Places to start from: the map's "Spawn" first, then its "Spawn_..." nodes by name.
@@ -328,7 +331,7 @@ func _use_fc(which: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if not drone.has_stick_device():
+	if not drone.has_stick_device() and not scripted:
 		var climb := float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
 		key_throttle = clampf(key_throttle + climb * KEY_THROTTLE_RATE * delta, 0.0, 1.0)
 		drone.set_sticks(

@@ -94,6 +94,8 @@ func build(to: Node3D) -> void:
 	_build_arcade(-173.0, -2.4, [-155.0, -118.0, -72.0, -35.0], "south")
 	_build_arcade(173.0, 120.0, [155.0], "north")
 	_build_ledges()
+	_build_low_canal(1.0, 8.0)
+	_build_low_canal(-1.0, -56.0)
 	_finish()
 
 
@@ -691,6 +693,64 @@ func _build_arcade(from: float, to: float, towers: Array, side: String) -> void:
 			Vector3(CHUTE_X + 2.8, level, face_z + s * 3.2), Vector3(CHUTE_X - 2.8, level, face_z + s * 3.2), Vector3.UP)
 	_fall(PackedVector3Array([Vector3(CHUTE_X, _canal_level(CHUTE_X), face_z - s * 0.5), Vector3(CHUTE_X, _canal_level(CHUTE_X), face_z + s * 1.5),
 			Vector3(CHUTE_X, level, face_z + s * 1.5)]), PackedFloat32Array([3.0, 3.0, 3.0]), Vector3(1.0, 0.0, 0.0), 0.0, Vector3(0.0, 0.3, s))
+
+
+# --- Tier 1's canal ------------------------------------------------------------
+
+## Fresh water for tier 1: a small canal on a stone bench along the foot of
+## tier 2's wall, from the saddle round to bearing `to` (`hand` +1 for the
+## north side, -1 for the south, which stops short of the ramp to gate 2).
+## It is fed by a fall down the saddle's face from the channel on top, and
+## it falls 1 in 200 all the way, so the bench is tallest at the saddle and
+## comes down to hand height at its end, where a basin takes the water and
+## lets the rest go to the street's drain.
+func _build_low_canal(hand: float, to: float) -> void:
+	const CLIFF := 400.15
+	const WIDE := 0.8
+	const KERB := 0.22
+	const END_BED := 0.55
+	var from := hand * (180.0 - rad_to_deg(asin((SADDLE_HALF + 0.3) / (CLIFF + 0.6))))
+	# The foot stair from tier 1 to tier 2 stands on this cliff at bearing
+	# 100: the canal steps out round it.
+	var out := func(bearing: float) -> float:
+		return 3.0 * smoothstep(8.5, 6.0, absf(bearing - 100.0))
+	var bed := func(bearing: float) -> float:
+		return END_BED + FALL * (CLIFF + 0.6) * deg_to_rad(absf(bearing - to))
+	var pieces := maxi(1, ceili(absf(to - from) / 1.2))
+	for k in pieces:
+		var a := lerpf(from, to, float(k) / pieces)
+		var b := lerpf(from, to, float(k + 1) / pieces)
+		var ra: float = CLIFF + float(out.call(a))
+		var rb: float = CLIFF + float(out.call(b))
+		var ya: float = bed.call(a)
+		var yb: float = bed.call(b)
+		# The bench up to the bed, a kerb on the open side and one against
+		# the rock, and the water.
+		for part: Array in [[0.0, KERB + WIDE + KERB, -0.1, 0.0], [0.0, KERB, 0.0, 0.5], [KERB + WIDE, KERB + WIDE + KERB, 0.0, 0.5]]:
+			var r0: float = part[0]
+			var r1: float = part[1]
+			var low_a: float = -0.1 if part[2] < 0.0 else ya
+			var low_b: float = -0.1 if part[2] < 0.0 else yb
+			var top: float = part[3]
+			_solid(_stone, [_on_ring(a, ra + r0, low_a), _on_ring(a, ra + r1, low_a), _on_ring(b, rb + r1, low_b), _on_ring(b, rb + r0, low_b)],
+					[_on_ring(a, ra + r0, ya + top), _on_ring(a, ra + r1, ya + top), _on_ring(b, rb + r1, yb + top), _on_ring(b, rb + r0, yb + top)])
+		_quad(_water, _on_ring(a, ra + KERB, ya + 0.35), _on_ring(a, ra + KERB + WIDE, ya + 0.35), _on_ring(b, rb + KERB + WIDE, yb + 0.35), _on_ring(b, rb + KERB, yb + 0.35), Vector3.UP)
+	# The basin at its end.
+	var end := _on_ring(to, CLIFF + KERB + WIDE * 0.5, 0.0)
+	var along := Vector3(-sin(deg_to_rad(to)), 0.0, -cos(deg_to_rad(to))) * -hand
+	for wall: Array in [[1.0, 1.1, 0.2], [-0.1, 0.0, 0.2]]:
+		_block(_stone, end + along * ((float(wall[0]) + float(wall[1])) * 0.5 + 0.1), along, 0.1, 0.9, END_BED + 0.5)
+	for side: float in [-1.0, 1.0]:
+		_block(_stone, end + along * 0.6 + Vector3(along.z, 0.0, -along.x) * side * 0.8, along, 0.6, 0.1, END_BED + 0.5)
+	_block(_stone, end + along * 0.6, along, 0.5, 0.7, END_BED - 0.2)
+	_quad(_water, end + along * 0.1 + Vector3(0.7, END_BED + 0.3, 0.7), end + along * 0.1 + Vector3(-0.7, END_BED + 0.3, 0.7), end + along * 1.1 + Vector3(-0.7, END_BED + 0.3, -0.7), end + along * 1.1 + Vector3(0.7, END_BED + 0.3, -0.7), Vector3.UP)
+	# The fall that feeds it, down the saddle's face from the channel on top.
+	var head := _on_ring(from, CLIFF + KERB + WIDE * 0.5, float(bed.call(from)) + 0.35)
+	var s := -hand
+	var face_z := s * SADDLE_HALF
+	var top_level := _canal_level(head.x)
+	_fall(PackedVector3Array([Vector3(head.x, top_level, face_z - s * 0.5), Vector3(head.x, top_level, face_z + s * 0.6), Vector3(head.x, head.y, face_z + s * 0.6)]),
+			PackedFloat32Array([1.2, 1.2, 1.2]), Vector3(1.0, 0.0, 0.0), 0.0, Vector3(0.0, 0.3, s))
 
 
 # --- Ledges and glasshouses -------------------------------------------------

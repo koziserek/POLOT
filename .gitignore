@@ -9,3 +9,6 @@ godot/.godotfab/
 
 # Import settings of the photographed surfaces matter (compression, mipmaps).
 !godot/maps/citadel/fancy/*.import
+
+# Rendered films (scripts/film/).
+/promo/

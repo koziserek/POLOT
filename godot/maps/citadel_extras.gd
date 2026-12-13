@@ -293,6 +293,15 @@ func _build_loopholes() -> void:
 ## One tree of `kind` with its foot at `at`, `size` times the usual. Its
 ## trunk is solid.
 func _tree_at(kind: StringName, at: Vector3, size := 1.0) -> void:
+	# The cherry is the costliest tree there is to draw (43,000 triangles):
+	# on tiers 1 to 5 a plain cheap one stands in its place, a birch among
+	# the village houses and a cypress among the gothic ones. Cherries are
+	# kept for the two tiers at the top.
+	if kind == &"cherry" and at.y < 5.0 * STEP - 2.0:
+		kind = &"cypress" if Kits.gothic_at(at) else &"birch"
+	# Nothing is planted in the way of the road up through the city.
+	if on_the_road(at):
+		return
 	var spec: Array = TREES[kind]
 	var models: Array = _kinds[kind]
 	var big: float = rng.randf_range(spec[1], spec[2]) * size
@@ -317,7 +326,41 @@ func _scatter(c: Vector3, soil: float, out: Vector3, along: Vector3, pieces: Arr
 
 ## May a tree stand at `p`: on open ground, off the roads and the race, not
 ## in a square and not before a door.
+## Is `p` on the city's one road, or close enough to be in a cart's way?
+## The road is each tier's main street (10 m wide, right round), the ramp
+## from it up to the next gate, the ground before and behind every gate, and
+## the court inside the main gate.
+func on_the_road(p: Vector3) -> bool:
+	var tier := clampi(roundi(p.y / STEP) + 1, 1, 7)
+	var flat := Vector2(p.x, p.z)
+	var r := flat.length()
+	var bearing := rad_to_deg(atan2(-p.z, p.x))
+	if tier <= 6 and absf(r - (RADIUS[tier] + 29.0)) < 6.0:
+		return true
+	if tier == 1 and p.x > 410.0 and absf(p.z) < 47.0:
+		return true
+	# The gate out of this tier (below) and the gate into the next (above).
+	for k: int in [tier - 1, tier]:
+		if k < 0 or k > 5:
+			continue
+		var gate := _on_ring(GATES[k], RADIUS[k] - 2.0, 0.0)
+		if Vector2(gate.x - p.x, gate.z - p.z).length() < 16.0:
+			return true
+	if tier <= 5:
+		# The ramp against the cliff of the tier above, up to its gate.
+		var gate: float = GATES[tier]
+		var side := signf(gate)
+		var long := 178.0 if tier <= 3 else 142.0
+		var start := gate - side * rad_to_deg((long + 10.0) / (RADIUS[tier] + 5.0))
+		var end := gate + side * rad_to_deg(10.0 / RADIUS[tier])
+		if r < RADIUS[tier] + 12.5 and bearing > minf(start, end) - 0.5 and bearing < maxf(start, end) + 0.5:
+			return true
+	return false
+
+
 func _free_for_tree(p: Vector3, room: float) -> bool:
+	if on_the_road(p):
+		return false
 	if not life.clear_at(p, room, 9.0):
 		return false
 	# A lot something is built on that is not a house (the smithies).
@@ -530,17 +573,17 @@ func _plant_streets() -> void:
 		var radius: float = RADIUS[tier] + 12.5
 		var planted: Array[Vector3] = []
 		while radius < RADIUS[tier - 1] - 6.0:
-			var count := int(TAU * radius / 7.0)
+			var count := int(TAU * radius / 4.2)
 			for i in count:
 				var bearing := 360.0 * (i + 0.5 * (int(radius) % 2)) / count
 				# Groves some 25 m across.
 				var grove := Houses.ihash(int(bearing * radius / 1400.0), int(radius / 24.0), tier * 13 + 3)
-				if grove < 0.15 or rng.randf() < 0.15:
+				if grove < 0.07 or rng.randf() < 0.06:
 					continue
 				var p := _on_ring(bearing + rad_to_deg(rng.randf_range(-1.6, 1.6) / radius), radius + rng.randf_range(-1.6, 1.6), y)
 				var crowded := false
 				for q in planted:
-					crowded = crowded or q.distance_to(p) < 7.0
+					crowded = crowded or q.distance_to(p) < 4.6
 				if crowded or not _free_for_tree(p, 2.4) or not _at_street_side(p):
 					continue
 				planted.append(p)
@@ -553,13 +596,13 @@ func _plant_streets() -> void:
 				var gothic := Kits.gothic_at(p)
 				var kind: StringName
 				if gothic:
-					kind = [&"cypress", &"cypress", &"maple", &"olive", &"cherry"][int(grove * 37.0) % 5]
+					kind = [&"cypress", &"cypress", &"maple", &"maple" if tier <= 5 else &"olive", &"cherry"][int(grove * 37.0) % 5]
 				else:
 					kind = [&"oak", &"birch", &"oak", &"birch", &"cherry"][int(grove * 37.0) % 5]
 				_tree_at(kind, p + Vector3(0.0, 0.22, 0.0))
 				_scatter(p, y + 0.22, out, along, GRASSES, 3, 0.8, 1.2, 0.8, 0.8)
 				_scatter(p, y + 0.22, out, along, FLOWERS, 3, 1.0, 1.5, 0.8, 0.8)
-			radius += 3.0
+			radius += 2.4
 
 
 ## A raised bed of earth on the paving: grass on top, a stone kerb round it.

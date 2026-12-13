@@ -138,8 +138,8 @@ func build(the_map: Node3D, the_houses: RefCounted) -> void:
 					_sewer(work)
 				"sewer_main":
 					_sewer_main(work)
-				"gutters":
-					_gutters(work)
+				"groove":
+					_groove(work)
 			continue
 		if id.begins_with("BRIDGE-"):
 			_bridge(work)
@@ -1105,10 +1105,45 @@ func _inlet(p: Vector3, wide: float, open: bool) -> void:
 		grates.box(p + out * cross * wide + Vector3.UP * 0.03, along * wide, Vector3(0, 0.04, 0), out * 0.05, STEEL)
 
 
-## Tier 1 has gutters but no sewer under them: its inlets are sumps.
-func _gutters(work: Dictionary) -> void:
-	for bearing: float in work["inlets"]:
-		_inlet(Ramparts._p(bearing, work["radius"], work["top"]), 1.0, false)
+## Tier 1 has no covered sewer: an open groove down its main street, cut in
+## the model, 0.2 m deep at the main gate and falling both ways round to the
+## west. Here it gets the water that runs along its bed, and its cover.
+func _groove(work: Dictionary) -> void:
+	var radius: float = work["radius"]
+	var count := roundi(TAU * radius / 4.0)
+	for n in count:
+		var a := 360.0 * n / count - 180.0
+		var b := 360.0 * (n + 1) / count - 180.0
+		var bed_a := -float(work["deep"]) - float(work["fall"]) * radius * deg_to_rad(absf(a)) + 0.05
+		var bed_b := -float(work["deep"]) - float(work["fall"]) * radius * deg_to_rad(absf(b)) + 0.05
+		var from := Ramparts._p(a, radius, bed_a)
+		var to := Ramparts._p(b, radius, bed_b)
+		var run := to - from
+		var across := Vector3(run.x, 0.0, run.z).normalized().cross(Vector3.UP)
+		grates.box((from + to) * 0.5, run * 1.02, run.normalized().cross(across) * 0.06, across * (float(work["wide"]) - 0.06), WATER)
+	# Its cover: stone tiles a metre long laid over it all the way, each
+	# with three holes to let the street's water through. Solid: nothing
+	# falls in. Under the saddle it is roofed by the rock and has none.
+	var tiles := roundi(TAU * radius)
+	var half_wide: float = float(work["wide"]) * 0.5 + 0.2
+	var covers := {}
+	for n in tiles:
+		var a := 360.0 * (n + 0.04) / tiles - 180.0
+		var b := 360.0 * (n + 0.96) / tiles - 180.0
+		var mid := (a + b) * 0.5
+		if absf(mid) > 173.5:
+			continue
+		var sector := floori((mid + 180.0) / 15.0)
+		if not covers.has(sector):
+			covers[sector] = _begin()
+		Ramparts._solid(covers[sector], [Ramparts._p(a, radius - half_wide, -0.02), Ramparts._p(a, radius + half_wide, -0.02), Ramparts._p(b, radius + half_wide, -0.02), Ramparts._p(b, radius - half_wide, -0.02)],
+				[Ramparts._p(a, radius - half_wide, 0.06), Ramparts._p(a, radius + half_wide, 0.06), Ramparts._p(b, radius + half_wide, 0.06), Ramparts._p(b, radius - half_wide, 0.06)])
+		var out := Ramparts._p(mid, 1.0, 0.0)
+		var along := Vector3.UP.cross(out)
+		for hole in 3:
+			grates.cyl(Ramparts._p(mid, radius, 0.062) + along * (hole - 1) * 0.3, along * 0.13, Vector3(0, 0.01, 0), out * 0.32, DARK)
+	for sector: int in covers:
+		_add(covers[sector], "T1-GROOVE_tiles_%d" % sector, _grey, true)
 
 
 ## The sewer itself is cut in the model's rock (see the generator): a ring
@@ -1149,6 +1184,8 @@ func _sewer(work: Dictionary) -> void:
 			var a: Vector3 = points[k]
 			var b: Vector3 = points[k + 1]
 			var run := b - a
+			if run.length() < 0.1:
+				continue
 			grates.box((a + b) * 0.5, run, run.normalized().cross(across) * 0.06, across * 0.9, WATER)
 
 
@@ -1156,12 +1193,14 @@ func _sewer(work: Dictionary) -> void:
 ## cavern: its water, the fall from its mouth, and the pool it ends in.
 func _sewer_main(work: Dictionary) -> void:
 	var from := Vector3(-float(work["from_radius"]), float(work["from_floor"]) + 0.04, 0.0)
-	var to := Vector3(-float(work["to_radius"]), float(work["to_floor"]) + 0.04, 0.0)
+	var bend := Vector3(-float(work["to_radius"]), float(work["to_floor"]) + 0.04, 0.0)
+	var to := Vector3(-float(work["end_radius"]), float(work["end_floor"]) + 0.04, 0.0)
 	var pieces := 12
 	for k in pieces:
-		var a := from.lerp(to, float(k) / pieces)
-		var b := from.lerp(to, float(k + 1) / pieces)
+		var a := from.lerp(bend, float(k) / pieces)
+		var b := from.lerp(bend, float(k + 1) / pieces)
 		things.box((a + b) * 0.5, b - a, Vector3(0, 0.06, 0), Vector3(0, 0, 0.9), WATER)
+	things.box((bend + to) * 0.5, to - bend, (to - bend).normalized().cross(Vector3.BACK) * 0.06, Vector3(0, 0, 0.9), WATER)
 	var pool: float = float(work["cavern_floor"]) + 1.0
 	var long: float = float(work["cavern_to"]) - float(work["cavern_from"])
 	var middle := Vector3(-(float(work["cavern_to"]) + float(work["cavern_from"])) * 0.5, pool, 0.0)

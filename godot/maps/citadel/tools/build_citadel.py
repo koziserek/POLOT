@@ -212,7 +212,11 @@ CIT_CLEAR, CIT_HW = 9.0, 5.0
 cuts.append(m_prism_xz([(CIT_X0, H[5]), (CIT_X1, H[6]), (CIT_X1, H[6] + CIT_CLEAR), (CIT_X0, H[5] + CIT_CLEAR)],
                        -CIT_HW, CIT_HW))
 # The rock is finished further down, once the squares are placed: the cisterns are cut under them.
-PAVING = Manifold.cylinder(-GROUND_Z, R[0] + 25, R[0] + 25, 160).translate([0, 0, GROUND_Z])   # added below, with its gutters cut
+# Tier 1 stands on a stone floor 10 m thick, with rock below the saddle as far down as the cavern:
+# what is cut in them is below.
+FLOOR_DEEP, UNDER_SADDLE = 10.0, 62.0
+PAVING = (Manifold.cylinder(FLOOR_DEEP, R[0] + 25, R[0] + 25, 160).translate([0, 0, -FLOOR_DEEP])
+          + m_box(-900, -120, -SADDLE_HW, SADDLE_HW, -UNDER_SADDLE, GROUND_Z + 0.01))
 
 item("G7", "Seventh gate: sloping tunnel to the citadel", "tunnel", 7, (CIT_X0, 0, H[5]), (10.0, CIT_RUN, CIT_CLEAR), 0,
      priority=1, node="rock", end=(CIT_X1, 0, H[6]),
@@ -244,6 +248,15 @@ item("WALL1", "Outer wall", "wall", 1, (0, 0, 0), (2 * R[0], 2 * R[0], WALL1_H),
            "stand-in that the map hides: the wall itself is built when the map loads, hollow, to the same plan. See 'The outer wall' "
            "and the items GALLERIES, WALL-WALK, WALL-TOWERS and GATE-TOWERS.")
 ramparts = dict(status="dressed", node="Ramparts (citadel_ramparts.gd)")
+item("WALL-TROUGH", "Water trough of the lowest gallery", "water", 1, (0, 0, 10 + 1.5), (2 * R[0], 2 * R[0], 0.6), 0, priority=2, **ramparts,
+     notes="Fresh water for the wall: a stone trough at hand height on the sills of the lowest gallery's arcade, all the way round. "
+           "It is filled afresh from a tank at every tower and falls 1 in 200 from there to the next, from 1.55 m over the floor to "
+           "about 0.95 m. The risers that fill the tanks are not modelled.")
+item("BARBICAN", "Barbican before the main gate", "military", 1, (R[0] + 20, 0, 0), (43, 30, 21), 0, priority=1, **ramparts,
+     notes="The only way in to the main gate: a walled and roofed passage 36 m long, 10 m wide and 9 m high inside, standing out from "
+           "the wall between the gate's towers. A wall-walk at 11 m on its roof with parapets on corbels, three holes in the roof to "
+           "drop things through, and at its outer end a gatehouse with a portcullis between two round towers 13 m across. The "
+           "gate's own arch is walled up above the passage's roof.")
 item("GALLERIES", "Galleries in the outer wall", "military", 1, (0, 0, 10), (2 * R[0], 2 * R[0], 18), 0, priority=1, **ramparts,
      notes="Three roofed corridors one over the other, floors at 10, 16 and 22 m, each 5.4 m wide and 4.8 m high, from the main gate "
            "round to the saddle on both sides. A slit for an archer through 3 m of wall on the field side every 4.5 m; an arcade of "
@@ -463,12 +476,24 @@ for (pid, name, kind, level, bearing, rows, length, height, prio, notes) in PROG
 # by turns. Tier 2's low point is in the west, where the saddle joins: from there a main runs on
 # inside the saddle's rock, under tier 1 and the outer wall, to a cavern beyond the wall.
 # In the street a gutter falls 1 in 200 to an inlet every 48 m: a barred grating over a shaft down
-# to the sewer. Tier 1's floor is not rock, so it has gutters only.
+# to the sewer.
+# Tier 1 is simpler: one open groove down the middle of its main street, 0.2 m deep at the main gate
+# and falling 1 in 200 both ways round to the west, where it runs in under the saddle. Tier 2's
+# sewer comes down to it there, and from there the main runs on inside the rock, under the line of
+# the outer wall, to a cavern below the saddle.
 SEWER_W, SEWER_H, SEWER_DEPTH = 3.4, 3.4, 14.0        # width and height of a sewer, and its floor below the street at its high point
 SEWER_FALL, GUTTER_FALL = 0.01, 0.005
 INLET_EVERY, SHAFT_W = 48.0, 1.4
 GUTTER_W, GUTTER_DEEP = 0.5, 0.08                     # a gutter's width, and its depth at its high end
-CAVERN_X, CAVERN_Z = (-690.0, -520.0), 2.0            # the cavern's ends along the saddle, and its floor
+CAVERN_X, CAVERN_Z = (-690.0, -520.0), -52.0          # the cavern's ends along the saddle, and its floor: all of it is below the plain
+GROOVE_W, GROOVE_DEEP = 0.6, 0.2                      # tier 1's groove: its width, and its depth at its high point
+GROOVE_R = R[1] + 29.0
+
+def groove_bed(b):
+    """Bed of tier 1's groove at bearing b: it falls both ways from the main gate (bearing 0)."""
+    return -GROOVE_DEEP - GUTTER_FALL * GROOVE_R * rad(abs((b + 180.0) % 360.0 - 180.0))
+OUTFLOW_Z = groove_bed(180.0)
+low_cuts = []                                         # cut from tier 1's floor and from the rock above it alike
 SQUARES = [(lv_, b_, ln_) for (_p, _n, kd_, lv_, b_, _r, ln_, ht_, _pr, _nt) in PROGRAMME if ht_ == 0 and kd_ == "square"]
 
 def _ring_pts(r0, r1, b, z0, z1):
@@ -514,22 +539,38 @@ for lv in range(3, 8):                                 # from each low point dow
                        (turn_r, z_turn + lift), (hi["radius"], z_top + lift)], -SEWER_W / 2, SEWER_W / 2)
     cuts.append(link.rotate([0, 0, b]))
     hi["link"] = dict(bearing=b, turn=float(turn_r), turn_floor=float(z_turn), to_radius=lo["radius"], to_floor=float(z_end))
-# The main from tier 2's low point west through the saddle, and the cavern it empties into.
+# Tier 1's groove.
+for k in range(120):
+    b0, b1 = 3.0 * k - 180.0 - 0.02, 3.0 * (k + 1) - 180.0 + 0.02
+    pts = []
+    for b in (b0, b1):
+        pts += _ring_pts(GROOVE_R - GROOVE_W / 2, GROOVE_R + GROOVE_W / 2, b, groove_bed(b), 0.3)
+    low_cuts.append(Manifold.hull_points(pts))
+# Tier 2's sewer comes down from its low point to the groove's end.
 _s2 = SEWERS[2]
-MAIN_FROM, MAIN_TO = _s2["radius"], -CAVERN_X[1] + 45.0
-MAIN_Z0 = sewer_floor(_s2, 180.0)
+_z2 = sewer_floor(_s2, 180.0)
+_lift = SEWER_H / math.cos(math.atan2(_z2 - OUTFLOW_Z, GROOVE_R - _s2["radius"]))
+low_cuts.append(m_prism_xz([(_s2["radius"] - 0.5, _z2), (GROOVE_R + 0.5, OUTFLOW_Z), (GROOVE_R + 0.5, OUTFLOW_Z + SEWER_H),
+                            (_s2["radius"] - 0.5, _z2 + _lift)], -SEWER_W / 2, SEWER_W / 2).rotate([0, 0, 180.0]))
+_s2["link"] = dict(bearing=180.0, turn=float(GROOVE_R), turn_floor=float(OUTFLOW_Z), to_radius=float(GROOVE_R), to_floor=float(OUTFLOW_Z))
+# The main from the outflow west under the saddle, and the cavern it empties into.
+# It falls 1 in 100 as far as the line of the cavern, then drops into it.
+MAIN_FROM, MAIN_TO = GROOVE_R, -CAVERN_X[1] + 20.0
+MAIN_Z0 = OUTFLOW_Z
 MAIN_Z1 = MAIN_Z0 - SEWER_FALL * (MAIN_TO - MAIN_FROM)
-cuts.append(m_prism_xz([(MAIN_FROM - 0.5, MAIN_Z0), (MAIN_TO, MAIN_Z1), (MAIN_TO, MAIN_Z1 + SEWER_H), (MAIN_FROM - 0.5, MAIN_Z0 + SEWER_H)],
-                       -SEWER_W / 2, SEWER_W / 2).rotate([0, 0, 180.0]))
+MAIN_END, MAIN_END_Z = MAIN_TO + 40.0, CAVERN_Z + 26.0
+_drop_lift = SEWER_H / math.cos(math.atan2(MAIN_Z1 - MAIN_END_Z, MAIN_END - MAIN_TO))
+low_cuts.append(m_prism_xz([(MAIN_FROM - 0.5, MAIN_Z0), (MAIN_TO, MAIN_Z1), (MAIN_END, MAIN_END_Z), (MAIN_END, MAIN_END_Z + _drop_lift),
+                            (MAIN_TO, MAIN_Z1 + _drop_lift), (MAIN_FROM - 0.5, MAIN_Z0 + SEWER_H)],
+                           -SEWER_W / 2, SEWER_W / 2).rotate([0, 0, 180.0]))
 _cav_len = CAVERN_X[1] - CAVERN_X[0]
 cavern = Manifold.batch_boolean(
-    [Manifold.sphere(1.0, 48).scale([_cav_len * 0.36, 24.0, 23.0]).translate([CAVERN_X[0] + _cav_len * f, dy, 21.0 + dz])
+    [Manifold.sphere(1.0, 48).scale([_cav_len * 0.36, 24.0, 23.0]).translate([CAVERN_X[0] + _cav_len * f, dy, CAVERN_Z + 19.0 + dz])
      for (f, dy, dz) in ((0.30, 3.0, 0.0), (0.52, -4.0, 4.0), (0.72, 2.0, -2.0))], OpType.Add)
 cavern = cavern ^ m_box(CAVERN_X[0] - 20, CAVERN_X[1] + 20, -30.0, 30.0, CAVERN_Z, 80.0)
-cuts.append(cavern)
+low_cuts.append(cavern)
 # Street gutters and inlets.
-paving_cuts = []
-for lv in range(1, 7):
+for lv in range(2, 7):
     rs = R[lv] + 29.0
     top = H[lv - 1]
     count = int(2 * math.pi * rs / INLET_EVERY)
@@ -539,13 +580,10 @@ for lv in range(1, 7):
         b_in = step * k
         if not street_free(lv, b_in):
             continue
-        if lv >= 2:
-            sw = SEWERS[lv]
-            z_roof = sewer_floor(sw, b_in) + SEWER_H
-            cuts.append(m_polar_box(rs, b_in, z_roof - 0.3, SHAFT_W, SHAFT_W, top + 0.3 - (z_roof - 0.3)))
-            sw["inlets"].append(round(b_in, 3))
-        else:
-            SEWERS.setdefault(1, dict(radius=float(rs), top=float(top), inlets=[]))["inlets"].append(round(b_in, 3))
+        sw = SEWERS[lv]
+        z_roof = sewer_floor(sw, b_in) + SEWER_H
+        cuts.append(m_polar_box(rs, b_in, z_roof - 0.3, SHAFT_W, SHAFT_W, top + 0.3 - (z_roof - 0.3)))
+        sw["inlets"].append(round(b_in, 3))
         for side in (-1, 1):
             parts = 4
             for q in range(parts):
@@ -557,31 +595,36 @@ for lv in range(1, 7):
                 for (b, d) in ((b0, d0), (b1, d1)):
                     bed = top - GUTTER_DEEP - GUTTER_FALL * (half_m - d)
                     pts += _ring_pts(rs - GUTTER_W / 2, rs + GUTTER_W / 2, b, bed, top + 0.3)
-                (cuts if lv >= 2 else paving_cuts).append(Manifold.hull_points(pts))
+                cuts.append(Manifold.hull_points(pts))
 
-rock = rock - Manifold.batch_boolean(cuts, OpType.Add)
+_low = Manifold.batch_boolean(low_cuts, OpType.Add)
+rock = rock - Manifold.batch_boolean(cuts, OpType.Add) - _low
 add_m("rock", rock)
-add_m("paving", PAVING - Manifold.batch_boolean(paving_cuts, OpType.Add) if paving_cuts else PAVING)
+add_m("paving", PAVING - _low)
+item("T1-GROOVE", "Drain groove, tier 1", "civic", 1, (*polar(GROOVE_R, 0.0), -GROOVE_DEEP), (0, GROOVE_W, -OUTFLOW_Z), 90, priority=2, node="paving",
+     end=(*polar(GROOVE_R, 180.0), OUTFLOW_Z),
+     notes=f"Tier 1 has no covered sewer: an open groove {GROOVE_W:.1f} m wide down the middle of the main street, cut in the stone floor, "
+           f"{GROOVE_DEEP:.1f} m deep at the main gate and falling 1 in 200 both ways round the tier to {-OUTFLOW_Z:.1f} m deep in the west, "
+           "where it runs in under the saddle to the outflow. The overflow of the fresh-water canal (T1-CANAL) flushes it.")
 for lv, sw in SEWERS.items():
-    if lv == 1:
-        continue
     drop = SEWER_FALL * math.pi * sw["radius"]
     item(f"T{lv}-SEWER", f"Sewer, tier {lv}", "civic", lv, (*polar(sw["radius"], sw["high"]), sw["top"] - SEWER_DEPTH), (0, SEWER_W, SEWER_H), 90,
          priority=2, node="rock", end=(*polar(sw["radius"], sw["low"]), sw["top"] - SEWER_DEPTH - drop),
          notes=f"A covered sewer {SEWER_W:.1f} m wide and {SEWER_H:.1f} m high cut in the rock right round the tier, radius {sw['radius']:.0f} m. "
                f"It falls 1 in 100 both ways from its high point at bearing {sw['high']:.0f}, {SEWER_DEPTH:.0f} m under the "
                + ("main street" if lv < 7 else "citadel court") + f", to its low point at bearing {sw['low']:.0f}, {drop:.1f} m lower. "
-               + (f"From there a chute and a short run take it down to the high point of tier {lv - 1}'s. " if sw["link"] else
-                  "From there the main runs on west inside the saddle to the cavern (SEWER-MAIN). ")
+               + (f"From there a chute and a short run take it down to the high point of tier {lv - 1}'s. " if lv > 2 else
+                  "From there a chute takes it down inside the saddle to the end of tier 1's groove, at the outflow. ")
                + (f"{len(sw['inlets'])} barred inlets in the street drop into it. " if sw["inlets"] else "No inlets from the court are modelled. ")
                + "It opens nowhere else: no wall or cliff is pierced.")
 item("SEWER-MAIN", "Sewer main under the saddle", "civic", 0, (-MAIN_FROM, 0, MAIN_Z0), (MAIN_TO - MAIN_FROM, SEWER_W, SEWER_H), 0, priority=2, node="rock",
      end=(-MAIN_TO, 0, MAIN_Z1),
-     notes=f"From tier 2's low point west inside the saddle's rock, under tier 1 and past the line of the outer wall, falling 1 in 100 "
-           f"over {MAIN_TO - MAIN_FROM:.0f} m to the cavern.")
+     notes=f"From the outflow at tier 1's level, where the groove and tier 2's sewer meet under the saddle, west inside the rock and "
+           f"past the line of the outer wall, falling 1 in 100 over {MAIN_TO - MAIN_FROM:.0f} m to the cavern.")
 item("SEWER-CAVERN", "Cavern under the saddle", "civic", 0, ((CAVERN_X[0] + CAVERN_X[1]) / 2, 0, CAVERN_Z), (_cav_len, 48, 44), 0, priority=2,
-     node="rock", notes=f"Where the city's waste water ends: a cavern about {_cav_len:.0f} m long, 48 m wide and 44 m high in the rock of the "
-                        "saddle, outside the outer wall. The main comes in high on its east end and falls to a pool. Nothing leads out of it.")
+     node="rock", notes=f"Where the city's waste water ends: a cavern about {_cav_len:.0f} m long, 48 m wide and 44 m high in the rock under "
+                        "the saddle, outside the outer wall, all of it below the level of the plain. The main drops into its east end "
+                        "and falls to a pool. Nothing leads out of it.")
 
 fountain_no = {}
 for (level, bearing, *frow) in FOUNTAINS:
@@ -804,6 +847,12 @@ LEDGE_DEPTH = 3.0
 ledge_n = sum(len(np.arange(f + 9.0, SADDLE_Z - 5.0, 8.0)) for (_, _, f) in LEDGES)
 ledge_m2 = sum((x1 - x0) * LEDGE_DEPTH * len(np.arange(f + 9.0, SADDLE_Z - 5.0, 8.0)) for (x0, x1, f) in LEDGES)
 dressed = dict(status="dressed", node="Waterworks (citadel_water.gd)")
+item("T1-CANAL", "Canal along the foot of tier 2's wall", "water", 1, (*polar(R[1] + 0.8, 174.0), 6.4), (1.3, 0, 6.4), 0, priority=2, **dressed,
+     end=(*polar(R[1] + 0.8, 8.0), 0.9),
+     notes="Fresh water for tier 1: a channel 0.8 m wide on a stone bench against the cliff under tier 2's wall, fed on each side of the "
+           "saddle by a fall down its face from the channel on top. It falls 1 in 200 all the way, so the bench is over 6 m high at the "
+           "saddle and comes down to hand height at its end: at bearing 8 on the north side, and at bearing -56 on the south, short of "
+           "the ramp to gate 2. A basin takes the water there; what is left over goes to the street's groove.")
 item("W-FALL", "Waterfall on the mountain", "water", 0, (-1128, 0, 567), (370, 13, 415), 0, priority=1, end=(FACE_X, 0, SADDLE_Z), **dressed,
      notes="A stream from high on the east flank: down the steep upper face, a pool on the shelf at 300 m, then the last 150 m "
            "to the saddle. 4 m wide at the top, 13 m at the foot.")
@@ -1584,11 +1633,11 @@ if DESIGN:
         dict(a="Gradient", b="Ramps are 20 to 25%",
              c="Too steep for loaded carts (about 10% is the limit). Goods must go up by pack animal, porter or hoist, which is why the carters' yard and granaries are on tier 1."),
         dict(a="Waste", b="Sewers under tiers 2 to 7, none under tier 1",
-             c="Each main street has a gutter falling 1 in 200 to a barred inlet every 48 m. On tiers 2 to 6 the inlets drop "
-               "into a covered sewer in the rock under the street, falling 1 in 100 round to a low point; the citadel has one "
-               "under its court. Each falls to the next, and tier 2's runs on inside the saddle to a cavern outside the outer "
-               "wall. No wall or cliff is pierced. Tier 1 has gutters and gratings but no sewer (its floor is not rock): its "
-               "waste has to be carted. No night-soil depot."),
+             c="On tiers 2 to 6 each main street has a gutter falling 1 in 200 to a barred inlet every 48 m, over a covered "
+               "sewer in the rock that falls 1 in 100 round to a low point; the citadel has one under its court. Each falls to "
+               "the next. Tier 1 has an open groove down its main street instead, falling 1 in 200 to the west; tier 2's sewer "
+               "joins it there, and a main takes everything on under the saddle to a cavern outside the outer wall. No wall or "
+               "cliff is pierced. No night-soil depot."),
         dict(a="Fire", b="Stone city, shared ovens on tier 3, forges kept to the tier-1 wall",
              c="No fire-breaks. The channels on the walls of tiers 3 and 5 put running water above most of the south side."),
     ], [("Need", lambda r: r["a"]), ("Figure", lambda r: r["b"]), ("Verdict", lambda r: r["c"])]))
@@ -1607,6 +1656,8 @@ if DESIGN:
               "- **Main gate**: the lowest gallery opens into the gate passage on both sides; the top gallery and the wall-walk cross "
               "above it.\n"
               "- **Ring walls**: the walls of tiers 2 to 7 keep the model's shape and get the same parapet on corbels.\n")
+    md.append("- **Barbican**: before the main gate a roofed passage 36 m long stands out from the wall, with a walk on its "
+              "roof and a gatehouse between two round towers at its outer end. It is the only way in to the gate.\n")
     md.append("- **Stairs**: past every tower, going away from the gate, flights 2.4 m wide go up through the ceilings on the "
               "field side of the corridor: from the lowest gallery to the middle one and from the top one to the wall-walk in the "
               "first two bays, from the middle to the top in the next two. From the court behind the main gate a stair climbs the "
@@ -1634,6 +1685,9 @@ if DESIGN:
               f"on that wall ({LOW_Z:.1f} m): south round to the keel, and north as far as bearing 120.\n"
               "- **Down to the fountains**: sluice houses and water towers on the channels stand above the fountains and cisterns of the "
               "tier inside the wall and the tier below it. The pipes down from them are not modelled.\n"
+              "- **Tier 1 and the outer wall**: a small canal on a bench along the foot of tier 2's wall brings water round tier 1 "
+              "from falls on the saddle's faces, down to hand height at its ends. In the outer wall a trough at hand height runs "
+              "along the lowest gallery, filled at every tower.\n"
               f"- **Tiers 6 and 7** stand above all of this ({H[5]:.0f} and {H[6]:.0f} m). They keep the pressure main from the header tank "
               f"at {HEADER_Z:.0f} m, the upper cistern and the citadel cistern.\n"
               "- **Farms**: only inside the walls. Planted ledges on the saddle's sunny south face and lean-to glasshouses on ledges "
@@ -1733,15 +1787,14 @@ for it in ITEMS:
     if it["id"].endswith("-CISTERN") and it["tier"] in CISTERNS:
         works[-1]["cistern"] = CISTERNS[it["tier"]]
 for lv, sw in SEWERS.items():
-    if lv == 1:
-        works.append(dict(id="T1-GUTTERS", kind="gutters", tier=1, radius=sw["radius"], top=sw["top"], inlets=sw["inlets"]))
-        continue
     link = sw["link"] or {}
     works.append(dict(id=f"T{lv}-SEWER", kind="sewer", tier=lv, radius=sw["radius"], top=sw["top"], depth=SEWER_DEPTH, fall=SEWER_FALL,
                       high_at=sw["high"], low_at=sw["low"], wide=SEWER_W, high=SEWER_H, inlets=sw["inlets"],
                       link_turn=link.get("turn"), link_turn_floor=link.get("turn_floor"),
                       link_to_radius=link.get("to_radius"), link_to_floor=link.get("to_floor")))
+works.append(dict(id="T1-GROOVE", kind="groove", radius=GROOVE_R, deep=GROOVE_DEEP, fall=GUTTER_FALL, wide=GROOVE_W))
 works.append(dict(id="SEWER-MAIN", kind="sewer_main", from_radius=MAIN_FROM, to_radius=MAIN_TO, from_floor=MAIN_Z0, to_floor=MAIN_Z1,
+                  end_radius=MAIN_END, end_floor=MAIN_END_Z,
                   cavern_from=-CAVERN_X[1], cavern_to=-CAVERN_X[0], cavern_floor=CAVERN_Z))
 for site in WORK_SITES:
     works.append({k: (_gl_dir(v) if isinstance(v, list) else v) for k, v in site.items()})

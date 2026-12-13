@@ -42,6 +42,8 @@ pub struct Snapshot {
     pub armed: bool,
     /// Frozen by `Runtime::set_paused`: nothing moves until it is released.
     pub paused: bool,
+    /// Stepped by hand: drawn exactly as it is, not coasted forward.
+    pub manual: bool,
     pub input: PilotInput,
     /// Simulated time, s.
     pub sim_time: f64,
@@ -57,7 +59,7 @@ impl Snapshot {
     /// The state as it should be drawn at `now`: the snapshot coasted
     /// forward over the fraction of a step since it was taken.
     pub fn state_at(&self, now: Instant) -> State {
-        if self.paused {
+        if self.paused || self.manual {
             return self.state;
         }
         let age = now.saturating_duration_since(self.valid_at).as_secs_f32();
@@ -73,6 +75,10 @@ struct Shared {
     paused: AtomicBool,
     noclip: AtomicBool,
     turtle: AtomicBool,
+    /// Stepped by hand (`Runtime::advance`) rather than by the clock, and
+    /// how many steps are still owed.
+    manual: AtomicBool,
+    owed: std::sync::atomic::AtomicU32,
     /// Steady wind the sim flies in, world frame, m/s.
     wind: Mutex<Vec3>,
     snapshot: Mutex<Snapshot>,
@@ -96,6 +102,8 @@ impl Runtime {
             paused: AtomicBool::new(false),
             noclip: AtomicBool::new(sim.noclip),
             turtle: AtomicBool::new(sim.turtle),
+            manual: AtomicBool::new(false),
+            owed: std::sync::atomic::AtomicU32::new(0),
             wind: Mutex::new(sim.wind),
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
@@ -105,6 +113,7 @@ impl Runtime {
                 height: HEIGHT_REACH,
                 armed: false,
                 paused: false,
+                manual: false,
                 input: PilotInput::default(),
                 sim_time: 0.0,
                 valid_at: Instant::now(),
@@ -139,6 +148,25 @@ impl Runtime {
     /// a reset still takes effect.
     pub fn set_paused(&self, paused: bool) {
         self.shared.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// Take the sim off the clock, or put it back. Off the clock it stands
+    /// still until `advance` says how far to go: for rendering a film
+    /// frame by frame, where a frame may take far longer to draw than the
+    /// time it shows.
+    pub fn set_manual_clock(&self, on: bool) {
+        self.shared.owed.store(0, Ordering::Relaxed);
+        self.shared.manual.store(on, Ordering::Relaxed);
+    }
+
+    /// Off the clock: run `steps` more steps, and wait until they are done
+    /// (or two seconds have gone by, should a flight controller hang).
+    pub fn advance(&self, steps: u32) {
+        self.shared.owed.fetch_add(steps, Ordering::Relaxed);
+        let give_up = Instant::now() + Duration::from_secs(2);
+        while self.shared.owed.load(Ordering::Relaxed) > 0 && Instant::now() < give_up {
+            thread::sleep(Duration::from_micros(50));
+        }
     }
 
     /// Nothing is solid any more, or everything is again (`Sim::noclip`).
@@ -189,6 +217,14 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
     let mut deadline = Instant::now() + period;
 
     while shared.running.load(Ordering::Relaxed) {
+        let manual = shared.manual.load(Ordering::Relaxed);
+        if manual {
+            if shared.owed.load(Ordering::Relaxed) == 0 {
+                thread::sleep(Duration::from_micros(50));
+                continue;
+            }
+            deadline = Instant::now();
+        }
         wait_until(deadline);
         let started = Instant::now();
         let late = started - deadline;
@@ -220,6 +256,10 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
                 snapshot.on_ground = sim.on_ground;
             }
             drop(snapshot);
+            if manual {
+                // Paused as well: the step asked for is not taken.
+                shared.owed.fetch_sub(1, Ordering::Relaxed);
+            }
             deadline += period;
             continue;
         }
@@ -262,6 +302,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             height,
             armed,
             paused: false,
+            manual,
             input,
             sim_time: sim.time,
             // Stamp with the schedule, not the jittery wake-up, so display
@@ -269,6 +310,9 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             valid_at: deadline,
             stats,
         };
+        if manual {
+            shared.owed.fetch_sub(1, Ordering::Relaxed);
+        }
         deadline += period;
     }
 }

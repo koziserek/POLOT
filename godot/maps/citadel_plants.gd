@@ -13,6 +13,8 @@ const WHITE_LEAVES := Color(4.2, 2.5, 10.0)
 ## the gate and the walls clear.
 const CITY_EDGE := 600.0
 var _kept_clear: Array = []
+## Ground where nothing grows at all, not even grass: (x, z) rectangles.
+var _bare: Array[Rect2] = []
 ## Roads and streams are indexed this far from the city each way.
 const INDEXED := 9000.0
 const INDEX_CELL := 128.0
@@ -45,6 +47,8 @@ var _shore := -INF
 
 func grow(map: Node3D) -> void:
 	_kept_clear = map.get_meta("no_trees", [])
+	for bare: Rect2 in map.get_meta("no_cover", []):
+		_bare.append(bare)
 	_map = map
 	_land = map._shaped_land()
 	_houses = map.get("_houses")
@@ -195,6 +199,9 @@ func _cover(x: float, z: float) -> int:
 	if d < 480.0 * 480.0 or Vector2(x, z).distance_squared_to(MOUNTAIN_CENTRE) < MOUNTAIN_FOOT * MOUNTAIN_FOOT:
 		return -1
 	var p := Vector2(x, z)
+	for bare: Rect2 in _bare:
+		if bare.has_point(p):
+			return -1
 	for way in _ways.get(Vector2i((p / INDEX_CELL).floor()), []):
 		if Geometry2D.point_is_inside_triangle(p, way[0], way[1], way[2]):
 			return -1

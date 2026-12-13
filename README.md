@@ -250,7 +250,12 @@ galleries and the wall-walk pass through all of them, the lowest gallery
 opens into the gate passage, and the top one crosses over it. All of it is
 solid as drawn except the corbels, and all of it is there to fly through.
 The inside of the galleries is limewashed so that it is not too dark to
-see. The ring walls of tiers 2 to 7 get the same parapet on corbels in
+see. Before the main gate stands a barbican: a walled and roofed passage
+36 m long, 10 m wide and 9 m high inside, with a wall-walk and parapets on
+its roof, three holes in the roof to drop things through, and at its outer
+end a gatehouse with a raised portcullis between two round towers. The
+gate's own arch is walled up above the passage, so the barbican is the only
+way in at ground level. The ring walls of tiers 2 to 7 get the same parapet on corbels in
 white stone (not solid, as before). Past every tower, going away from the
 gate, flights of stairs 2.4 m wide go up through the ceilings from gallery
 to gallery and out on to the wall-walk, and from the court behind the main
@@ -285,28 +290,46 @@ of the 12 watermills, a well and a cross on a green and fenced garden plots
 in each of the 11 villages, and 70 field barns. Gatehouses, patrol posts,
 barns and the cisterns are solid; the rest is drawn only.
 
-Waste water has its own system, cut into the model's rock by the generator
-like the cisterns, and it pierces no wall and no cliff. Down the middle of
-each main street runs a gutter 0.5 m wide that falls 1 in 200 to an inlet
-every 48 m: steel bars over a shaft 1.4 m square. On tiers 2 to 6 the shaft
-drops into a covered sewer under the street, 3.4 m wide and 3.4 m high, 14 m
-down at its high point so that it passes under the cistern. Each sewer
-falls 1 in 100 both ways round the tier to a low point on the far side; the
-citadel has a smaller one under its court. From each low point a chute and
-a short run lead down to the high point of the sewer below, so the low
-points lie east and west by turns. Tier 2's low point is in the west: from
-there a main runs on inside the saddle's rock, under tier 1 and the line of
-the outer wall, to a cavern 170 m long cut in the saddle outside the wall,
-where it falls into a pool. Nothing leads out of the cavern. The map adds
-the water, a lamp every 30 degrees and the bars. The bars are drawn, not
-solid, so the inlet shafts are the way in for a drone. Tier 1 has gutters
-and barred sumps but no sewer, since its floor is not rock.
+Waste water has its own system, cut into the model by the generator like
+the cisterns, and it pierces no wall and no cliff.
+
+- **Tiers 2 to 6.** Down the middle of each main street runs a gutter 0.5 m
+  wide that falls 1 in 200 to an inlet every 48 m: steel bars over a shaft
+  1.4 m square. The shaft drops into a covered sewer under the street,
+  3.4 m wide and 3.4 m high, 14 m down at its high point so that it passes
+  under the cistern. Each sewer falls 1 in 100 both ways round the tier to a
+  low point on the far side; the citadel has a smaller one under its court.
+  From each low point a chute and a short run lead down to the high point
+  of the sewer below, so the low points lie east and west by turns.
+- **Tier 1** stands on a stone floor 10 m thick (the flat land that used to
+  lie under the city is left out there). It has no covered sewer: an open
+  groove 0.6 m wide runs down the middle of its main street, 0.2 m deep at
+  the main gate and falling 1 in 200 both ways round the tier, which makes
+  it nearly 7 m deep in the west, where it runs in under the saddle. It is
+  covered all the way by stone tiles a metre long, each with three holes;
+  the tiles are solid.
+- **The outflow** is there, at tier 1's level: tier 2's sewer comes down a
+  chute to meet the groove, and a main runs on inside the rock, under the
+  line of the outer wall, falling 1 in 100 and then dropping into a cavern
+  170 m long, 48 m wide and 44 m high. The cavern lies wholly below the
+  plain, under the saddle outside the wall. Nothing leads out of it.
+
+The map adds the water, a lamp every 30 degrees in the sewers and the bars.
+The bars are drawn, not solid, so the inlet shafts are a way in for a drone.
 
 Fresh water falls too: every open channel drops at least 1 in 200 along its
 length. The canal and the leat on the saddle stand on walls that are
 tallest at the basin under the waterfall, the trough on tier 5's wall
 starts on a plinth 2.9 m high, and the arcades on tier 3's wall have their
-tallest piers where the water comes on.
+tallest piers where the water comes on. Tier 1 gets its water from a small
+canal on a stone bench along the foot of tier 2's wall, fed on each side of
+the saddle by a fall down its face: the bench is over 6 m high there and
+comes down to hand height at its ends (bearing 8 on the north side; bearing
+-56 on the south, short of the ramp to gate 2), where a basin takes the
+water. It steps out round the foot stair at bearing 100. In the outer wall
+a stone trough at hand height runs along the sills of the lowest gallery,
+filled from a tank at every tower and falling 1 in 200 from each to the
+next.
 
 The town has three smithies: a farrier's forge near the main gate on the
 north side, an armourer's by the garrison barracks on the south, and a
