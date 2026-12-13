@@ -7,8 +7,9 @@ use std::time::Instant;
 use dronesim_core::glam::{Quat, Vec3};
 use dronesim_core::{DroneParams, FlightController, Sim, World};
 use dronesim_runtime::{
-    spawn_device_reader, BetaflightConfig, BetaflightInProcess, BetaflightInProcessConfig,
-    BetaflightSitl, InputHub, PropSound, Runtime, Snapshot,
+    spawn_device_reader, ArduPilotConfig, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
+    BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Sitl, Runtime,
+    Snapshot,
 };
 use godot::classes::{
     AudioServer, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamPlayer, INode3D,
@@ -408,6 +409,34 @@ impl Drone {
         self.runtime = None;
         let fc = BetaflightSitl::launch(&BetaflightConfig {
             binary: sitl_binary.to_string().into(),
+            workdir: workdir.to_string().into(),
+        });
+        self.start_or_fall_back(fc)
+    }
+
+    /// Fly with real ArduPilot firmware (ArduCopter) running as a separate
+    /// SITL process. `sitl_binary` is the `arducopter` executable, `defaults`
+    /// its stock parameters for a simulated quad, `workdir` where it keeps
+    /// its saved parameters. Returns as `use_betaflight` does.
+    #[func]
+    fn use_ardupilot_sitl(&mut self, sitl_binary: GString, defaults: GString, workdir: GString) -> GString {
+        self.runtime = None;
+        let fc = ArduPilotSitl::launch(&ArduPilotConfig {
+            binary: sitl_binary.to_string().into(),
+            defaults: defaults.to_string().into(),
+            workdir: workdir.to_string().into(),
+        });
+        self.start_or_fall_back(fc)
+    }
+
+    /// Fly with real PX4 firmware running as a separate SITL process.
+    /// `build` is PX4's SITL build directory, `workdir` where it keeps its
+    /// saved parameters and logs. Returns as `use_betaflight` does.
+    #[func]
+    fn use_px4_sitl(&mut self, build: GString, workdir: GString) -> GString {
+        self.runtime = None;
+        let fc = Px4Sitl::launch(&Px4Config {
+            build: build.to_string().into(),
             workdir: workdir.to_string().into(),
         });
         self.start_or_fall_back(fc)

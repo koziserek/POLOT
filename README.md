@@ -267,13 +267,16 @@ Directly: `--track=<id>` (`first_laps`, `sprint`, `flow`, `figure_eight`,
 ## Flight controllers
 
 Choose one on the start screen, press F2 in flight to cycle, or start with
-`-- --map=... --fc=betaflight` / `--fc=betaflight-sitl`.
+`-- --map=... --fc=betaflight`, `betaflight-sitl`, `ardupilot-sitl` or
+`px4-sitl`.
 
 | | What it is | Sensor → motor delay |
 | --- | --- | --- |
 | Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
 | Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics. Deterministic. | none |
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
+| ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
+| PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
 
 Both Betaflight options need a one-off build (git, make, gcc, python3, openssl;
 on NixOS the script fetches them itself):
@@ -294,15 +297,48 @@ fly Betaflight's defaults.
 
 Betaflight needs about six seconds after starting before it will arm.
 
+### ArduPilot and PX4
+
+Each needs its own one-off build, which downloads about 1 GB and takes some
+minutes (on NixOS the scripts fetch their tools themselves):
+
+```sh
+scripts/build-ardupilot.sh    # ArduCopter 4.7.3
+scripts/build-px4.sh          # PX4 1.18.0
+```
+
+dronesim plays the simulator to them: ArduPilot through its JSON interface
+for outside simulators, PX4 through its MAVLink simulator link. Both take
+their clock from the sim, so they run exactly in step with it. They get a
+gyro, accelerometer, compass, barometer and GPS (the map's origin is put near
+Zurich), and the sticks as an ordinary radio's channels.
+
+Both are set up as an FPV quad: acro mode, armed by the arm switch, no
+failsafes that take the sticks away, and rate gains brought down from their
+stock tunes, which shake an airframe this small and strong. ArduPilot's
+settings are written to `dronesim.parm` in its folder under Godot's user data
+(`ardupilot/`) on first run and can be edited there; PX4's are given on every
+start (`PARAMS` in `crates/runtime/src/px4.rs`).
+
+- ArduPilot keeps the motors still for two seconds after arming, and takes
+  about ten seconds after starting before it will arm. Mid-stick throttle is
+  a hover, as ArduPilot has it.
+- PX4 can take up to half a minute after starting before it will arm, while
+  its estimator settles.
+- A ground station on this computer (QGroundControl, Mission Planner) finds
+  either by itself on UDP 14550.
+- A reset carries the quad back to the start with the firmware still running;
+  its position estimate takes a moment to catch up, which acro does not use.
+
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `crates/core` | Flight model (rigid body, motors, drag), collision world and contact response, the `FlightController` trait and the built-in controller. Depends only on `glam` and `parry3d`. |
-| `crates/runtime` | Real-time loop, direct stick input, and the two Betaflight bridges. |
+| `crates/runtime` | Real-time loop, direct stick input, and the bridges to Betaflight, ArduPilot and PX4. |
 | `crates/godot` | GDExtension exposing a `Drone` node. |
 | `godot/` | Godot project: map loading, FPV camera, HUD. Maps are in `godot/maps/`. |
-| `patches/`, `scripts/` | Betaflight patch and build script. |
+| `patches/`, `scripts/` | Betaflight patch, and the build scripts of the three firmwares. |
 
 Coordinates follow Godot everywhere: X right, Y up, -Z forward.
 
@@ -392,6 +428,7 @@ cargo test                                            # flight model
 cargo test -p dronesim-runtime -- --ignored           # everything below
 cargo test -p dronesim-runtime --test virtual_pad -- --ignored   # stick input, needs /dev/uinput
 cargo test -p dronesim-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
+cargo test -p dronesim-runtime --test autopilots -- --ignored    # needs scripts/build-ardupilot.sh, build-px4.sh
 cargo run --release -p dronesim-runtime --example monitor        # loop timing and stick readout
 ```
 
@@ -401,3 +438,5 @@ Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` is a modification
 of Betaflight and is under the same licence. Loading the in-process library
 makes Betaflight part of the running program, so a build of dronesim
 distributed together with it has to be GPL-3.0 compatible.
+ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as separate
+programs that dronesim only talks to.

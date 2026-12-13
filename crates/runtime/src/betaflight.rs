@@ -285,7 +285,7 @@ fn wait_until_booted(child: &mut Child, log: &Path) -> io::Result<()> {
 }
 
 /// Make sure the firmware never outlives us, even if we crash.
-fn die_with_parent(command: &mut Command) {
+pub(crate) fn die_with_parent(command: &mut Command) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;

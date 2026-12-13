@@ -5,9 +5,12 @@
 //! radio / pad --evdev thread--> InputHub --> sim thread (1 kHz) --> Snapshot --> renderer
 //! ```
 
+pub mod ardupilot;
 pub mod betaflight;
 pub mod betaflight_inprocess;
+pub mod frames;
 pub mod input;
+pub mod px4;
 pub mod realtime;
 pub mod sched;
 pub mod sound;
@@ -15,9 +18,11 @@ pub mod sound;
 #[cfg(target_os = "linux")]
 mod evdev_input;
 
+pub use ardupilot::{ArduPilotConfig, ArduPilotSitl};
 pub use betaflight::{BetaflightConfig, BetaflightSitl};
 pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
 pub use input::{InputHub, PilotInput};
+pub use px4::{Px4Config, Px4Sitl};
 pub use realtime::{LoopStats, Runtime, Snapshot};
 pub use sched::Scheduling;
 pub use sound::PropSound;

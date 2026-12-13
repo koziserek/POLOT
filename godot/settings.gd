@@ -9,11 +9,13 @@ const FILE := "user://settings.cfg"
 ## The one airframe there is so far. More would be parameter sets with their
 ## own model.
 const DRONES := {"freestyle5": "5\" freestyle, 6S"}
-const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl"]
+const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl"]
 const CONTROLLER_NAMES := {
 	"builtin": "Built-in (simple, no setup)",
 	"betaflight": "Betaflight, in-process",
 	"betaflight-sitl": "Betaflight SITL (separate process)",
+	"ardupilot-sitl": "ArduPilot SITL (ArduCopter, acro)",
+	"px4-sitl": "PX4 SITL (acro)",
 }
 
 static var from_menu := false

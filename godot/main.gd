@@ -30,7 +30,9 @@ extends Node3D
 ## Flight controllers: the built-in one, real Betaflight in-process, and real
 ## Betaflight as a separate SITL process. Start with `-- --fc=betaflight` or
 ## `-- --fc=betaflight-sitl` to pick one from the start. Both need
-## scripts/build-betaflight.sh to have been run, see the README.
+## scripts/build-betaflight.sh to have been run, see the README. ArduPilot
+## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
+## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 
 const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
@@ -62,7 +64,7 @@ const CHASE_SWING := 6.0
 ## Eye height of the pilot standing at the spawn point, m.
 const GROUND_EYE_HEIGHT := 1.7
 
-enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_COUNT }
+enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_COUNT }
 enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
 const VIEW_NAMES := ["on board", "chase", "from the ground"]
 
@@ -255,6 +257,10 @@ func _ready() -> void:
 		_use_fc(FC_BETAFLIGHT)
 	elif controller == "betaflight-sitl":
 		_use_fc(FC_BETAFLIGHT_SITL)
+	elif controller == "ardupilot-sitl":
+		_use_fc(FC_ARDUPILOT_SITL)
+	elif controller == "px4-sitl":
+		_use_fc(FC_PX4_SITL)
 
 
 func _use_fc(which: int) -> void:
@@ -270,6 +276,15 @@ func _use_fc(which: int) -> void:
 			fc_error = drone.use_betaflight(build.path_join("libbetaflight_inprocess.so"), sitl, workdir)
 		FC_BETAFLIGHT_SITL:
 			fc_error = drone.use_betaflight_sitl(sitl, workdir)
+		FC_ARDUPILOT_SITL:
+			fc_error = drone.use_ardupilot_sitl(build.path_join("arducopter"), build.path_join("arducopter-defaults.parm"),
+					ProjectSettings.globalize_path("user://ardupilot"))
+		FC_PX4_SITL:
+			# PX4 runs from its own build directory, beside ours.
+			var px4 := OS.get_environment("DRONESIM_PX4_DIR")
+			if px4.is_empty():
+				px4 = build.path_join("../px4/build/px4_sitl_default").simplify_path()
+			fc_error = drone.use_px4_sitl(px4, ProjectSettings.globalize_path("user://px4"))
 		_:
 			drone.use_builtin_fc()
 	current_fc = which if fc_error.is_empty() else FC_BUILTIN

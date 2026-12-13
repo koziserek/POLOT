@@ -1,0 +1,427 @@
+//! Flies the quad with real PX4 firmware, running as its SITL build in a
+//! child process.
+//!
+//! PX4 connects to its simulator over TCP (port 4560) and speaks MAVLink:
+//! we send it `HIL_SENSOR` (gyro, accelerometer, compass, barometer),
+//! `HIL_GPS` and the pilot's sticks as `RC_CHANNELS`; it answers with
+//! `HIL_ACTUATOR_CONTROLS`, the motor outputs. PX4 takes its clock from the
+//! time stamped on the sensor messages ("lockstep"), so it runs exactly as
+//! fast as the sim does. See `src/modules/simulation/simulator_mavlink` in
+//! its tree.
+//!
+//! As with Betaflight, a step does not wait for the answer: it uses the
+//! outputs that have arrived since the last one.
+//!
+//! QGroundControl finds the firmware by itself (UDP 14550).
+
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+
+use dronesim_core::{FcInput, FcLinkStats, FlightController};
+
+use crate::betaflight::die_with_parent;
+use crate::frames::{geodetic, magnetometer, ned, pressure_at};
+
+const PORT: u16 = 4560;
+
+const HIL_SENSOR: u32 = 107;
+const HIL_GPS: u32 = 113;
+const RC_CHANNELS: u32 = 65;
+const HIL_ACTUATOR_CONTROLS: u32 = 93;
+
+/// Compass and barometer readings go with every so many of the 1 kHz steps,
+/// the sticks and the GPS likewise.
+const SLOW_SENSORS_EVERY: u64 = 20;
+const RC_EVERY: u64 = 10;
+const GPS_EVERY: u64 = 100;
+/// The firmware's motor outputs are expected at least this often, in steps.
+const OUTPUTS_DUE_WITHIN: u32 = 6;
+
+/// Settings laid over PX4's own for a simulated quad: an FPV quad flown in
+/// acro from the sticks, armed by a switch, with nothing that would take the
+/// sticks away from the pilot. Given to the firmware on every start (its
+/// start-up script takes `PX4_PARAM_<name>` from the environment).
+const PARAMS: &[(&str, &str)] = &[
+    // The sticks come from us as a radio's channels: roll, pitch, throttle,
+    // yaw, the arm switch on 5 and a mode switch on 6 that is acro throughout.
+    ("COM_RC_IN_MODE", "0"),
+    ("RC_CHAN_CNT", "8"),
+    ("RC_MAP_ROLL", "1"),
+    ("RC_MAP_PITCH", "2"),
+    ("RC_MAP_THROTTLE", "3"),
+    ("RC_MAP_YAW", "4"),
+    ("RC_MAP_ARM_SW", "5"),
+    ("RC_MAP_FLTMODE", "6"),
+    ("COM_FLTMODE1", "6"),
+    ("COM_FLTMODE2", "6"),
+    ("COM_FLTMODE3", "6"),
+    ("COM_FLTMODE4", "6"),
+    ("COM_FLTMODE5", "6"),
+    ("COM_FLTMODE6", "6"),
+    ("MAN_ARM_GESTURE", "0"),
+    // Acro as on a racing quad.
+    ("MC_ACRO_R_MAX", "667"),
+    ("MC_ACRO_P_MAX", "667"),
+    ("MC_ACRO_Y_MAX", "667"),
+    ("MC_AIRMODE", "1"),
+    // The throttle stick straight to the motors, not re-centred on a hover.
+    ("MPC_THR_CURVE", "1"),
+    // PX4's stock tune is for a heavier, weaker quad and shakes this one:
+    // the gains brought down and the gyro filter opened up for a 5-inch
+    // racer.
+    ("MC_ROLLRATE_K", "0.5"),
+    ("MC_PITCHRATE_K", "0.5"),
+    ("MC_YAWRATE_K", "0.8"),
+    ("MC_ROLLRATE_I", "0.6"),
+    ("MC_PITCHRATE_I", "0.6"),
+    ("IMU_GYRO_CUTOFF", "80"),
+    // The rate loop at the sim's own rate.
+    ("IMU_GYRO_RATEMAX", "1000"),
+    // Nothing lands, returns or disarms the quad on its own.
+    ("COM_DISARM_PRFLT", "-1"),
+    ("COM_DISARM_LAND", "-1"),
+    ("COM_LOW_BAT_ACT", "0"),
+    ("NAV_DLL_ACT", "0"),
+    ("NAV_RCL_ACT", "0"),
+    ("GF_ACTION", "0"),
+];
+
+pub struct Px4Config {
+    /// PX4's SITL build directory (`build/px4_sitl_default` in its tree, see
+    /// `scripts/build-px4.sh`), holding `bin/px4` and `etc`.
+    pub build: PathBuf,
+    /// Where the firmware keeps its saved parameters and logs.
+    pub workdir: PathBuf,
+}
+
+pub struct Px4Sitl {
+    child: Child,
+    listener: TcpListener,
+    link_to: Option<TcpStream>,
+    /// Bytes received and not yet made sense of.
+    pending: Vec<u8>,
+    /// Last motor signals received, 0..1, in our order (RR, FR, RL, FL).
+    motors: [f32; 4],
+    /// Our own clock for the firmware: sim time starts again on a reset.
+    time: f64,
+    steps: u64,
+    sequence: u8,
+    /// Steps since the firmware last sent motor outputs.
+    since_outputs: u32,
+    link: FcLinkStats,
+}
+
+impl Px4Sitl {
+    pub fn launch(config: &Px4Config) -> io::Result<Self> {
+        let binary = config.build.join("bin/px4");
+        if !binary.is_file() {
+            return Err(io::Error::new(
+                ErrorKind::NotFound,
+                format!("PX4 SITL not found at {} (run scripts/build-px4.sh)", binary.display()),
+            ));
+        }
+        fs::create_dir_all(&config.workdir)?;
+
+        // Listen before starting the firmware, which connects to us: a
+        // second instance fails here.
+        let listener = TcpListener::bind(("127.0.0.1", PORT))?;
+        listener.set_nonblocking(true)?;
+
+        let log = File::create(config.workdir.join("sitl.log"))?;
+        let mut command = Command::new(&binary);
+        command
+            .current_dir(&config.workdir)
+            // No shell on the terminal: it runs as a daemon.
+            .arg("-d")
+            .arg(config.build.join("etc"))
+            .args(["-s", "etc/init.d-posix/rcS"])
+            .arg("-w")
+            .arg(&config.workdir)
+            .env("PX4_SIM_MODEL", "none_iris")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        for (name, value) in PARAMS {
+            command.env(format!("PX4_PARAM_{name}"), value);
+        }
+        die_with_parent(&mut command);
+        let child = command.spawn()?;
+
+        Ok(Self {
+            child,
+            listener,
+            link_to: None,
+            pending: Vec::with_capacity(4096),
+            motors: [0.0; 4],
+            time: 1.0,
+            steps: 0,
+            sequence: 0,
+            since_outputs: 0,
+            link: FcLinkStats::default(),
+        })
+    }
+
+    fn connect(&mut self) {
+        if let Ok((stream, _)) = self.listener.accept() {
+            let _ = stream.set_nodelay(true);
+            let _ = stream.set_nonblocking(true);
+            self.link_to = Some(stream);
+            self.pending.clear();
+        }
+    }
+
+    /// Read what the firmware has sent; true if there were motor outputs.
+    fn receive_motors(&mut self) -> bool {
+        let Some(stream) = self.link_to.as_mut() else {
+            return false;
+        };
+        let mut buf = [0u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => {
+                    // The firmware has gone.
+                    self.link_to = None;
+                    self.motors = [0.0; 4];
+                    return false;
+                }
+                Ok(n) => self.pending.extend_from_slice(&buf[..n]),
+                Err(_) => break,
+            }
+        }
+        let mut got = false;
+        let mut at = 0;
+        while let Some((id, payload, next)) = next_frame(&self.pending, at) {
+            if id == HIL_ACTUATOR_CONTROLS && payload.len() >= 16 + 4 * 4 {
+                // PX4's quad X: motor 1 front right, 2 rear left, 3 front
+                // left, 4 rear right. Ours: rear right, front right, rear
+                // left, front left. The propellers turn the same way.
+                let control = |i: usize| {
+                    let b = &payload[16 + i * 4..20 + i * 4];
+                    f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                };
+                for (motor, output) in self.motors.iter_mut().zip([3, 0, 1, 2]) {
+                    let signal = control(output);
+                    *motor = if signal.is_finite() { signal.clamp(0.0, 1.0) } else { 0.0 };
+                }
+                got = true;
+            }
+            at = next;
+        }
+        self.pending.drain(..at);
+        got
+    }
+
+    fn send(&mut self, id: u32, extra: u8, payload: &[u8]) {
+        let frame = frame(self.sequence, id, extra, payload);
+        self.sequence = self.sequence.wrapping_add(1);
+        if let Some(stream) = self.link_to.as_mut() {
+            // A full buffer means the firmware is not keeping up: the
+            // message is dropped, and the next one carries the time on.
+            let _ = stream.write(&frame);
+        }
+    }
+
+    fn send_sensors(&mut self, input: &FcInput) {
+        let s = input.state;
+        let time_us = (self.time * 1e6) as u64;
+        let (latitude, longitude, altitude) = geodetic(s.position);
+
+        let slow = self.steps.is_multiple_of(SLOW_SENSORS_EVERY);
+        let mut p = Vec::with_capacity(65);
+        p.extend_from_slice(&time_us.to_le_bytes());
+        let mag = magnetometer(s.rotation);
+        let values = [ned(input.imu.accel), ned(input.imu.gyro), mag];
+        for value in values.iter().flatten() {
+            p.extend_from_slice(&value.to_le_bytes());
+        }
+        // Pressure in hectopascal, none across a pitot tube, the height the
+        // pressure stands for, and the air's temperature.
+        for value in [(pressure_at(altitude) / 100.0) as f32, 0.0, altitude as f32, 25.0] {
+            p.extend_from_slice(&value.to_le_bytes());
+        }
+        // Which of them are fresh: accelerometer and gyro always, compass
+        // and barometer (pressure, its height, temperature) now and then.
+        let fresh: u32 = if slow { 0b1_1011_1111_1111 } else { 0b11_1111 };
+        p.extend_from_slice(&fresh.to_le_bytes());
+        p.push(0);
+        self.send(HIL_SENSOR, 108, &p);
+
+        if self.steps.is_multiple_of(GPS_EVERY) {
+            let v = ned(s.velocity);
+            let cm = |x: f32| (x * 100.0).round().clamp(-32000.0, 32000.0) as i16;
+            let ground = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            let course = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0);
+            let mut p = Vec::with_capacity(39);
+            p.extend_from_slice(&time_us.to_le_bytes());
+            p.extend_from_slice(&((latitude * 1e7).round() as i32).to_le_bytes());
+            p.extend_from_slice(&((longitude * 1e7).round() as i32).to_le_bytes());
+            p.extend_from_slice(&((altitude * 1e3).round() as i32).to_le_bytes());
+            // Accuracy across and up, cm.
+            p.extend_from_slice(&30u16.to_le_bytes());
+            p.extend_from_slice(&40u16.to_le_bytes());
+            p.extend_from_slice(&((ground * 100.0).round().min(65000.0) as u16).to_le_bytes());
+            for value in v {
+                p.extend_from_slice(&cm(value).to_le_bytes());
+            }
+            p.extend_from_slice(&((course * 100.0).round() as u16).to_le_bytes());
+            // A 3D fix on 12 satellites.
+            p.extend_from_slice(&[3, 12, 0]);
+            p.extend_from_slice(&0u16.to_le_bytes());
+            self.send(HIL_GPS, 124, &p);
+        }
+
+        if self.steps.is_multiple_of(RC_EVERY) {
+            let mut p = Vec::with_capacity(42);
+            p.extend_from_slice(&((time_us / 1000) as u32).to_le_bytes());
+            let channels = rc_channels(input);
+            for i in 0..18 {
+                let value = channels.get(i).copied().unwrap_or(u16::MAX);
+                p.extend_from_slice(&value.to_le_bytes());
+            }
+            p.extend_from_slice(&[channels.len() as u8, 200]);
+            self.send(RC_CHANNELS, 118, &p);
+        }
+    }
+}
+
+impl FlightController for Px4Sitl {
+    fn step(&mut self, input: &FcInput) -> [f32; 4] {
+        self.time += input.dt as f64;
+        self.steps += 1;
+        if self.link_to.is_none() {
+            self.connect();
+        }
+        // PX4 puts out its motor signals every few of our steps (250 times
+        // a second): a step counts as missed only when they are overdue.
+        self.link.steps += 1;
+        if self.receive_motors() {
+            self.since_outputs = 0;
+        } else {
+            self.since_outputs += 1;
+            if self.since_outputs > OUTPUTS_DUE_WITHIN {
+                self.link.missed += 1;
+            }
+        }
+        self.send_sensors(input);
+        self.motors
+    }
+
+    fn reset(&mut self) {
+        // The firmware carries on, as if the quad were carried back to the
+        // start: the arm switch going low disarms it.
+    }
+
+    fn name(&self) -> &str {
+        "PX4 SITL"
+    }
+
+    fn take_link_stats(&mut self) -> Option<FcLinkStats> {
+        Some(std::mem::take(&mut self.link))
+    }
+}
+
+impl Drop for Px4Sitl {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// RC channels in microseconds: roll, pitch, throttle, yaw, the arm switch,
+/// and a mode switch left in the middle.
+fn rc_channels(input: &FcInput) -> [u16; 8] {
+    let c = input.controls;
+    let stick = |v: f32| (1500.0 + 500.0 * v.clamp(-1.0, 1.0)).round() as u16;
+    let mut channels = [1500u16; 8];
+    channels[0] = stick(c.roll);
+    channels[1] = stick(c.pitch);
+    channels[2] = (1000.0 + 1000.0 * c.throttle.clamp(0.0, 1.0)).round() as u16;
+    channels[3] = stick(c.yaw);
+    channels[4] = if c.armed { 2000 } else { 1000 };
+    channels
+}
+
+/// MAVLink's checksum (CRC-16/MCRF4XX), carried on from `crc`.
+fn checksum(data: &[u8], mut crc: u16) -> u16 {
+    for &byte in data {
+        let mut tmp = byte ^ (crc & 0xFF) as u8;
+        tmp ^= tmp << 4;
+        crc = (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4);
+    }
+    crc
+}
+
+/// One MAVLink 2 frame from system 1, component 51 (a simulator's).
+fn frame(sequence: u8, id: u32, extra: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + payload.len());
+    out.extend_from_slice(&[0xFD, payload.len() as u8, 0, 0, sequence, 1, 51]);
+    out.extend_from_slice(&id.to_le_bytes()[..3]);
+    out.extend_from_slice(payload);
+    let crc = checksum(&[extra], checksum(&out[1..], 0xFFFF));
+    out.extend_from_slice(&crc.to_le_bytes());
+    out
+}
+
+/// The next whole MAVLink frame (of either version) in `data` from `at`:
+/// its message, its payload, and where the one after it starts. `None` when
+/// what is left is not a whole frame yet.
+fn next_frame(data: &[u8], mut at: usize) -> Option<(u32, &[u8], usize)> {
+    loop {
+        // Anything that is not the start of a frame is skipped.
+        while at < data.len() && data[at] != 0xFD && data[at] != 0xFE {
+            at += 1;
+        }
+        let rest = &data[at..];
+        if rest.len() < 8 {
+            return None;
+        }
+        let length = rest[1] as usize;
+        let (header, id, signed) = if rest[0] == 0xFD {
+            if rest.len() < 10 {
+                return None;
+            }
+            let id = u32::from_le_bytes([rest[7], rest[8], rest[9], 0]);
+            (10, id, rest[2] & 1 != 0)
+        } else {
+            (6, rest[5] as u32, false)
+        };
+        let whole = header + length + 2 + if signed { 13 } else { 0 };
+        if rest.len() < whole {
+            return None;
+        }
+        return Some((id, &rest[header..header + length], at + whole));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_reads_back() {
+        let payload = [7u8; 81];
+        let sent = frame(3, HIL_ACTUATOR_CONTROLS, 47, &payload);
+        let mut stream = vec![0x00, 0x11];
+        stream.extend_from_slice(&sent);
+        let (id, got, next) = next_frame(&stream, 0).expect("a whole frame");
+        assert_eq!(id, HIL_ACTUATOR_CONTROLS);
+        assert_eq!(got, &payload);
+        assert_eq!(next, stream.len());
+        // Half a frame is left for later.
+        assert!(next_frame(&stream[..stream.len() - 3], 0).is_none());
+    }
+
+    #[test]
+    fn the_checksum_is_mavlinks() {
+        // A heartbeat (MAVLink 1, sequence 0, system 1, component 1) and
+        // its checksum with the message's seed of 50, as worked out by the
+        // reference routine that also gives the published seeds of the
+        // messages used here.
+        let body = [9u8, 0, 1, 1, 0, 0, 0, 0, 0, 2, 3, 81, 4, 3];
+        let crc = checksum(&[50], checksum(&body, 0xFFFF));
+        assert_eq!(crc.to_le_bytes(), [0x7D, 0xDD]);
+    }
+}
