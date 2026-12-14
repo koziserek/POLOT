@@ -3,6 +3,10 @@ extends "film_base.gd"
 ## mountain spur and of its medieval engineering.
 ##
 ##     scripts/film/render.sh scripts/film/promo_citadel.gd citadel
+##     scripts/film/lay_music.sh citadel
+##
+## The second line lays the music under the finished film in one piece: the
+## render records the radio, which jumps at every cut between shots.
 ##
 ## The film is the list `SHOTS` below: each a camera path at a time of day
 ## with a caption. While working on it:
