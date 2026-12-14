@@ -761,7 +761,10 @@ Neither applies to lessons 1 to 5 of the flying school, which are flown
 level, seen from outside, and judged with the controller's own curves.
 
 - **Controller and its mapping**: which gamepad or radio is flown with,
-  by name, or whichever is found. With "my own mapping" on, each of
+  by name, or whichever is found. A radio receiver on a flight controller's
+  USB port is in the list when such a board is plugged in; with it chosen
+  no joystick is read, and with a joystick chosen the receiver is not
+  flown with. With "my own mapping" on, each of
   throttle, roll, pitch and yaw takes any of the device's axes, either way
   round; arming takes a switch (one that reports as a button, or one on an
   axis: a radio's channel) or a push button; a button can put the craft

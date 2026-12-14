@@ -74,6 +74,16 @@ pub fn spawn(hub: &Arc<InputHub>) {
         .expect("spawn receiver thread");
 }
 
+/// Whether a board that could have a receiver on it is plugged in and the
+/// receiver is not switched off (`POLOT_RECEIVER=off`).
+pub fn board_present() -> bool {
+    match std::env::var("POLOT_RECEIVER").as_deref() {
+        Ok("off") => false,
+        Ok("") | Ok("auto") | Err(_) => find_board().is_some(),
+        Ok(path) => std::path::Path::new(path).exists(),
+    }
+}
+
 /// The first flight controller running Betaflight that is plugged in.
 fn find_board() -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir("/dev/serial/by-id")
@@ -232,14 +242,22 @@ fn read(port: Port, hub: &Weak<InputHub>) {
         };
         parser.feed(&buf[..n], |kind, payload| match kind {
             RC_CHANNELS => {
-                if let Some(ch) = channels(payload) {
+                let map = hub.map();
+                if !map.takes_receiver() {
+                    // A gamepad or a radio's USB joystick has been chosen:
+                    // the receiver is heard but not flown with.
+                    if last_sticks.take().is_some() {
+                        hub.set_device(None);
+                        named_quality = None;
+                        arm_channel = None;
+                    }
+                } else if let Some(ch) = channels(payload) {
                     last_sticks = Some(Instant::now());
                     let stick = |i: usize| {
                         ch.get(i)
                             .map_or(0.0, |&t| ((t as f32 - TICKS_MID) / TICKS_HALF).clamp(-1.0, 1.0))
                     };
                     hub.set_raw((0..ch.len()).map(stick), 0);
-                    let map = hub.map();
                     let on = if map.custom {
                         // The pilot's own mapping, the channels as its axes.
                         let [throttle, roll, pitch, yaw] = map.sticks(stick);

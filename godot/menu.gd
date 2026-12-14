@@ -585,7 +585,7 @@ func _open_pad() -> void:
 ## The dialog's controls from `Settings.input`.
 func _fill_pad() -> void:
 	_pad_device.clear()
-	_pad_device.add_item("Whichever is found (a radio before a gamepad)")
+	_pad_device.add_item("Whichever is found (a radio receiver, then a radio, then a gamepad)")
 	var names: PackedStringArray = _pad.list_stick_devices()
 	var chosen := String(Settings.input["device"])
 	if chosen != "" and not names.has(chosen):

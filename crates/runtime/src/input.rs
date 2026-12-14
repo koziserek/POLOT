@@ -34,10 +34,15 @@ pub enum ArmControl {
     Axis { index: usize, inverted: bool },
 }
 
+/// The name under which a radio receiver read through a flight controller's
+/// USB port can be chosen as the device (`InputMap::device`).
+pub const RECEIVER: &str = "Radio receiver on a flight controller's USB port";
+
 /// Which device is flown with and what its axes and buttons do.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputMap {
-    /// The device's name; empty for whichever is found (a radio first).
+    /// The device's name, or `RECEIVER`; empty for whichever is found (the
+    /// receiver before a radio's USB joystick before a gamepad).
     pub device: String,
     /// False: the device's usual layout, as it has always been guessed
     /// (a gamepad in mode 2, a radio's channels as AETR with arm on 5).
@@ -68,6 +73,16 @@ impl Default for InputMap {
 }
 
 impl InputMap {
+    /// Whether the radio receiver may be flown with.
+    pub fn takes_receiver(&self) -> bool {
+        self.device.is_empty() || self.device == RECEIVER
+    }
+
+    /// Whether a gamepad or a radio's USB joystick may be.
+    pub fn takes_joystick(&self) -> bool {
+        self.device != RECEIVER
+    }
+
     /// The four sticks from a device's axes, each -1..1.
     pub fn sticks(&self, axis: impl Fn(usize) -> f32) -> [f32; 4] {
         let read = |k: usize| {
@@ -271,6 +286,8 @@ impl InputHub {
             if device.is_none() {
                 // Lost the link: failsafe.
                 s.input = PilotInput::default();
+                s.raw_axis_count = 0;
+                s.raw_buttons = 0;
             }
             s.device = device;
         });

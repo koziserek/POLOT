@@ -23,7 +23,9 @@ mod evdev_input;
 pub use ardupilot::{ArduPilotConfig, ArduPilotSitl};
 pub use betaflight::{BetaflightConfig, BetaflightSitl};
 pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
-pub use input::{ArmControl, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS};
+pub use input::{
+    ArmControl, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS, RECEIVER,
+};
 pub use px4::{Px4Config, Px4Sitl};
 pub use realtime::{LoopStats, Runtime, Snapshot};
 pub use sched::Scheduling;
@@ -32,11 +34,16 @@ pub use sound::PropSound;
 use std::sync::Arc;
 
 /// The names of the gamepads and radios plugged in, for choosing among
-/// (`InputMap::device`). Empty where there is no direct backend.
+/// (`InputMap::device`), and `RECEIVER` if a flight controller that could
+/// have a radio receiver on it is. Empty where there is no direct backend.
 pub fn stick_device_names() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
-        evdev_input::device_names()
+        let mut names = evdev_input::device_names();
+        if crsf_input::board_present() {
+            names.push(RECEIVER.to_owned());
+        }
+        names
     }
     #[cfg(not(target_os = "linux"))]
     {

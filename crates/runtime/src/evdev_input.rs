@@ -21,8 +21,9 @@ pub fn spawn(hub: &Arc<InputHub>) {
             // Stick reports should reach the sim without queueing behind other work.
             crate::sched::make_responsive();
             // Runs until the hub is gone, reconnecting across unplugs.
-            while let Some(wanted) = hub.upgrade().map(|h| h.map().device) {
-                match find_device(&wanted) {
+            while let Some(map) = hub.upgrade().map(|h| h.map()) {
+                // With the radio receiver chosen, no joystick is read.
+                match find_device(&map.device).filter(|_| map.takes_joystick()) {
                     Some(device) => read(device, &hub),
                     None => thread::sleep(Duration::from_secs(1)),
                 }
@@ -204,10 +205,16 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
         let ready = wait_for_report(&device);
         let Some(hub) = hub.upgrade() else { return };
         let map = hub.map();
-        if !map.device.is_empty() && map.device != name && device_names().contains(&map.device) {
+        if !map.takes_joystick()
+            || (!map.device.is_empty() && map.device != name && device_names().contains(&map.device))
+        {
             // Another device has been chosen: let go of this one.
             hub.set_device(None);
             return;
+        }
+        if hub.device().is_none() {
+            // The receiver had the say and has gone quiet, or was unchosen.
+            hub.set_device(Some(name.clone()));
         }
         if !ready {
             continue;
