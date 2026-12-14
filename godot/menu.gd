@@ -49,6 +49,14 @@ var _wind_label: Label
 var _from: OptionButton
 var _drone: OptionButton
 var _controller: OptionButton
+## Why some choices are shut, on a lesson of the flying school.
+var _fixed_note: Label
+## What the pilot had chosen for each choice a lesson has shut (by name: the
+## place in its list, or the wind's speed), put back when a map leaves it open
+## and saved as theirs whatever the lesson flies with.
+var _own := {}
+## The track last chosen on a map that has a choice of them.
+var _wanted_track := ""
 
 
 func _ready() -> void:
@@ -177,6 +185,8 @@ func _ready() -> void:
 	for id in Settings.DRONES:
 		_drone.add_item(Settings.DRONES[id])
 	_drone.select(maxi(Settings.DRONES.keys().find(Settings.drone), 0))
+	# A drone picked by hand is the pilot's choice from then on.
+	_drone.item_selected.connect(func(_i: int) -> void: _own.erase("drone"))
 	right.add_child(_drone)
 
 	right.add_child(_heading("Flight controller"))
@@ -185,6 +195,12 @@ func _ready() -> void:
 		_controller.add_item(Settings.CONTROLLER_NAMES[id])
 	_controller.select(maxi(Settings.CONTROLLERS.find(Settings.controller), 0))
 	right.add_child(_controller)
+
+	_fixed_note = Label.new()
+	_fixed_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fixed_note.add_theme_font_size_override("font_size", 14)
+	_fixed_note.modulate = Color(1.0, 0.92, 0.6)
+	right.add_child(_fixed_note)
 
 	var gap := Control.new()
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -200,6 +216,7 @@ func _ready() -> void:
 	hint.modulate = Color(1, 1, 1, 0.55)
 	right.add_child(hint)
 
+	_wanted_track = Settings.track
 	_find_maps()
 	_list.grab_focus()
 
@@ -262,22 +279,71 @@ func _show_map() -> void:
 		_picture.texture = ImageTexture.create_from_image(image) if image else null
 
 	# The tracks this map can be flown with; keep the one chosen if it has it.
-	var wanted := Settings.track if _tracks.is_empty() else _tracks[maxi(_track_list.get_selected_items()[0] if not _track_list.get_selected_items().is_empty() else 0, 0)]
+	# A lesson of the school is flown as it is laid out, and nothing else.
 	_tracks.clear()
 	_track_list.clear()
-	_tracks.append("")
-	_track_list.add_item("No track: free flight")
 	if school >= 0:
 		_tracks.append("classic")
 		_track_list.add_item("The lesson")
-	elif CLASSIC.has(id):
-		_tracks.append("classic")
-		_track_list.add_item("Classic course")
-	for variant: Dictionary in Tracks.VARIANTS:
-		_tracks.append(variant["id"])
-		_track_list.add_item("%s  (%s, %d gates)" % [variant["name"], String(variant["level"]).to_lower(), variant["gates"]])
-	_track_list.select(maxi(_tracks.find(wanted), 0))
+	else:
+		_tracks.append("")
+		_track_list.add_item("No track: free flight")
+		if CLASSIC.has(id):
+			_tracks.append("classic")
+			_track_list.add_item("Classic course")
+		for variant: Dictionary in Tracks.VARIANTS:
+			_tracks.append(variant["id"])
+			_track_list.add_item("%s  (%s, %d gates)" % [variant["name"], String(variant["level"]).to_lower(), variant["gates"]])
+	_track_list.select(maxi(_tracks.find(_wanted_track), 0))
+	_fix_for(school)
 	_show_track()
+
+
+## Shut the choices that lesson `school` (from 0; -1: not a lesson) cannot be
+## flown with, each showing what the lesson uses.
+##   - Lessons 1 to 6 are scripted, with steps judged for the 5" racer in
+##     still air.
+##   - Lessons 1 to 5 level the drone, which only the built-in flight
+##     controller does.
+##   - The courses, 7 to 12, are laid out for multirotors: no plane.
+func _fix_for(school: int) -> void:
+	var scripted := school >= 0 and school < 6
+	var plane := Settings.DRONES.keys().find("plane")
+	_fix(_drone, "drone", Settings.DRONES.keys().find("racer") if scripted else -1)
+	_fix(_controller, "controller", Settings.CONTROLLERS.find("builtin") if school >= 0 and school < 5 else -1)
+	_drone.set_item_disabled(plane, school >= 0)
+	if school >= 0 and not scripted and _drone.selected == plane:
+		_own["drone"] = plane
+		_drone.select(Settings.DRONES.keys().find("racer"))
+	if scripted and not _own.has("wind"):
+		_own["wind"] = _wind.value
+		_wind.value = 0.0
+	elif not scripted and _own.has("wind"):
+		_wind.value = _own["wind"]
+		_own.erase("wind")
+	_wind.editable = not scripted
+	_show_wind()
+	if school < 0:
+		_fixed_note.text = ""
+	elif school < 5:
+		_fixed_note.text = "This lesson is flown in still air with the 5\" racer and the built-in flight controller, which levels the drone for you."
+	elif scripted:
+		_fixed_note.text = "This lesson is flown in still air with the 5\" racer."
+	else:
+		_fixed_note.text = "The school's courses are laid out for multirotors."
+
+
+## Shut `button` on its item `forced`, or with -1 open it again on what the
+## pilot had chosen.
+func _fix(button: OptionButton, key: String, forced: int) -> void:
+	if forced >= 0:
+		if not _own.has(key):
+			_own[key] = button.selected
+		button.select(forced)
+	elif _own.has(key):
+		button.select(_own[key])
+		_own.erase(key)
+	button.disabled = forced >= 0
 
 
 func _show_track() -> void:
@@ -286,6 +352,8 @@ func _show_track() -> void:
 	var map_picked := _list.get_selected_items()
 	var id := _maps[map_picked[0]].get_file().get_basename() if not map_picked.is_empty() else ""
 	var variant := Tracks.find(track)
+	if School.find(id) < 0:
+		_wanted_track = track
 	if track == "":
 		_track_about.text = "No gates: just the map."
 	elif track == "classic" and School.find(id) >= 0:
@@ -301,7 +369,7 @@ func _show_track() -> void:
 
 func _show_wind() -> void:
 	_wind_label.text = "calm" if _wind.value < 0.5 else "%d km/h  (%.1f m/s)" % [roundi(_wind.value), _wind.value / 3.6]
-	_from.disabled = _wind.value < 0.5
+	_from.disabled = _wind.value < 0.5 or not _wind.editable
 
 
 func _start() -> void:
@@ -310,15 +378,21 @@ func _start() -> void:
 		return
 	Settings.map = _maps[picked[0]]
 	Settings.time = Daylight.TIMES[_time.selected]
-	Settings.wind_kmh = _wind.value
 	Settings.wind_from = _from.selected * 45.0
+	Settings.gate_size = Tracks.GATE_SIZES.keys()[_gate_size.selected]
+	Settings.gate_style = Tracks.GATE_STYLES.keys()[_gate_style.selected]
+	# What is remembered is the pilot's own choice, also where a lesson has
+	# shut it; the flight then takes what is on the screen.
+	Settings.wind_kmh = _own.get("wind", _wind.value)
+	Settings.drone = Settings.DRONES.keys()[_own.get("drone", _drone.selected)]
+	Settings.controller = Settings.CONTROLLERS[_own.get("controller", _controller.selected)]
+	Settings.track = _wanted_track
+	Settings.save()
+	Settings.wind_kmh = _wind.value
 	Settings.drone = Settings.DRONES.keys()[_drone.selected]
 	Settings.controller = Settings.CONTROLLERS[_controller.selected]
 	var track_picked := _track_list.get_selected_items()
 	Settings.track = _tracks[track_picked[0]] if not track_picked.is_empty() else ""
-	Settings.gate_size = Tracks.GATE_SIZES.keys()[_gate_size.selected]
-	Settings.gate_style = Tracks.GATE_STYLES.keys()[_gate_style.selected]
-	Settings.save()
 	Settings.from_menu = true
 	get_tree().change_scene_to_file("res://main.tscn")
 

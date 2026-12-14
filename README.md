@@ -402,6 +402,12 @@ while a position has to be held). `N` skips a step, `Backspace` starts the
 lesson again, `R` puts the drone back on the pad. Lessons 7 to 12 are
 courses timed by lap, complete after three laps.
 
+On a school map the start screen shuts the choices the lesson cannot be
+flown with, each showing what it uses: the only track is the lesson;
+lessons 1 to 6 are flown in still air with the 5" racer, and 1 to 5 with
+the built-in flight controller; the courses do not offer the plane. What
+you had chosen is kept, and comes back on any other map.
+
 The help comes from the sim itself (`Drone.set_tutor`, `Sim::tutor`):
 self-levelling (the roll and pitch stick set an angle of up to 30 degrees
 and centre means level), a held height (the throttle stick sets a rate of
