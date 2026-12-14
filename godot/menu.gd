@@ -23,6 +23,9 @@ const CLASSIC := {
 ## with a track chosen.
 const HIDDEN := ["citadel_race"]
 const MAPS_DIR := "res://maps/"
+## Maps that need something fetched first, and the file that shows it is
+## there: they are offered only once it is.
+const NEEDS := {"bistro": "res://bistro/MainScene.tscn"}
 ## What to say about the maps that come with the sim.
 const ABOUT := {
 	"valley": "A lake valley with a 14-gate course: forest edge, gates on the water, a dive tower.",
@@ -30,6 +33,8 @@ const ABOUT := {
 	"citadel_fancy": "The citadel under a photographed sky, with photographed stone, plaster, tiles and rock.",
 	"citadel_simple": "The citadel for a weaker graphics card: plain houses and trees, a tenth of the triangles.",
 	"flat": "Level ground, a slalom and a few towers. For tuning.",
+	"bistro": "A street corner in Paris: the Amazon Lumberyard Bistro (CC BY 4.0), tall houses, awnings, cafe tables and strings of lights to fly between. The lamps burn at dusk.",
+	"islands": "An island in the open sea with a swell that really breaks: surf in the bay, a reef, sea stacks, a sandbar awash. More wind raises the swell. Needs a strong graphics card.",
 }
 const COMPASS := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
 
@@ -236,7 +241,9 @@ func _find_maps() -> void:
 		# Exported builds list scenes as "name.tscn.remap".
 		var scene := file.trim_suffix(".remap")
 		if scene.ends_with(".tscn") and not names.has(scene) and not HIDDEN.has(scene.get_basename()):
-			names.append(scene)
+			var needs: String = NEEDS.get(scene.get_basename(), "")
+			if needs == "" or ResourceLoader.exists(needs):
+				names.append(scene)
 	names.sort()
 	var chosen := 0
 	for scene in names:

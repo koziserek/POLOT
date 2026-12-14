@@ -420,6 +420,49 @@ A lesson is a list of steps in `maps/school.gd`, run by `lesson.gd`: a
 sentence, an optional ball to be inside, a test of the flight, and how
 long it must hold.
 
+### The islands
+
+`maps/islands.tscn`: an island in the open sea with a swell that really
+comes ashore. Two kilometres of sea are simulated on the graphics card as
+shallow water over the map's own sea bed, a metre to the cell: the swell
+arrives from the west, shoals, breaks on the reef and in the bay, runs up
+the sand and drains back, wraps round the sea stacks and washes over the
+sandbar to the cay. Beyond the simulated square the water runs on to the
+horizon. On the deep water lies the wind's own sea, from a wave spectrum:
+it runs the way the wind chosen on the start screen blows, grows with it,
+and shows whitecaps from a fresh breeze up; more wind also raises the swell.
+
+The land is one heightfield (`_bed` in `maps/islands.gd`), which the
+solver, the picture and the collider are all made from; it is worked out on
+the first start and kept in the user-data folder. The sea is solid at
+still-water level: a drone that comes down in it stays afloat. Six places
+to start from; the rule-laid tracks fit.
+
+It needs the Forward+ renderer and a strong graphics card (60 pictures a
+second at 4K on an RTX 5090 with room to spare; not measured on less).
+Start with `POLOT_SEA_WATCH=1` to have the solver report on itself, and
+`POLOT_SEA_COLD=1` to start with a sea at rest instead of one run ahead.
+
+The solver and the water and land shaders are from "Realistic Shoreline &
+Ocean Waves" by Reboot16, the wind sea from "GodotOceanWaves" by 2Retr0;
+see the licensing note.
+
+### The Bistro
+
+`maps/bistro.tscn`: a street corner in Paris, the Amazon Lumberyard Bistro,
+to fly between houses, under awnings and strings of lights, round lamp
+posts and cafe tables. The level is 900 MB and is not in this repository:
+
+    scripts/fetch-bistro.sh
+
+downloads it into `godot/bistro/` (which git ignores), and the start screen
+offers the map once it is there. Godot imports it on the next start, which
+takes a minute or two. The map script takes the level's scene without its
+scripts, sounds, sun and sky, lights it as this project's maps are lit (so
+the times of day work, and its lamps burn at dusk), and makes solid the
+simplified meshes the level brings for its houses and streets, with a box
+for each loose thing. It is a film set: there is nothing behind the houses.
+
 ### Racing
 
 On a map with a course (the valley, `citadel_race`) laps are timed by
@@ -766,3 +809,17 @@ makes Betaflight part of the running program, so a build of POLOT
 distributed together with it has to be GPL-3.0 compatible.
 ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as separate
 programs that POLOT only talks to.
+
+In `godot/maps/shore/`: the shallow-water solver (`sim/`, `shore_sim.gd`)
+and the water and land shaders are from "Realistic Shoreline & Ocean Waves"
+by Reboot16 / Enrico K., MIT (`LICENSE.txt` there), changed as their
+headers say; the textures in `tex/` are from Poly Haven (CC0) or made by
+that project's generator (MIT). `ocean/` is the wave generator of
+"GodotOceanWaves" by Ethan Truong (2Retr0), MIT (`ocean/LICENSE.txt`).
+
+The Bistro level that `scripts/fetch-bistro.sh` downloads is
+"Bistro-Demo-Tweaked" by John James Gutib, built from Logan Preshaw's Godot
+port of the Amazon Lumberyard Bistro: assets CC BY 4.0, which asks for
+credit wherever pictures or copies of it go. Its `ATTRIBUTION` file comes
+with it; one of its ambient sounds is CC BY-NC, and POLOT plays none of
+its sounds.

@@ -12,3 +12,5 @@ godot/.godotfab/
 
 # Rendered films (scripts/film/).
 /promo/
+# The Bistro level, fetched by scripts/fetch-bistro.sh (900 MB, CC BY 4.0).
+godot/bistro/
