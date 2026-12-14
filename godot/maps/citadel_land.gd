@@ -11,6 +11,7 @@ extends RefCounted
 ##
 ## Within 680 m of the city's centre the land is the greybox's, untouched.
 
+const Ramparts := preload("res://maps/citadel_ramparts.gd")
 const FILE := "res://maps/citadel/land/land.bin"
 ## The greybox's ground level: what `height` returns where nothing changed.
 const GROUND := -0.3
@@ -109,7 +110,7 @@ func shape(model: Node3D) -> void:
 		if n == "water":
 			_level(node, river_level + 0.45)
 		elif n == "roads" or n == "flat_rills":
-			_settle_ribbons(node)
+			_settle_ribbons(node, n == "roads")
 		elif n == "out_wall":
 			_settle_walls(node)
 		elif n.begins_with("flat_") or n == "orchard_trees":
@@ -118,9 +119,28 @@ func shape(model: Node3D) -> void:
 		elif group == "Townlands" or group == "Outworks":
 			_settle(node)
 	for spawn: Node3D in model.find_children("Spawn_*", "Node3D", true, false):
+		if spawn.name == "Spawn_1_MainGate":
+			# The greybox has it before the gate in the wall, which is now
+			# deep in the barbican's passage: out onto the road before the
+			# barbican, still facing the gate.
+			spawn.global_position.x = Ramparts.barbican_front() + 22.0
 		var at := spawn.global_position
 		if Vector2(at.x, at.z).length() > 620.0:
 			spawn.global_position.y = at.y + lift(at.x, at.z)
+
+
+## The greybox brings the plain's roads together at the main gate itself, in
+## the wall's face. The gate now lies at the end of the barbican's tunnel,
+## so they are drawn out to meet before the barbican's mouth instead: where
+## they met is moved there, and the roads bend to it over their first
+## kilometre, the further out the less.
+const ROADS_MET := Vector2(489.0, 0.0)
+const ROADS_BEND := 1000.0
+
+static func to_barbican(p: Vector3) -> Vector3:
+	var far := Vector2(p.x - ROADS_MET.x, p.z - ROADS_MET.y).length()
+	var share := 1.0 - smoothstep(0.0, ROADS_BEND, far)
+	return Vector3(p.x + (Ramparts.barbican_front() + 9.0 - ROADS_MET.x) * share, p.y, p.z)
 
 
 ## Put a mesh at one height throughout (the river).
@@ -138,11 +158,13 @@ func _level(node: MeshInstance3D, y: float) -> void:
 ## arrive here as two triangles each, (a, e, b) and (a, c, e). Each piece is
 ## cut across into short lengths. Anything else in the mesh is draped the
 ## general way.
-func _settle_ribbons(node: MeshInstance3D) -> void:
+func _settle_ribbons(node: MeshInstance3D, to_the_gate := false) -> void:
 	var xf := node.global_transform
 	var faces := node.mesh.get_faces()
 	for i in faces.size():
 		faces[i] = xf * faces[i]
+		if to_the_gate:
+			faces[i] = to_barbican(faces[i])
 	var out := PackedVector3Array()
 	var t := 0
 	while t < faces.size():

@@ -12,7 +12,7 @@ extends RefCounted
 ## - the water mains from tier to tier, as a line of cover slabs up each
 ##   ramp with an iron cover at either end;
 ## - the valve house where the pressure main goes into the rock;
-## - a foot stair up the cliff from each tier to the next, away from the
+## - a timber foot stair up the cliff from each tier to the next, away from the
 ##   road, ending at a postern door;
 ## - the goods hoist beside the keel: a timber tower with a treadwheel.
 ##
@@ -580,65 +580,131 @@ func _valve_house(work: Dictionary) -> void:
 
 # --- Foot stairs -------------------------------------------------------------
 
-## A stair up the cliff from one tier to the next: 2.2 m wide against the
-## rock, climbing 35.56 m along 44 m of it, with a parapet on the open side
-## and a postern door at the top. Solid, so the drone can follow it up.
+## The stair's measures: flights to a tier, steps to a flight, the width of
+## a flight and the length of a landing, m.
+const STAIR_FLIGHTS := 8
+const STAIR_STEPS := 18
+const STAIR_WIDE := 1.0
+const STAIR_TREAD := 0.29
+const STAIR_LANDING := 1.2
+
+## A stair up the cliff from one tier to the next, of timber: eight narrow
+## flights turning back and forth between landings, two lanes deep against
+## the rock, in a frame of posts from the ground to a little roof over the
+## top landing, tied into the cliff at every landing and cross-braced on its
+## open side, with a rail and balusters down both sides of every flight. A
+## gangway leads from the top landing to a postern door in the tier above.
+## The treads, landings and posts are solid, so the drone can follow it up
+## (and thread it); the rails and braces are not.
 func _stair(work: Dictionary) -> void:
 	var tier: int = work["tier"]
 	var cliff := TIER_RADIUS[tier]
 	var low := (tier - 1) * STEP
+	var high := low + STEP
 	var foot := _v(work["pos"])
 	var bearing := atan2(-foot.z, foot.x)
-	var steps := 178
-	var rise := STEP / steps
-	var run := 44.0
-	var landing := 3.0
-	var inner := cliff + 0.1
-	var outer := cliff + 2.6
-	var half := (run + landing) * 0.5 / cliff
-	var at := func(angle: float, radius: float, y: float) -> Vector3:
-		return Vector3(radius * cos(angle), y, -radius * sin(angle))
+	# A frame on the cliff's face at the stair's middle: X along the cliff,
+	# Z out from it, the origin at the foot of the rock.
+	var out := Vector3(cos(bearing), 0.0, -sin(bearing))
+	var along := Vector3(-sin(bearing), 0.0, -cos(bearing))
+	var at := Transform3D(Basis(along, Vector3.UP, out), out * (cliff + 0.05) + Vector3(0.0, low, 0.0))
+	var run := STAIR_STEPS * STAIR_TREAD
+	var half := run * 0.5
+	var rise := STEP / STAIR_FLIGHTS
+	var riser := rise / STAIR_STEPS
+	# The two lanes, each a flight wide, and the frame's outer face.
+	var lane: Array[float] = [0.25, 0.25 + STAIR_WIDE + 0.12]
+	var deep := lane[1] + STAIR_WIDE + 0.12
+	var ends: Array[float] = [-half - STAIR_LANDING, -half, half, half + STAIR_LANDING]
 	var st := _begin()
-	var from := bearing - half
-	var per_step := run / steps / cliff
-	for k in steps:
-		var a := from + per_step * k
-		var b := a + per_step
-		var y := low + rise * (k + 1)
-		# The lowest steps stand on the ground; the rest are a slab carried
-		# on corbels, with air under it.
-		var under := maxf(low - 0.3, y - 1.1)
-		Ramparts._solid(st, [at.call(a, inner, under), at.call(a, outer - 0.3, under), at.call(b, outer - 0.3, under), at.call(b, inner, under)],
-				[at.call(a, inner, y), at.call(a, outer - 0.3, y), at.call(b, outer - 0.3, y), at.call(b, inner, y)])
-		if k % 12 == 6 and y - 1.1 > low + 1.0:
-			# A corbel: a wedge of stone out of the cliff under the slab.
-			var deep := minf(3.2, y - 1.1 - low)
-			Ramparts._solid(st, [at.call(a, inner, y - 1.1 - deep), at.call(a, inner + 0.3, y - 1.1 - deep), at.call(b + per_step, inner + 0.3, y - 1.1 - deep), at.call(b + per_step, inner, y - 1.1 - deep)],
-					[at.call(a, inner, y - 1.1), at.call(a, outer, y - 1.1), at.call(b + per_step, outer, y - 1.1), at.call(b + per_step, inner, y - 1.1)])
-	var top_a := from + per_step * steps
-	var top_b := top_a + landing / cliff
-	var high := low + STEP
-	Ramparts._solid(st, [at.call(top_a, inner, high - 4.0), at.call(top_a, inner + 0.3, high - 4.0), at.call(top_b, inner + 0.3, high - 4.0), at.call(top_b, inner, high - 4.0)],
-			[at.call(top_a, inner, high), at.call(top_a, outer, high), at.call(top_b, outer, high), at.call(top_b, inner, high)])
-	# The parapet on the open side, and across the end of the landing.
-	var pieces := 22
-	for k in pieces:
-		var a := from + per_step * steps * k / pieces
-		var b := from + per_step * steps * (k + 1) / pieces
-		var ya := low + STEP * k / pieces
-		var yb := low + STEP * (k + 1) / pieces
-		var under := maxf(low - 0.3, ya - 1.1)
-		Ramparts._solid(st, [at.call(a, outer - 0.3, under), at.call(a, outer, under), at.call(b, outer, maxf(low - 0.3, yb - 1.1)), at.call(b, outer - 0.3, maxf(low - 0.3, yb - 1.1))],
-				[at.call(a, outer - 0.3, ya + 1.2), at.call(a, outer, ya + 1.2), at.call(b, outer, yb + 1.2), at.call(b, outer - 0.3, yb + 1.2)])
-	Ramparts._solid(st, [at.call(top_a, outer - 0.3, high), at.call(top_a, outer, high), at.call(top_b, outer, high), at.call(top_b, outer - 0.3, high)],
-			[at.call(top_a, outer - 0.3, high + 1.1), at.call(top_a, outer, high + 1.1), at.call(top_b, outer, high + 1.1), at.call(top_b, outer - 0.3, high + 1.1)])
-	Ramparts._solid(st, [at.call(top_b - 0.3 / cliff, inner, high), at.call(top_b - 0.3 / cliff, outer, high), at.call(top_b, outer, high), at.call(top_b, inner, high)],
-			[at.call(top_b - 0.3 / cliff, inner, high + 1.1), at.call(top_b - 0.3 / cliff, outer, high + 1.1), at.call(top_b, outer, high + 1.1), at.call(top_b, inner, high + 1.1)])
-	_add(st, work["id"], _white, true)
-	# The postern, in the wall of the tier above.
-	var door_at := (top_a + top_b) * 0.5
-	var out: Vector3 = at.call(door_at, 1.0, 0.0)
-	_door(at.call(door_at, cliff + 0.02, high), out, 1.1, 2.1)
+
+	for flight in STAIR_FLIGHTS:
+		var y0 := rise * flight
+		var up := 1.0 if flight % 2 == 0 else -1.0
+		var z0 := lane[flight % 2]
+		# Treads: boards 5 cm thick, open between them.
+		for k in STAIR_STEPS:
+			var x := -up * half + up * STAIR_TREAD * (k + 0.5)
+			var y := y0 + riser * (k + 1)
+			_block(st, at, Vector3(x - STAIR_TREAD * 0.5, y - 0.05, z0), Vector3(x + STAIR_TREAD * 0.5, y, z0 + STAIR_WIDE))
+		# The two strings the treads sit on, and a rail with balusters over
+		# each: thin things, drawn but not solid.
+		var a := at * Vector3(-up * half, y0, 0.0)
+		var slope := at.basis * Vector3(up * run, rise, 0.0)
+		var square := slope.normalized().cross(out)
+		for z: float in [z0 + 0.04, z0 + STAIR_WIDE - 0.04]:
+			var side := out * z
+			things.box(a + side + slope * 0.5 - Vector3(0.0, 0.16, 0.0), slope, square * 0.22, out * 0.07, TIMBER)
+			things.box(a + side + slope * 0.5 + Vector3(0.0, 0.95, 0.0), slope, square * 0.07, out * 0.06, SAWN)
+			for k in range(1, STAIR_STEPS, 3):
+				var p := a + side + slope * (float(k) / STAIR_STEPS)
+				things.box(p + Vector3(0.0, 0.47, 0.0), along * 0.045, Vector3(0.0, 0.95, 0.0), out * 0.045, SAWN)
+		# The landing this flight arrives at, right across both lanes.
+		var top := y0 + rise
+		var land_from := up * half
+		var land_to := up * (half + STAIR_LANDING)
+		_block(st, at, Vector3(minf(land_from, land_to), top - 0.07, 0.15), Vector3(maxf(land_from, land_to), top, deep))
+		# Its bearers, carried into the rock, and a knee brace under each.
+		for x: float in [land_from + up * 0.12, land_to - up * 0.12]:
+			things.box(at * Vector3(x, top - 0.16, deep * 0.5 - 0.3), along * 0.14, Vector3(0.0, 0.18, 0.0), out * (deep + 0.9), TIMBER)
+			var strut := at.basis * Vector3(0.0, -1.1, -1.1)
+			things.box(at * Vector3(x, top - 0.75, deep - 0.75), along * 0.1, strut, strut.normalized().cross(along) * 0.1, TIMBER)
+		# A rail round the landing's open sides.
+		var end_x := land_to
+		things.box(at * Vector3(end_x, top + 0.98, deep * 0.5 + 0.1), along * 0.06, Vector3(0.0, 0.07, 0.0), out * deep, SAWN)
+		things.box(at * Vector3((land_from + land_to) * 0.5, top + 0.98, deep), along * STAIR_LANDING, Vector3(0.0, 0.07, 0.0), out * 0.06, SAWN)
+		for k in 4:
+			things.box(at * Vector3(end_x, top + 0.49, lerpf(0.3, deep, k / 3.0)), along * 0.045, Vector3(0.0, 0.98, 0.0), out * 0.045, SAWN)
+
+	# The frame: eight posts from the ground to over the top landing, the
+	# outer four cross-braced storey by storey, all joined by rails along
+	# the cliff at every second landing.
+	var tall := STEP + 3.0
+	for x: float in ends:
+		for z: float in [0.08, deep]:
+			_block(st, at, Vector3(x - 0.09, -0.4, z - 0.09), Vector3(x + 0.09, tall, z + 0.09))
+	for storey in STAIR_FLIGHTS:
+		var y0 := rise * storey
+		var a := at * Vector3(ends[1], y0 + 0.2, deep)
+		var b := at * Vector3(ends[2], y0 + 0.2, deep)
+		var lift := Vector3(0.0, rise - 0.3, 0.0)
+		for diagonal: Array in [[a, b + lift], [b, a + lift]]:
+			var d: Vector3 = diagonal[1] - diagonal[0]
+			things.box((diagonal[0] + diagonal[1]) * 0.5, d, d.normalized().cross(out) * 0.1, out * 0.07, TIMBER)
+		things.box(at * Vector3(0.0, y0 + rise, deep), along * (ends[3] - ends[0]), Vector3(0.0, 0.14, 0.0), out * 0.1, TIMBER)
+		# The end frames: a cross on each, every other storey.
+		if storey % 2 == 0:
+			for x: float in [ends[0], ends[3]]:
+				var c := at * Vector3(x, y0 + 0.2, 0.08)
+				var e := at * Vector3(x, y0 + 0.2, deep)
+				var d: Vector3 = (e + lift * 2.0) - c
+				things.box(c + d * 0.5, d, d.normalized().cross(along) * 0.09, along * 0.07, TIMBER)
+
+	# The gangway from the top landing along the cliff to the postern, and
+	# a rail along it.
+	var gang_from := ends[0]
+	var gang_to := ends[0] - 2.6
+	_block(st, at, Vector3(gang_to, STEP - 0.07, 0.15), Vector3(gang_from, STEP, 0.15 + STAIR_WIDE + 0.2))
+	things.box(at * Vector3((gang_from + gang_to) * 0.5, STEP + 0.98, 0.15 + STAIR_WIDE + 0.2), along * 2.6, Vector3(0.0, 0.07, 0.0), out * 0.06, SAWN)
+	for k in 3:
+		things.box(at * Vector3(lerpf(gang_to, gang_from, k / 2.0), STEP + 0.49, 0.15 + STAIR_WIDE + 0.2), along * 0.045, Vector3(0.0, 0.98, 0.0), out * 0.045, SAWN)
+		things.box(at * Vector3(lerpf(gang_to, gang_from, k / 2.0), STEP - 0.6, 0.6), along * 0.1, at.basis * Vector3(0.0, -1.0, -1.0), out * 0.1, TIMBER)
+	# A roof of boards over the top landing, sloping away from the rock.
+	var roof_slope := at.basis * Vector3(0.0, -0.8, deep + 0.9)
+	things.box(at * Vector3((ends[0] + ends[1]) * 0.5, tall + 0.25, deep * 0.5), along * (STAIR_LANDING + 0.8), roof_slope.normalized().cross(along) * 0.06, roof_slope, TILE)
+	things.box(at * Vector3((ends[2] + ends[3]) * 0.5, tall + 0.25, deep * 0.5), along * (STAIR_LANDING + 0.8), roof_slope.normalized().cross(along) * 0.06, roof_slope, TILE)
+	# A lantern on the post by the foot, and one at the top.
+	things.box(at * Vector3(ends[1], 2.3, deep + 0.2), Vector3(0.2, 0, 0), Vector3(0, 0.3, 0), Vector3(0, 0, 0.2), LAMP, Soup.lamp(1.6))
+	things.box(at * Vector3(ends[0], STEP + 2.2, deep + 0.2), Vector3(0.2, 0, 0), Vector3(0, 0.3, 0), Vector3(0, 0, 0.2), LAMP, Soup.lamp(1.6))
+
+	var timber := StandardMaterial3D.new()
+	timber.albedo_color = SAWN.darkened(0.25)
+	timber.roughness = 0.9
+	_add(st, work["id"], timber, true)
+	# The postern, in the wall of the tier above, at the gangway's end.
+	var door_local := (gang_to + 0.65)
+	var door_at := at * Vector3(door_local, STEP, -0.03)
+	_door(door_at, out, 1.1, 2.1)
 
 
 # --- Hoist ---------------------------------------------------------------------

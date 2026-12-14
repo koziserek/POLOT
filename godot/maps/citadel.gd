@@ -836,7 +836,8 @@ func course_layout() -> Array:
 	var t7 := STEP * 6.0
 	return [
 		["arch", Vector3(360.0, t7, 0.0), Vector2(1, 0)],
-		["gate", Vector3(488.0, t1, 0.0), Vector2(-1, 0)],
+		# In the barbican's tunnel, between two of its ribs.
+		["gate", Vector3(511.0, t1, 0.0), Vector2(-1, 0)],
 		["gate", _on_ring(22.0, 429.0, t1), _along_ring(22.0)],
 		["gate", _on_ring(48.0, 429.0, t1), _along_ring(48.0)],
 		["gate", _on_ring(82.0, 364.0, STEP), _along_ring(82.0)],

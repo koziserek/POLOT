@@ -17,11 +17,13 @@ extends RefCounted
 ## - a round tower every 15 degrees, 23 m across and standing 13.5 m proud
 ##   of the wall, with a sloped foot, a machicolated crown and a slate roof.
 ##   The galleries and the wall-walk run on through the towers;
-## - a barbican before the main gate: a walled and roofed passage 36 m
-##   long, 10 m wide and 9 m high inside, with a wall-walk and parapets on
-##   its roof, three holes in the roof to drop things through, and at its
-##   outer end a gatehouse between two round towers. It is the only way in
-##   to the gate: the gate's own arch is walled up above the passage's roof;
+## - a barbican before the main gate: a tunnel 78 m long, 10 m wide and 9 m
+##   high, through a block of masonry as high as the wall itself, whose
+##   wall-walk runs out along its roof between parapets. Stone ribs cross
+##   the tunnel every 9 m, five shafts drop into it from the roof 19 m up, a
+##   second portcullis hangs half way along, a turret stands out of each
+##   flank, and at its outer end is a gatehouse between two round towers
+##   three-quarters the height of the gate's own. It is the only way in;
 ## - two taller towers either side of the main gate. The lowest gallery
 ##   opens into the gate passage on both sides; the top one and the
 ##   wall-walk cross above it.
@@ -597,13 +599,21 @@ func _build_gate_arches() -> void:
 ## The barbican's measures: how far out its passage reaches from the wall's
 ## face, half the passage's width, its walls' thickness, the height of the
 ## passage and of the walk on its roof, and its two towers.
-const BARBICAN_LONG := 36.0
+const BARBICAN_LONG := 78.0
 const BARBICAN_HALF := 5.0
-const BARBICAN_WALL := 3.5
+const BARBICAN_WALL := 4.0
 const BARBICAN_HIGH := 9.0
-const BARBICAN_WALK := 11.0
-const BARBICAN_TOWER := 6.5
-const BARBICAN_TOWER_FLOOR := 15.5
+## Its walls are as high as the city's own: the wall-walk runs out along it.
+const BARBICAN_WALK := WALK
+## Its two towers stand three-quarters as high as the gate's.
+const BARBICAN_TOWER := 8.0
+const BARBICAN_TOWER_FLOOR := 0.75 * GATE_TOWER_FLOOR
+## The turret on each flank, half way along.
+const BARBICAN_TURRET := 5.5
+## Ribs across the tunnel: the first this far in from the wall, then one
+## every so many metres.
+const BARBICAN_RIB_FIRST := 6.0
+const BARBICAN_RIB_EVERY := 9.0
 
 
 ## A box between two corners, in the world's own axes.
@@ -614,7 +624,13 @@ static func _box(st: SurfaceTool, lo: Vector3, hi: Vector3) -> void:
 
 ## Where the barbican's outer mouth is: for whoever lays things before the gate.
 func barbican_mouth() -> Vector3:
-	return Vector3(R + BARBICAN_LONG + BARBICAN_TOWER + 1.0, 0.0, 0.0)
+	return Vector3(barbican_front(), 0.0, 0.0)
+
+
+## How far east of the city's centre the barbican's outer face stands: the
+## roads of the plain are brought together before it (citadel_land.gd).
+static func barbican_front() -> float:
+	return R + BARBICAN_LONG + BARBICAN_WALL
 
 
 func _build_barbican() -> void:
@@ -628,7 +644,9 @@ func _build_barbican() -> void:
 	# The two walls, and the roof between them with three holes in it.
 	for hand: float in [-1.0, 1.0]:
 		_box(st, Vector3(x0, -0.5, minf(hand * BARBICAN_HALF, hand * outer)), Vector3(x1, BARBICAN_WALK, maxf(hand * BARBICAN_HALF, hand * outer)))
-	var holes: Array[float] = [R + 9.0, R + 18.0, R + 27.0]
+	var holes: Array[float] = []
+	for k in 5:
+		holes.append(R + 13.0 * (k + 1))
 	var from := x0
 	for hole in holes + [x1 + 0.7]:
 		_box(st, Vector3(from, BARBICAN_HIGH, -BARBICAN_HALF), Vector3(hole - 0.7, BARBICAN_WALK, BARBICAN_HALF))
@@ -642,19 +660,42 @@ func _build_barbican() -> void:
 	# A paved floor from the apron out to the mouth, falling to the road.
 	_solid(st, [Vector3(R + 24.0, -0.6, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.6, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.6, BARBICAN_HALF), Vector3(R + 24.0, -0.6, BARBICAN_HALF)],
 			[Vector3(R + 24.0, 0.02, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.2, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.2, BARBICAN_HALF), Vector3(R + 24.0, 0.02, BARBICAN_HALF)])
+	# A paved court before the mouth, where the roads of the plain meet.
+	var court := barbican_front()
+	_solid(st, [Vector3(court, -0.6, -9.0), Vector3(court + 12.0, -0.6, -15.0), Vector3(court + 24.0, -0.6, -9.0), Vector3(court + 24.0, -0.6, 9.0), Vector3(court + 12.0, -0.6, 15.0), Vector3(court, -0.6, 9.0)],
+			[Vector3(court, -0.16, -9.0), Vector3(court + 12.0, -0.14, -15.0), Vector3(court + 24.0, -0.16, -9.0), Vector3(court + 24.0, -0.16, 9.0), Vector3(court + 12.0, -0.14, 15.0), Vector3(court, -0.16, 9.0)])
 	# No grass grows in it or under its towers.
 	var bare: Array = map.get_meta("no_cover", [])
-	bare.append(Rect2(R - 12.0, -outer - 2.0 * BARBICAN_TOWER, BARBICAN_LONG + 32.0, 2.0 * outer + 4.0 * BARBICAN_TOWER))
+	bare.append(Rect2(R - 12.0, -outer - 2.0 * BARBICAN_TOWER, BARBICAN_LONG + 46.0, 2.0 * outer + 4.0 * BARBICAN_TOWER))
 	map.set_meta("no_cover", bare)
 	# Inside it is limewashed like the galleries, and lit: four lamps.
 	var pale := _tool(_pale)
 	for hand: float in [-1.0, 1.0]:
 		var z := hand * (BARBICAN_HALF - 0.02)
 		_quad(pale, Vector3(x0, 0.0, z), Vector3(x1, 0.0, z), Vector3(x1, BARBICAN_HIGH, z), Vector3(x0, BARBICAN_HIGH, z), Vector3(0.0, 0.0, -hand))
-	_quad(pale, Vector3(x0, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(holes[0] - 0.7, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(holes[0] - 0.7, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3(x0, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3.DOWN)
-	for n in 4:
+	var lit_from := x0
+	for hole in holes + [x1 + 0.7]:
+		_quad(pale, Vector3(lit_from, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(hole - 0.7, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(hole - 0.7, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3(lit_from, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3.DOWN)
+		lit_from = hole + 0.7
+	# Ribs across the tunnel: a pier against each wall, a haunch, and a beam
+	# of stone under the vault. There is room to fly under and between them.
+	var rib := x0 + BARBICAN_RIB_FIRST
+	while rib < x1 - 2.0:
+		for hand: float in [-1.0, 1.0]:
+			_box(st, Vector3(rib - 0.4, -0.2, minf(hand * (BARBICAN_HALF - 0.55), hand * BARBICAN_HALF)), Vector3(rib + 0.4, 6.4, maxf(hand * (BARBICAN_HALF - 0.55), hand * BARBICAN_HALF)))
+			_box(st, Vector3(rib - 0.4, 6.4, minf(hand * (BARBICAN_HALF - 1.5), hand * BARBICAN_HALF)), Vector3(rib + 0.4, 7.6, maxf(hand * (BARBICAN_HALF - 1.5), hand * BARBICAN_HALF)))
+			_box(st, Vector3(rib - 0.4, 7.6, minf(hand * (BARBICAN_HALF - 2.8), hand * BARBICAN_HALF)), Vector3(rib + 0.4, 8.3, maxf(hand * (BARBICAN_HALF - 2.8), hand * BARBICAN_HALF)))
+		_box(st, Vector3(rib - 0.4, 8.3, -BARBICAN_HALF), Vector3(rib + 0.4, BARBICAN_HIGH, BARBICAN_HALF))
+		rib += BARBICAN_RIB_EVERY
+	# A second portcullis half way along, drawn up into the vault.
+	var inner_grid := x0 + BARBICAN_LONG * 0.5 + 2.0
+	for n in 15:
+		var z := lerpf(-BARBICAN_HALF, BARBICAN_HALF, n / 14.0)
+		_box(dark, Vector3(inner_grid - 0.07, 7.3, z - 0.07), Vector3(inner_grid + 0.07, BARBICAN_HIGH, z + 0.07))
+	_box(dark, Vector3(inner_grid - 0.05, 7.7, -BARBICAN_HALF), Vector3(inner_grid + 0.05, 7.84, BARBICAN_HALF))
+	for n in 8:
 		var lamp := OmniLight3D.new()
-		lamp.position = Vector3(lerpf(x0 + 4.5, x1 - 4.5, n / 3.0), BARBICAN_HIGH - 2.2, 0.0)
+		lamp.position = Vector3(lerpf(x0 + 4.5, x1 - 4.5, n / 7.0), BARBICAN_HIGH - 2.6, 0.0)
 		lamp.omni_range = 16.0
 		lamp.light_energy = 2.2
 		lamp.light_color = Color(1.0, 0.75, 0.42)
@@ -665,8 +706,14 @@ func _build_barbican() -> void:
 		root.add_child(lamp)
 		for hand: float in [-1.0, 1.0]:
 			_box(_tool(_dark), Vector3(lamp.position.x - 0.12, 5.9, minf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)), Vector3(lamp.position.x + 0.12, 6.3, maxf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)))
-	# The gate's own arch, walled up above the passage: this is the way in.
-	_box(st, Vector3(R, BARBICAN_WALK, -7.3), Vector3(R + 0.9, GATE_TOP + 0.4, 7.3))
+	# The gate's own arch is closed by the block itself: this is the way in.
+	if BARBICAN_WALK < GATE_TOP:
+		_box(st, Vector3(R, BARBICAN_WALK, -7.3), Vector3(R + 0.9, GATE_TOP + 0.4, 7.3))
+	# The flanks: a sloped foot, and a turret standing out half way along.
+	for hand: float in [-1.0, 1.0]:
+		var face := hand * outer
+		_quad(st, Vector3(x0 + 11.0, -1.0, face + hand * 1.6), Vector3(x1, -1.0, face + hand * 1.6), Vector3(x1, 7.0, face), Vector3(x0 + 11.0, 7.0, face), Vector3(0.0, 0.3, hand))
+		_drum(Vector3(x0 + BARBICAN_LONG * 0.5, 0.0, hand * (outer + BARBICAN_TURRET - 2.2)), BARBICAN_TURRET, BARBICAN_WALK + 3.2)
 	# Parapets with merlons along both sides of the walk, on corbels.
 	var pitches := roundi(BARBICAN_LONG / 1.5)
 	for hand: float in [-1.0, 1.0]:
@@ -685,10 +732,13 @@ func _build_barbican() -> void:
 			if n % 2 == 0:
 				_box(st, Vector3(x - 0.9, BARBICAN_WALK + 1.1, minf(z_in, z_out)), Vector3(x + 0.9, BARBICAN_WALK + 2.5, maxf(z_in, z_out)))
 		# Slits, drawn on: the walls are solid.
-		for n in 6:
-			var x := lerpf(x0 + 12.0, x1 - 3.0, n / 5.0)
-			var middle := Vector3(x, 4.2, face + hand * 0.03)
-			_quad(dark, middle + Vector3(-0.16, -1.1, 0.0), middle + Vector3(0.16, -1.1, 0.0), middle + Vector3(0.16, 1.1, 0.0), middle + Vector3(-0.16, 1.1, 0.0), Vector3(0.0, 0.0, hand))
+		for row: float in [12.6, 18.6, 24.6]:
+			for n in 12:
+				var x := lerpf(x0 + 13.0, x1 - 4.0, (n + (0.5 if row > 15.0 and row < 20.0 else 0.0)) / 12.0)
+				if absf(x - (x0 + BARBICAN_LONG * 0.5)) < BARBICAN_TURRET:
+					continue
+				var middle := Vector3(x, row, face + hand * 0.03)
+				_quad(dark, middle + Vector3(-0.16, -1.1, 0.0), middle + Vector3(0.16, -1.1, 0.0), middle + Vector3(0.16, 1.1, 0.0), middle + Vector3(-0.16, 1.1, 0.0), Vector3(0.0, 0.0, hand))
 	# The outer gatehouse: a wall across the end with the gateway in it
 	# under a pointed head, a round tower either side, and the portcullis
 	# drawn up.
