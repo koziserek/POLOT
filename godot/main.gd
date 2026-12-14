@@ -329,9 +329,7 @@ func _ready() -> void:
 
 
 func _use_fc(which: int) -> void:
-	var build := OS.get_environment("POLOT_BETAFLIGHT_DIR")
-	if build.is_empty():
-		build = ProjectSettings.globalize_path("res://").path_join("../third_party/build").simplify_path()
+	var build := Settings.firmware_dir()
 	var sitl := build.path_join("betaflight_SITL.elf")
 	# Each airframe Betaflight flies keeps its own settings: what is tuned
 	# for one in the Configurator is not what the other wants.
@@ -348,9 +346,7 @@ func _use_fc(which: int) -> void:
 					ProjectSettings.globalize_path("user://ardupilot"))
 		FC_PX4_SITL:
 			# PX4 runs from its own build directory, beside ours.
-			var px4 := OS.get_environment("POLOT_PX4_DIR")
-			if px4.is_empty():
-				px4 = build.path_join("../px4/build/px4_sitl_default").simplify_path()
+			var px4 := Settings.px4_dir()
 			fc_error = drone.use_px4_sitl(px4, ProjectSettings.globalize_path("user://px4"))
 		_:
 			drone.use_builtin_fc()

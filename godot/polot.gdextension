@@ -6,6 +6,10 @@ reloadable = true
 [libraries]
 linux.debug.x86_64 = "res://../target/debug/libpolot_godot.so"
 linux.release.x86_64 = "res://../target/release/libpolot_godot.so"
+; For a build to hand out (scripts/build-release.sh): the library built
+; against an old C library, so that it loads on other Linux systems. The
+; export preset sets the feature "portable".
+linux.release.x86_64.portable = "res://../target/portable/x86_64-unknown-linux-gnu/release/libpolot_godot.so"
 windows.debug.x86_64 = "res://../target/debug/polot_godot.dll"
 windows.release.x86_64 = "res://../target/release/polot_godot.dll"
 macos.debug = "res://../target/debug/libpolot_godot.dylib"

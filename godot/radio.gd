@@ -215,7 +215,11 @@ func _find_stations() -> void:
 	var places: Array[String] = []
 	if OS.has_environment("POLOT_MUSIC"):
 		places.append(OS.get_environment("POLOT_MUSIC"))
-	places.append(ProjectSettings.globalize_path("res://").path_join("../Music").simplify_path())
+	if OS.has_feature("editor"):
+		places.append(ProjectSettings.globalize_path("res://").path_join("../Music").simplify_path())
+	else:
+		# A build handed out: beside its executable.
+		places.append(OS.get_executable_path().get_base_dir().path_join("Music"))
 	places.append(OS.get_environment("HOME").path_join("Music"))
 	folder = places[0]
 	for place in places:

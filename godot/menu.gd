@@ -184,10 +184,20 @@ func _ready() -> void:
 	middle.add_child(_track_about)
 
 	# Right: the conditions.
+	# The choices scroll if the window is too low for them; the button to
+	# fly stays in sight under them.
+	var side := VBoxContainer.new()
+	side.custom_minimum_size.x = 356
+	side.add_theme_constant_override("separation", 8)
+	columns.add_child(side)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	side.add_child(scroll)
 	var right := VBoxContainer.new()
-	right.custom_minimum_size.x = 340
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
-	columns.add_child(right)
+	scroll.add_child(right)
 	right.add_child(_heading("Gates (for the tracks laid out by rule)"))
 	_gate_size = OptionButton.new()
 	for id in Tracks.GATE_SIZES:
@@ -236,6 +246,13 @@ func _ready() -> void:
 	_controller = OptionButton.new()
 	for id in Settings.CONTROLLERS:
 		_controller.add_item(Settings.CONTROLLER_NAMES[id])
+	# A firmware that has not been built here is shown, but cannot be chosen.
+	for k in Settings.CONTROLLERS.size():
+		if not Settings.controller_available(Settings.CONTROLLERS[k]):
+			_controller.set_item_disabled(k, true)
+			_controller.set_item_text(k, Settings.CONTROLLER_NAMES[Settings.CONTROLLERS[k]] + "  (not installed)")
+	if not Settings.controller_available(Settings.controller):
+		Settings.controller = "builtin"
 	_controller.select(maxi(Settings.CONTROLLERS.find(Settings.controller), 0))
 	right.add_child(_controller)
 	_controller.item_selected.connect(func(_i: int) -> void: _show_curves_button())
@@ -271,19 +288,16 @@ func _ready() -> void:
 	_fixed_note.modulate = Color(1.0, 0.92, 0.6)
 	right.add_child(_fixed_note)
 
-	var gap := Control.new()
-	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right.add_child(gap)
 	var fly := Button.new()
 	fly.text = "Fly  (Enter)"
 	fly.custom_minimum_size.y = 56
 	fly.add_theme_font_size_override("font_size", 24)
 	fly.pressed.connect(_start)
-	right.add_child(fly)
+	side.add_child(fly)
 	var hint := Label.new()
 	hint.text = "Esc quits. In flight, Esc comes back here."
 	hint.modulate = Color(1, 1, 1, 0.55)
-	right.add_child(hint)
+	side.add_child(hint)
 
 	_wanted_track = Settings.track
 	_find_maps()

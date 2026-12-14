@@ -670,6 +670,27 @@ godot --path godot -- --map=res://maps/flat.tscn          # flat test field
 On NixOS without Godot installed, prefix the `godot` commands with
 `nix shell nixpkgs#godot -c`.
 
+### A build to hand out
+
+    scripts/build-release.sh
+
+writes `dist/POLOT-linux/` and `dist/POLOT-linux.tar.gz`: the game as a
+folder that runs on an x86-64 Linux with a Vulkan graphics card, without
+Godot, Rust or this repository. In it are the game's own maps, the Bistro
+if it has been fetched (which takes the build from 320 MB to nearly 1 GB),
+the built-in flight controller, the music in `Music/` if there is any, and
+a folder `credits/` naming what is other people's work. Not in it: the
+scenery packs from Fab. The Bistro goes in without its sounds, one of which
+may not be sold (`scripts/fetch-bistro.sh --silence` takes them out of a
+level fetched earlier). The library is linked against
+glibc 2.31 (with `cargo zigbuild`), so that it loads on systems older than
+the one it was built on; the Steam Runtime "sniper" has that version.
+
+The firmwares are not in it. The start screen shows a flight controller
+that is not installed as such and does not offer it; a folder `firmware/`
+beside the executable, holding what `third_party/build/` holds here, would
+bring them back.
+
 ### Real Betaflight (optional)
 
 Needs make, gcc, python3 and openssl; on NixOS the script fetches them itself.

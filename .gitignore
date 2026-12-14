@@ -14,3 +14,6 @@ godot/.godotfab/
 /promo/
 # The Bistro level, fetched by scripts/fetch-bistro.sh (900 MB, CC BY 4.0).
 godot/bistro/
+
+# Builds to hand out (scripts/build-release.sh).
+/dist/

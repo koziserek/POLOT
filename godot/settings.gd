@@ -27,6 +27,39 @@ const CONTROLLER_NAMES := {
 }
 
 static var from_menu := false
+
+
+## Where the flight-controller firmwares built for the sim are: the folder
+## `POLOT_BETAFLIGHT_DIR` names, else `third_party/build` in the source
+## tree, else (a build handed out) `firmware` beside the executable.
+static func firmware_dir() -> String:
+	var named := OS.get_environment("POLOT_BETAFLIGHT_DIR")
+	if not named.is_empty():
+		return named
+	if OS.has_feature("editor"):
+		return ProjectSettings.globalize_path("res://").path_join("../third_party/build").simplify_path()
+	return OS.get_executable_path().get_base_dir().path_join("firmware")
+
+
+## PX4 runs from its own build folder.
+static func px4_dir() -> String:
+	var named := OS.get_environment("POLOT_PX4_DIR")
+	return named if not named.is_empty() else firmware_dir().path_join("../px4/build/px4_sitl_default").simplify_path()
+
+
+## Whether the flight controller `id` (one of `CONTROLLERS`) can be flown
+## with here: the built-in one always, a firmware if it has been built.
+static func controller_available(id: String) -> bool:
+	match id:
+		"betaflight":
+			return FileAccess.file_exists(firmware_dir().path_join("libbetaflight_inprocess.so"))
+		"betaflight-sitl":
+			return FileAccess.file_exists(firmware_dir().path_join("betaflight_SITL.elf"))
+		"ardupilot-sitl":
+			return FileAccess.file_exists(firmware_dir().path_join("arducopter"))
+		"px4-sitl":
+			return DirAccess.dir_exists_absolute(px4_dir())
+	return true
 static var map := "res://maps/valley.tscn"
 static var time := "default"
 ## Wind speed, km/h, and the compass bearing it blows from, degrees

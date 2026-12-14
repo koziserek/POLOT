@@ -26,6 +26,9 @@ const THUMB := "polot_thumb.jpg"
 ## The demo level of every pack there is: [[name to show, scene path], ...].
 static func levels() -> Array:
 	var out := []
+	# A build handed out has no packs.
+	if not DirAccess.dir_exists_absolute(PACKS_DIR):
+		return out
 	for pack in DirAccess.get_directories_at(PACKS_DIR):
 		var files := DirAccess.get_files_at(PACKS_DIR + pack)
 		files.sort()
