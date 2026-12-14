@@ -75,6 +75,7 @@ struct Shared {
     paused: AtomicBool,
     noclip: AtomicBool,
     turtle: AtomicBool,
+    tutor: std::sync::atomic::AtomicU8,
     /// Stepped by hand (`Runtime::advance`) rather than by the clock, and
     /// how many steps are still owed.
     manual: AtomicBool,
@@ -102,6 +103,7 @@ impl Runtime {
             paused: AtomicBool::new(false),
             noclip: AtomicBool::new(sim.noclip),
             turtle: AtomicBool::new(sim.turtle),
+            tutor: std::sync::atomic::AtomicU8::new(sim.tutor),
             manual: AtomicBool::new(false),
             owed: std::sync::atomic::AtomicU32::new(0),
             wind: Mutex::new(sim.wind),
@@ -177,6 +179,11 @@ impl Runtime {
     /// Turtle mode on or off (`Sim::turtle`).
     pub fn set_turtle(&self, on: bool) {
         self.shared.turtle.store(on, Ordering::Relaxed);
+    }
+
+    /// The learner's help, a sum of `Sim::TUTOR_...` bits (`Sim::tutor`).
+    pub fn set_tutor(&self, bits: u8) {
+        self.shared.tutor.store(bits, Ordering::Relaxed);
     }
 
     /// Steady wind, world frame, m/s: the velocity of the air.
@@ -266,6 +273,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
         sim.wind = *shared.wind.lock().unwrap();
         sim.noclip = shared.noclip.load(Ordering::Relaxed);
         sim.turtle = shared.turtle.load(Ordering::Relaxed);
+        sim.tutor = shared.tutor.load(Ordering::Relaxed);
         // Sample the sticks as late as possible, right before they are used.
         let (input, _) = hub.latest();
         // Like a real FC: the switch arms only once throttle is low, and

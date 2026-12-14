@@ -368,6 +368,52 @@ white towers on the ring walls, which only the kit maps have.
 
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 
+### The flying school
+
+Twelve maps, `School 01 Throttle` to `School 12 Pro`, that take someone who
+has never flown to a championship course. Choose one on the start screen
+with "The lesson" as its track. The order is the one the best-known
+teaching material agrees on: Joshua Bardwell's lessons "How To Fly An FPV
+Multirotor" (managing altitude in hover, slow forward flight, turning,
+putting it all together, low-altitude manoeuvring, coordinated turns, the
+figure-8 drill, flips, rolls and the split-S), Oscar Liang's advice to
+start with self-levelling and leave it for rate mode as soon as possible,
+the simulators' training programmes (one stick at a time, each step
+checked), and MultiGP's time-trial tracks of a few 5 ft gates and flags.
+
+| | Lesson | What it teaches | Help given |
+| --- | --- | --- | --- |
+| 1 | Throttle and hover | take off, hold 2 m and 5 m, land | levelled; the other three sticks held |
+| 2 | Yaw | face four towers, a full turn each way | levelled, height held; roll and pitch held |
+| 3 | Forward, stop and back | fly out along a line, brake, return tail first | levelled, height held; roll and yaw held |
+| 4 | Sideways | slide right and left, stop over the pad | levelled, height held; pitch and yaw held |
+| 5 | The square | all four sticks; once with the height held, once without; land on the pad | levelled, then levelled only |
+| 6 | Rate mode | hover, three wide gates, turn round, land | none |
+| 7 | The circuit | coordinated turns round a left-hand oval of seven gates | none |
+| 8 | The figure eight | a left loop and a right loop, the change between them | none |
+| 9 | Up, down and low | a climb to 8 m, a descent, a slalom at knee height | none |
+| 10 | Split-S, dive and power loop | a loop over a gate, a dive through a ring on a tower, over a bar and back under | none |
+| 11 | Club time trial | five 1.5 m gates and five flags against the clock | none |
+| 12 | Championship course | thirteen 2.1 m by 1.8 m gates: slalom, dive, ladder with a split-S, power loop | none |
+
+Lessons 1 to 6 are scripted: a panel at the top says what to do, a ball of
+light shows where, and each step is checked before the next (a bar fills
+while a position has to be held). `N` skips a step, `Backspace` starts the
+lesson again, `R` puts the drone back on the pad. Lessons 7 to 12 are
+courses timed by lap, complete after three laps.
+
+The help comes from the sim itself (`Drone.set_tutor`, `Sim::tutor`):
+self-levelling (the roll and pitch stick set an angle of up to 30 degrees
+and centre means level), a held height (the throttle stick sets a rate of
+climb of up to 2.5 m/s and its middle hovers), and any of the roll, pitch
+and yaw sticks held at centre. Held sticks and the held height work with
+every flight controller; the levelling is the built-in controller's, so
+the scripted lessons want that one.
+
+A lesson is a list of steps in `maps/school.gd`, run by `lesson.gd`: a
+sentence, an optional ball to be inside, a test of the flight, and how
+long it must hold.
+
 ### Racing
 
 On a map with a course (the valley, `citadel_race`) laps are timed by

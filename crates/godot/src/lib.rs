@@ -44,6 +44,7 @@ struct Drone {
     paused: bool,
     noclip: bool,
     turtle: bool,
+    tutor: u8,
     manual_clock: bool,
     wind: Vec3,
     base: Base<Node3D>,
@@ -84,6 +85,7 @@ impl INode3D for Drone {
             paused: false,
             noclip: false,
             turtle: false,
+            tutor: 0,
             manual_clock: false,
             wind: Vec3::ZERO,
             base,
@@ -196,6 +198,7 @@ impl Drone {
         runtime.set_paused(self.paused);
         runtime.set_noclip(self.noclip);
         runtime.set_turtle(self.turtle);
+        runtime.set_tutor(self.tutor);
         runtime.set_manual_clock(self.manual_clock);
         runtime.set_wind(self.wind);
         self.runtime = Some(runtime);
@@ -617,6 +620,30 @@ impl Drone {
     #[func]
     fn is_turtle(&self) -> bool {
         self.turtle
+    }
+
+    /// Help for a learner, as a sum of: 1 self-levelling (built-in
+    /// controller only), 2 roll stick held at centre, 4 pitch stick held,
+    /// 8 yaw stick held, 16 height held (the throttle stick sets a rate of
+    /// climb and its middle hovers). 0 is none.
+    #[func]
+    fn set_tutor(&mut self, bits: i32) {
+        self.tutor = bits.clamp(0, 31) as u8;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_tutor(self.tutor);
+        }
+    }
+
+    #[func]
+    fn get_tutor(&self) -> i32 {
+        self.tutor as i32
+    }
+
+    /// Throttle stick position (0..1) at which the built-in controller
+    /// hovers this airframe.
+    #[func]
+    fn get_hover_throttle(&self) -> f32 {
+        self.params.hover_throttle()
     }
 
     /// Steady wind: the velocity of the air in world coordinates, m/s.

@@ -32,6 +32,11 @@ pub struct Sim {
     /// to turn backwards, as hard as the stick is pushed, and lift that
     /// side. Betaflight calls it "flip over after crash".
     pub turtle: bool,
+    /// Help for a learner, a sum of the `TUTOR_...` bits: self-levelling,
+    /// a held height, and sticks that are not yet in use held at centre.
+    pub tutor: u8,
+    /// What the held height has learnt about the throttle it takes.
+    hold_trim: f32,
     /// Simulated time since the last reset, s.
     pub time: f64,
     dt: f32,
@@ -48,6 +53,52 @@ impl Default for Sim {
 }
 
 impl Sim {
+    /// Tutor: the roll and pitch stick set an angle and centre means
+    /// level (built-in controller only).
+    pub const TUTOR_LEVEL: u8 = 1;
+    /// Tutor: the roll stick is held at centre.
+    pub const TUTOR_LOCK_ROLL: u8 = 2;
+    /// Tutor: the pitch stick is held at centre.
+    pub const TUTOR_LOCK_PITCH: u8 = 4;
+    /// Tutor: the yaw stick is held at centre.
+    pub const TUTOR_LOCK_YAW: u8 = 8;
+    /// Tutor: the throttle stick sets a rate of climb, and its middle
+    /// holds the height (multirotors).
+    pub const TUTOR_HOLD_HEIGHT: u8 = 16;
+    /// Fastest climb and descent with the height held, m/s.
+    pub const HOLD_CLIMB: f32 = 2.5;
+
+    /// The controls as the tutor passes them on.
+    fn tutored(&mut self, controls: &Controls) -> Controls {
+        let mut c = *controls;
+        if self.tutor & Self::TUTOR_LOCK_ROLL != 0 {
+            c.roll = 0.0;
+        }
+        if self.tutor & Self::TUTOR_LOCK_PITCH != 0 {
+            c.pitch = 0.0;
+        }
+        if self.tutor & Self::TUTOR_LOCK_YAW != 0 {
+            c.yaw = 0.0;
+        }
+        if self.tutor & Self::TUTOR_HOLD_HEIGHT != 0 && c.armed && !self.params.is_plane() {
+            if self.on_ground && c.throttle < 0.4 {
+                // Sitting on the ground until the stick asks to climb.
+                c.throttle = 0.0;
+                self.hold_trim = 0.0;
+            } else {
+                let stick = c.throttle * 2.0 - 1.0;
+                let asked = stick.signum() * ((stick.abs() - 0.15) / 0.85).max(0.0) * Self::HOLD_CLIMB;
+                let error = asked - self.state.velocity.y;
+                let hover = self.params.hover_throttle();
+                self.hold_trim = (self.hold_trim + 0.3 * hover * error * self.dt).clamp(-0.5 * hover, 0.5 * hover);
+                // Banked, less of the thrust holds the craft up.
+                let upright = (self.state.rotation * Vec3::Y).y.max(0.5);
+                c.throttle = ((hover + 0.35 * hover * error + self.hold_trim) / upright).clamp(0.0, 1.0);
+            }
+        }
+        c
+    }
+
     /// Physics and control loop rate, Hz.
     pub const RATE_HZ: f32 = 1000.0;
     /// Length of one step, s.
@@ -72,6 +123,8 @@ impl Sim {
             on_ground: false,
             noclip: false,
             turtle: false,
+            tutor: 0,
+            hold_trim: 0.0,
             time: 0.0,
             dt: Self::DT,
             hits: Vec::new(),
@@ -135,6 +188,8 @@ impl Sim {
     /// Run exactly one fixed step of flight controller + physics.
     pub fn step(&mut self, controls: &Controls) {
         let dt = self.dt;
+        let tutored = self.tutored(controls);
+        let controls = if self.tutor != 0 { &tutored } else { controls };
         let imu = self
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
@@ -151,6 +206,7 @@ impl Sim {
             airspeed: -through_air.z,
             time: self.time,
             dt,
+            level: self.tutor & Self::TUTOR_LEVEL != 0,
         });
 
         if turtle {
@@ -324,6 +380,48 @@ mod tests {
         for _ in 0..(seconds * Sim::RATE_HZ) as u32 {
             sim.step(controls);
         }
+    }
+
+    #[test]
+    fn the_tutor_levels_the_craft_and_banks_it_by_the_stick() {
+        let mut sim = Sim::default();
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, 20.0, 0.0), 0.0);
+        sim.tutor = Sim::TUTOR_LEVEL | Sim::TUTOR_HOLD_HEIGHT;
+        sim.state.rotation = Quat::from_rotation_z(0.6) * Quat::from_rotation_x(-0.4);
+        let centred = Controls { throttle: 0.5, armed: true, ..Default::default() };
+        run(&mut sim, 2.0, &centred);
+        let up = (sim.state.rotation * Vec3::Y).y;
+        assert!(up > 0.999, "centred sticks should level it, up.y = {up}");
+        // Height held with the stick in the middle.
+        let before = sim.state.position.y;
+        run(&mut sim, 3.0, &centred);
+        assert!(sim.state.velocity.y.abs() < 0.1, "should hold its height, climbing {}", sim.state.velocity.y);
+        assert!((sim.state.position.y - before).abs() < 0.5);
+        // Stick right: right side down, by about half the most allowed.
+        run(&mut sim, 1.5, &Controls { roll: 0.5, ..centred });
+        let right = sim.state.rotation * Vec3::X;
+        let bank = (-right.y).asin().to_degrees();
+        assert!((bank - 15.0).abs() < 3.0, "bank {bank} degrees");
+        // Stick forward: nose down.
+        run(&mut sim, 1.5, &Controls { pitch: 0.5, ..centred });
+        let nose = sim.state.rotation * Vec3::NEG_Z;
+        assert!(nose.y < -0.15, "nose should be down, nose.y = {}", nose.y);
+        // Stick up climbs at the rate asked.
+        run(&mut sim, 2.0, &Controls { throttle: 1.0, ..centred });
+        assert!((sim.state.velocity.y - Sim::HOLD_CLIMB).abs() < 0.4, "climb {}", sim.state.velocity.y);
+    }
+
+    #[test]
+    fn the_tutor_holds_a_locked_stick_at_centre() {
+        let mut sim = Sim::default();
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, 20.0, 0.0), 0.0);
+        sim.tutor = Sim::TUTOR_LEVEL | Sim::TUTOR_HOLD_HEIGHT | Sim::TUTOR_LOCK_ROLL | Sim::TUTOR_LOCK_PITCH;
+        let pushed = Controls { throttle: 0.5, roll: 1.0, pitch: 1.0, yaw: 0.5, armed: true };
+        run(&mut sim, 2.0, &pushed);
+        assert!((sim.state.rotation * Vec3::Y).y > 0.999, "locked sticks must not bank it");
+        assert!(sim.state.angular_velocity.y.abs() > 0.3, "the yaw stick is free and should turn it");
     }
 
     #[test]

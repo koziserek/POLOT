@@ -10,6 +10,7 @@ const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
 const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
+const School := preload("res://maps/school.gd")
 ## Maps built with a course of their own, and what it is.
 const CLASSIC := {
 	"valley": "The valley's own course: 14 gates round the lake, with a dive tower.",
@@ -244,6 +245,9 @@ func _show_map() -> void:
 		return
 	var id := _maps[picked[0]].get_file().get_basename()
 	_about.text = ABOUT.get(id, "")
+	var school := School.find(id)
+	if school >= 0:
+		_about.text = "Flying school, lesson %d of %d. %s" % [school + 1, School.LESSONS.size(), School.LESSONS[school]["about"]]
 	if _maps[picked[0]].begins_with(FabMap.PACKS_DIR):
 		id = _maps[picked[0]].get_base_dir().get_file()
 		_about.text = "A scenery pack converted from Fab. The first start takes a minute or so while its colliders are worked out; after that it loads in some ten seconds."
@@ -263,7 +267,10 @@ func _show_map() -> void:
 	_track_list.clear()
 	_tracks.append("")
 	_track_list.add_item("No track: free flight")
-	if CLASSIC.has(id):
+	if school >= 0:
+		_tracks.append("classic")
+		_track_list.add_item("The lesson")
+	elif CLASSIC.has(id):
 		_tracks.append("classic")
 		_track_list.add_item("Classic course")
 	for variant: Dictionary in Tracks.VARIANTS:
@@ -281,6 +288,8 @@ func _show_track() -> void:
 	var variant := Tracks.find(track)
 	if track == "":
 		_track_about.text = "No gates: just the map."
+	elif track == "classic" and School.find(id) >= 0:
+		_track_about.text = "The lesson as it is meant to be flown. From: %s" % School.LESSONS[School.find(id)]["from"]
 	elif track == "classic":
 		_track_about.text = CLASSIC.get(id, "")
 	elif variant >= 0:

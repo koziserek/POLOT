@@ -143,6 +143,10 @@ only one firmware runs at a time: their ports are fixed.
 Gains and rates are in `crates/core/src/control.rs` (multirotors) and
 `fly_plane` in `crates/core/src/fc.rs` (the plane). No configurator.
 
+The flying school's help (`Sim::tutor`): self-levelling is in `BuiltinFc::step`
+(`FcInput::level`, 30 degrees at full stick), the held height and the held
+sticks in `Sim::tutored`. Two unit tests cover them.
+
 ### How the tunes came about
 
 - **Racer on ArduPilot and PX4:** gains brought down by hand from the stock

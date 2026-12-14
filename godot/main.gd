@@ -88,6 +88,8 @@ var hud_race: Label
 var hud_info: Label
 ## Lap timing, or null on a map without a course.
 var race: Node
+## A flying lesson, or null: on the maps of the school (lesson.gd).
+var lesson: Node
 var key_throttle := 0.0
 ## Something else is flying (a film script): the keyboard's sticks are not
 ## written every frame.
@@ -290,6 +292,11 @@ func _ready() -> void:
 	if not race.setup(map, record_key):
 		race.queue_free()
 		race = null
+	if map.has_meta("lesson"):
+		lesson = preload("res://lesson.gd").new()
+		add_child(lesson)
+		lesson.setup(self, drone, race, layer, map.get_meta("lesson"))
+		_set_view(int((map.get_meta("lesson") as Dictionary).get("view", view)))
 
 	if controller == "betaflight":
 		_use_fc(FC_BETAFLIGHT)
@@ -344,6 +351,8 @@ func _process(delta: float) -> void:
 	model.set_surfaces(drone.get_surfaces())
 	if race:
 		race.advance(drone.global_position, 0.0 if drone.is_paused() else delta, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
+	if lesson:
+		lesson.advance(0.0 if drone.is_paused() else delta)
 	_update_outside(delta)
 	_update_fisheye()
 	_update_camera_look(delta)
@@ -459,6 +468,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				drone.reset()
 				if race:
 					race.restart()
+			KEY_N:
+				if lesson:
+					lesson.skip()
+			KEY_BACKSPACE:
+				if lesson:
+					key_throttle = 0.0
+					drone.reset()
+					if race:
+						race.restart()
+					lesson.again()
 			KEY_ENTER, KEY_KP_ENTER:
 				if race:
 					_go_to_spawn(race.start_spawn(spawns))
@@ -546,6 +565,7 @@ const HELP := [
 		["P", "pause"],
 		["Z", "turtle mode: armed, the stick turns that side's motors backwards to flip off its back"],
 		["X", "noclip: fly through everything"],
+		["N / Backspace", "flying school: skip the step / start the lesson again"],
 		["W / S", "keyboard: throttle up / down"],
 		["A / D", "keyboard: yaw left / right"],
 		["Arrows", "keyboard: pitch and roll"],

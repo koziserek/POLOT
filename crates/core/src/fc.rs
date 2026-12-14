@@ -20,7 +20,14 @@ pub struct FcInput<'a> {
     pub time: f64,
     /// Step length, s.
     pub dt: f32,
+    /// The tutor asks for self-levelling: the roll and pitch stick set an
+    /// angle of bank, not a rate, and centred sticks bring the craft level.
+    /// Only the built-in controller heeds it.
+    pub level: bool,
 }
+
+/// Bank at full stick when self-levelling, degrees.
+pub const LEVEL_MAX_TILT: f32 = 30.0;
 
 /// Health of the link to an out-of-process flight controller, accumulated
 /// since the last call to [`FlightController::take_link_stats`].
@@ -155,7 +162,23 @@ impl FlightController for BuiltinFc {
         if input.on_ground && c.throttle < 0.03 {
             self.pid.reset_integral();
         }
-        let setpoint = self.rates.body_setpoint(c);
+        let mut setpoint = self.rates.body_setpoint(c);
+        if input.level {
+            // Where "up" lies as the craft sees it tells how far it is
+            // banked right and nose down; the sticks say how far it should
+            // be, and the difference is turned at a rate that closes it.
+            let up = input.state.rotation.inverse() * glam::Vec3::Y;
+            let banked = (-up.x).atan2(up.y);
+            let nosed = up.z.atan2(up.y);
+            let most = LEVEL_MAX_TILT.to_radians();
+            let quick = 7.0;
+            let limit = 5.0;
+            let roll = (quick * (c.roll.clamp(-1.0, 1.0) * most - banked)).clamp(-limit, limit);
+            let pitch = (quick * (c.pitch.clamp(-1.0, 1.0) * most - nosed)).clamp(-limit, limit);
+            setpoint.x = -pitch;
+            setpoint.z = -roll;
+            setpoint.y *= 0.5;
+        }
         let demand = self.pid.update(setpoint, input.imu.gyro, input.dt);
         // The mixer works in thrust; thrust goes roughly with the square of
         // the ESC signal.
