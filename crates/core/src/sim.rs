@@ -110,7 +110,14 @@ impl Sim {
         Self::with_fc(params, fc)
     }
 
+    fn disturbances_for(params: &DroneParams) -> Disturbances {
+        Disturbances::for_rotors_of(
+            params.steady_rotor_speed(1.0, params.open_circuit_voltage(0.0)),
+        )
+    }
+
     pub fn with_fc(params: DroneParams, fc: Box<dyn FlightController>) -> Self {
+        let disturbances = Self::disturbances_for(&params);
         Self {
             params,
             fc,
@@ -128,7 +135,7 @@ impl Sim {
             time: 0.0,
             dt: Self::DT,
             hits: Vec::new(),
-            disturbances: Disturbances::default(),
+            disturbances,
             launching: None,
         }
     }
@@ -143,7 +150,7 @@ impl Sim {
             ..State::default()
         };
         self.fc.reset();
-        self.disturbances = Disturbances::default();
+        self.disturbances = Self::disturbances_for(&self.params);
         self.launching = None;
         self.motor_commands = [0.0; MAX_ROTORS];
         self.surface_commands = [0.0; MAX_SURFACES];

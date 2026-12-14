@@ -7,8 +7,14 @@ use glam::Vec3;
 use crate::dynamics::State;
 use crate::params::{PerRotor, MAX_ROTORS};
 
-/// Rotor speed at which vibration reaches its nominal amplitude, rad/s.
+/// Rotor speed at which vibration reaches its nominal amplitude, rad/s, on
+/// an airframe whose rotors turn no faster than the 5-inch racer's (which
+/// reach it at four-fifths of their full speed). See
+/// `Disturbances::for_rotors_of`.
 const VIBRATION_REFERENCE_SPEED: f32 = 3400.0;
+/// The share of its rotors' full speed at which a faster-turning airframe
+/// shakes as much.
+const VIBRATION_REFERENCE_SHARE: f32 = 0.816;
 /// Time constant of wake turbulence, s (about 12 Hz).
 const TURBULENCE_TAU: f32 = 0.013;
 
@@ -88,6 +94,8 @@ pub struct Disturbances {
     /// Rotation angle of each rotor, rad: the phase of its vibration.
     rotor_angle: PerRotor,
     turbulence: PerRotor,
+    /// Rotor speed at which vibration reaches its nominal amplitude, rad/s.
+    vibration_reference: f32,
 }
 
 impl Default for Disturbances {
@@ -96,11 +104,28 @@ impl Default for Disturbances {
             rng: Rng(0x9E37_79B9_7F4A_7C15),
             rotor_angle: [0.0; MAX_ROTORS],
             turbulence: [0.0; MAX_ROTORS],
+            vibration_reference: VIBRATION_REFERENCE_SPEED,
         }
     }
 }
 
 impl Disturbances {
+    /// For an airframe whose rotors reach `full_speed` rad/s flat out.
+    ///
+    /// How hard a rotor shakes the frame goes with how well it is balanced
+    /// for the speed it is made to turn at, not with that speed itself: a
+    /// tiny whoop's props turn twice as fast as the racer's and shake it no
+    /// harder. Measured against the racer's speed alone, its gyro was fed
+    /// three to four times the vibration, and the controller twitched and
+    /// threw thrust away answering it.
+    pub fn for_rotors_of(full_speed: f32) -> Self {
+        Self {
+            vibration_reference: VIBRATION_REFERENCE_SPEED
+                .max(VIBRATION_REFERENCE_SHARE * full_speed),
+            ..Self::default()
+        }
+    }
+
     /// Advance by one step; returns what the sensors read for `state`.
     pub fn sample(&mut self, state: &State, noise: &SensorNoise, dt: f32) -> Reading {
         // An out-of-balance rotor shakes the frame once per turn, in the
@@ -108,7 +133,7 @@ impl Disturbances {
         let mut shake = Vec3::ZERO;
         for (angle, w) in self.rotor_angle.iter_mut().zip(state.rotor_speed) {
             *angle = (*angle + w * dt) % std::f32::consts::TAU;
-            let strength = (w / VIBRATION_REFERENCE_SPEED).powi(2);
+            let strength = (w / self.vibration_reference).powi(2);
             shake += strength * Vec3::new(angle.cos(), 0.0, angle.sin());
         }
         Reading {

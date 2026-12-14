@@ -333,7 +333,9 @@ func _use_fc(which: int) -> void:
 	if build.is_empty():
 		build = ProjectSettings.globalize_path("res://").path_join("../third_party/build").simplify_path()
 	var sitl := build.path_join("betaflight_SITL.elf")
-	var workdir := ProjectSettings.globalize_path("user://betaflight")
+	# Each airframe Betaflight flies keeps its own settings: what is tuned
+	# for one in the Configurator is not what the other wants.
+	var workdir := ProjectSettings.globalize_path("user://betaflight" if drone.get_airframe() == "racer" else "user://betaflight-" + drone.get_airframe())
 	key_throttle = 0.0
 	fc_error = ""
 	match which:

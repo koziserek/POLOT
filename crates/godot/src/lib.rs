@@ -224,15 +224,17 @@ impl Drone {
         Vec3::Y * (self.params.stance() - DroneParams::default().stance())
     }
 
-    /// Betaflight is set up for the racer; anything else gets the built-in
-    /// controller and this to say why.
+    /// Betaflight flies the two small quads, with its stock tune: the
+    /// racer it is made for, and the tiny whoop, whose rotors turn it as
+    /// hard for its inertia as the racer's do. Anything else gets the
+    /// built-in controller and this to say why.
     fn betaflight_cannot_fly(&mut self) -> Option<GString> {
-        if self.params.airframe == Airframe::Racer {
+        if matches!(self.params.airframe, Airframe::Racer | Airframe::Whoop) {
             return None;
         }
         self.start(None);
         Some(GString::from(
-            "Betaflight here flies the 5-inch racer only: pick the built-in controller, ArduPilot or PX4 for this airframe",
+            "Betaflight here flies the 5-inch racer and the tiny whoop only: pick the built-in controller, ArduPilot or PX4 for this airframe",
         ))
     }
 

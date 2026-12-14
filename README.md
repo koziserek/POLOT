@@ -111,10 +111,14 @@ All are estimates of typical builds, as the racer is. The built-in controller,
 ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
 by how much less hard an airframe's rotors can turn it and how much more
 slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
-is set up for the racer only. The tiny whoop has been flown with the built-in
-controller alone: it hovers a little under a third of the way up the
-throttle stick, bounces off what it touches, and is watched in the chase
-view from an arm's length. Spawn points, the drawn model, the on-board
+flies the racer and the tiny whoop, each with its own settings folder
+(`betaflight/` and `betaflight-whoop/` in the user-data folder), on its
+stock tune: the whoop's rotors turn it as hard for its inertia as the
+racer's do. The whoop hovers a little under a third of the way up the
+throttle stick with the built-in controller and a little over half with
+Betaflight, which takes the stick as the motors' signal; it bounces off
+what it touches, and is watched in the chase view from an arm's length.
+It has not been tried with ArduPilot or PX4. Spawn points, the drawn model, the on-board
 camera and the prop sound follow the airframe.
 
 ### The plane

@@ -154,7 +154,8 @@ fn whoop() -> DroneParams {
     // It stands on its battery and the bottoms of its ducts, and what
     // meets a wall is a duct: a ball the size of one round each motor.
     let mut contact_points: Vec<Vec3> = motors.iter().map(|m| m.position - Vec3::Y * 0.004).collect();
-    contact_points.push(Vec3::new(0.0, -0.004, 0.0));
+    // The battery's underside is level with the ducts': it stands flat.
+    contact_points.push(Vec3::new(0.0, h - 0.004, 0.0));
     DroneParams {
         airframe: Airframe::Whoop,
         mass: 0.023,
@@ -171,7 +172,7 @@ fn whoop() -> DroneParams {
         thrust_coeff: 3.2e-9,
         torque_coeff: 0.0048,
         pitch_per_radian: 0.0045,
-        rotor_drag_coeff: 2.1e-6,
+        rotor_drag_coeff: 8.0e-7,
         rotor_inertia: 8.0e-9,
         motor_kv: 19_000.0 * std::f32::consts::TAU / 60.0,
         motor_resistance: 0.2,
@@ -182,6 +183,8 @@ fn whoop() -> DroneParams {
         capacity_ah: 0.3,
         battery_resistance: 0.07,
         max_rate: 720.0,
+        // The ducts keep some order in the wake it sinks into.
+        wash_turbulence: 0.18,
         collision_radius: 0.018,
         // Light plastic: it bounces off what it meets.
         restitution: 0.4,
