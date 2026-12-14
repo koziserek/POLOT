@@ -25,6 +25,7 @@ use polot_core::{
     ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
+use polot_core::glam::Vec3;
 use crate::betaflight::die_with_parent;
 use crate::frames::{geodetic, magnetometer, ned, pressure_at};
 
@@ -60,11 +61,15 @@ const PARAMS: &[(&str, &str)] = &[
     ("RC_MAP_ARM_SW", "5"),
     ("RC_MAP_FLTMODE", "6"),
     ("COM_FLTMODE1", "6"),
-    ("COM_FLTMODE2", "6"),
+    // Its second position: hold, where the craft keeps its place by itself
+    // (the pilot only watching) until a ground station gives it a mission.
+    ("COM_FLTMODE2", "4"),
     ("COM_FLTMODE3", "6"),
-    ("COM_FLTMODE4", "6"),
-    ("COM_FLTMODE5", "6"),
-    ("COM_FLTMODE6", "6"),
+    // From the middle of the mode switch up: stabilized, PX4's angle mode
+    // (the '/' key; it has no horizon mode, and gets stabilized for it).
+    ("COM_FLTMODE4", "8"),
+    ("COM_FLTMODE5", "8"),
+    ("COM_FLTMODE6", "8"),
     ("MAN_ARM_GESTURE", "0"),
     ("MC_AIRMODE", "1"),
     // The throttle stick straight to the motors, not re-centred on a hover.
@@ -86,6 +91,8 @@ const PARAMS: &[(&str, &str)] = &[
 /// [`settings_for`].
 const RACER_ROLL_PITCH: (f32, f32) = (0.5, 0.6);
 const RACER_YAW_GAIN: f32 = 0.8;
+/// The most rate-loop gain any airframe is given.
+const MOST_GAIN: f32 = 1.6;
 
 /// The parameters for one airframe: where its rotors are and which way they
 /// turn, its rates, and the racer's gains scaled by how much less hard its
@@ -142,12 +149,50 @@ pub fn settings_for(p: &DroneParams) -> Vec<(String, String)> {
     set("MC_ACRO_P_MAX".into(), p.max_rate);
     set("MC_ACRO_Y_MAX".into(), 0.75 * p.max_rate);
     let (gain, integral) = RACER_ROLL_PITCH;
-    set("MC_ROLLRATE_K".into(), gain * weaker.z * quicker);
-    set("MC_PITCHRATE_K".into(), gain * weaker.x * quicker);
-    set("MC_YAWRATE_K".into(), RACER_YAW_GAIN * weaker.y * quicker);
+    // Not beyond `MOST_GAIN`, though: a craft whose rotors turn it only a
+    // tenth as hard as the racer's would get ten times the gain, and with
+    // it ten times the gyro's noise on its motors. The hexacopter's ran
+    // from stop to stop sixteen times a second, at three times the current.
+    set("MC_ROLLRATE_K".into(), (gain * weaker.z * quicker).min(MOST_GAIN));
+    set("MC_PITCHRATE_K".into(), (gain * weaker.x * quicker).min(MOST_GAIN));
+    set("MC_YAWRATE_K".into(), (RACER_YAW_GAIN * weaker.y * quicker).min(1.5 * MOST_GAIN));
     set("MC_ROLLRATE_I".into(), integral * quicker);
     set("MC_PITCHRATE_I".into(), integral * quicker);
     set("IMU_GYRO_CUTOFF".into(), (80.0 * quicker).max(20.0));
+
+    // For when PX4 flies by itself (hold, a mission, offboard); none of it
+    // touches acro. Where this airframe hovers: PX4 takes half throttle and
+    // will not learn a hover more than a fifth of the range from what it is
+    // told, and the racer hovers at 22 %. And a waypoint's height counts as
+    // reached within 3 m, not 0.8: on a slope PX4 comes to each waypoint
+    // still settling from the climb, a metre or so off, and at 0.8 it flew
+    // past every one, stopped and came back for it.
+    set("MPC_THR_HOVER".into(), p.hover_signal().clamp(0.1, 0.8));
+    set("NAV_MC_ALT_RAD".into(), 3.0);
+    // PX4 keeps what it was once given, between runs: these are its own
+    // values, said outright so that nothing tried earlier lingers. (A climb
+    // limit of 15 m/s was tried for a fast mission: it shot 15 m over the
+    // head of every ramp.)
+    for (name, value) in [
+        ("MPC_Z_VEL_MAX_UP", 3.0),
+        ("MPC_Z_V_AUTO_UP", 3.0),
+        ("MPC_Z_VEL_MAX_DN", 1.5),
+        ("MPC_Z_V_AUTO_DN", 1.5),
+        ("MPC_ACC_HOR", 3.0),
+        ("MPC_JERK_AUTO", 4.0),
+        ("THR_MDL_FAC", 0.0),
+    ] {
+        set(name.into(), value);
+    }
+    // Anything else, or anything otherwise: `POLOT_PX4_SET=NAME=value,NAME=value`.
+    if let Ok(more) = std::env::var("POLOT_PX4_SET") {
+        for pair in more.split(',') {
+            if let Some((name, value)) = pair.split_once('=') {
+                out.retain(|(n, _)| n != name.trim());
+                out.push((name.trim().to_string(), value.trim().to_string()));
+            }
+        }
+    }
     out
 }
 
@@ -181,7 +226,45 @@ pub struct Px4Sitl {
     /// Steps since the firmware last sent motor outputs.
     since_outputs: u32,
     link: FcLinkStats,
+    /// For the barometer's and the compass's noise.
+    noise: u64,
+    /// The accelerometer's and the gyro's last readings, newest last.
+    recent: [(Vec3, Vec3); IMU_SPAN],
+    /// With the pilot only watching: has it flown, how many steps it has
+    /// since stood still on the ground, and the steps left of the arm
+    /// switch's blip that disarms it there.
+    flown: bool,
+    down_for: u32,
+    blip: u32,
 }
+
+/// PX4 as it comes disarms two seconds after a landing. We have that off, so
+/// that a pilot resting on the ground is not disarmed under their thumbs:
+/// but a mission that has landed then stands armed, its controller winding
+/// itself up against the ground until it drags the craft away. So with the
+/// pilot only watching we do it: after this many steps at rest on the ground
+/// the arm switch, which is low, goes high for a moment and low again, and
+/// low is disarmed.
+const DISARM_LANDED_AFTER: u32 = 2000;
+const BLIP_STEPS: u32 = 300;
+
+/// PX4 reads its inertial sensors 250 times a second and takes each reading
+/// to stand for the whole 4 ms since the last; we step, and send, 1000 times
+/// a second. So it saw one reading in four and never the other three: the
+/// jolt of a touchdown, one step long, mostly passed it by, and it went on
+/// believing it was sinking through the ground at the speed of its descent,
+/// its estimate of speed and of level running away from there. What it is
+/// sent is therefore the mean of the last four steps, which whichever
+/// reading it takes sums to what the craft really did.
+const IMU_SPAN: usize = 4;
+
+/// How unsteady the barometer and the compass read: a real one is never
+/// still. PX4 takes a sensor whose value does not change for dead ("BARO #0
+/// failed: STALE!"), and with the craft standing on the ground ours did not
+/// change at all: after a landing it lost its height, took the craft for
+/// flying again and dragged it along the ground. Metres of height, and gauss.
+const BARO_NOISE_M: f64 = 0.06;
+const COMPASS_NOISE: f32 = 0.002;
 
 impl Px4Sitl {
     pub fn launch(config: &Px4Config) -> io::Result<Self> {
@@ -234,6 +317,11 @@ impl Px4Sitl {
             sequence: 0,
             since_outputs: 0,
             link: FcLinkStats::default(),
+            noise: 0x2545_F491_4F6C_DD1D,
+            recent: [(Vec3::ZERO, Vec3::ZERO); IMU_SPAN],
+            flown: false,
+            down_for: 0,
+            blip: 0,
         })
     }
 
@@ -302,6 +390,18 @@ impl Px4Sitl {
         }
     }
 
+    /// Roughly normal, zero mean, unit variance; the same run after run.
+    fn jitter(&mut self) -> f64 {
+        let mut sum = 0.0;
+        for _ in 0..4 {
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 7;
+            self.noise ^= self.noise << 17;
+            sum += (self.noise >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+        }
+        sum * 1.732
+    }
+
     fn send_sensors(&mut self, input: &FcInput) {
         let s = input.state;
         let time_us = (self.time * 1e6) as u64;
@@ -310,8 +410,25 @@ impl Px4Sitl {
         let slow = self.steps.is_multiple_of(SLOW_SENSORS_EVERY);
         let mut p = Vec::with_capacity(65);
         p.extend_from_slice(&time_us.to_le_bytes());
-        let mag = magnetometer(s.rotation);
-        let values = [ned(input.imu.accel), ned(input.imu.gyro), mag];
+        let mut mag = magnetometer(s.rotation);
+        let mut heard = altitude;
+        if slow {
+            // The slow sensors, each time they are read afresh.
+            for axis in &mut mag {
+                *axis += COMPASS_NOISE * self.jitter() as f32;
+            }
+            heard += BARO_NOISE_M * self.jitter();
+        }
+        self.recent.rotate_left(1);
+        self.recent[IMU_SPAN - 1] = (input.imu.accel, input.imu.gyro);
+        // Before there are four of them, the newest stands for the rest.
+        let have = (self.steps as usize).clamp(1, IMU_SPAN);
+        let (mut accel, mut gyro) = (Vec3::ZERO, Vec3::ZERO);
+        for (a, g) in &self.recent[IMU_SPAN - have..] {
+            accel += *a / have as f32;
+            gyro += *g / have as f32;
+        }
+        let values = [ned(accel), ned(gyro), mag];
         for value in values.iter().flatten() {
             p.extend_from_slice(&value.to_le_bytes());
         }
@@ -319,7 +436,7 @@ impl Px4Sitl {
         // airspeed, the height the pressure stands for, and the air's
         // temperature.
         let pitot = 0.5 * 1.225 * input.airspeed.max(0.0).powi(2) / 100.0;
-        for value in [(pressure_at(altitude) / 100.0) as f32, pitot, altitude as f32, 25.0] {
+        for value in [(pressure_at(heard) / 100.0) as f32, pitot, heard as f32, 25.0] {
             p.extend_from_slice(&value.to_le_bytes());
         }
         // Which of them are fresh: accelerometer and gyro always, compass
@@ -358,7 +475,10 @@ impl Px4Sitl {
         if self.steps.is_multiple_of(RC_EVERY) {
             let mut p = Vec::with_capacity(42);
             p.extend_from_slice(&((time_us / 1000) as u32).to_le_bytes());
-            let channels = rc_channels(input);
+            let mut channels = rc_channels(input);
+            if self.blip > BLIP_STEPS / 2 {
+                channels[4] = 2000;
+            }
             for i in 0..18 {
                 let value = channels.get(i).copied().unwrap_or(u16::MAX);
                 p.extend_from_slice(&value.to_le_bytes());
@@ -388,6 +508,26 @@ impl FlightController for Px4Sitl {
             }
         }
         self.send_sensors(input);
+        self.blip = self.blip.saturating_sub(1);
+        let watched = input.controls.mode == polot_core::FlightMode::ViewOnly && !input.controls.armed;
+        let turning = self.motors.iter().any(|m| *m > 0.0);
+        if !watched {
+            (self.flown, self.down_for) = (false, 0);
+        } else if !input.on_ground {
+            (self.flown, self.down_for) = (true, 0);
+        } else if self.flown && !turning {
+            (self.flown, self.down_for) = (false, 0);
+        } else if self.flown && input.state.velocity.length() < 0.1 {
+            self.down_for += 1;
+            if self.down_for >= DISARM_LANDED_AFTER {
+                // And again after as long, for as long as the motors turn:
+                // PX4 refuses until it has found for itself that it has
+                // landed, which can take it some seconds more.
+                (self.down_for, self.blip) = (0, BLIP_STEPS);
+            }
+        } else {
+            self.down_for = 0;
+        }
         Outputs { motors: self.motors, surfaces: self.surfaces }
     }
 
@@ -423,6 +563,14 @@ fn rc_channels(input: &FcInput) -> [u16; 8] {
     channels[2] = (1000.0 + 1000.0 * c.throttle.clamp(0.0, 1.0)).round() as u16;
     channels[3] = stick(c.yaw);
     channels[4] = if c.armed { 2000 } else { 1000 };
+    // The mode switch: its first position of six, its second or its fourth.
+    // PX4 takes a mode from the switch only when the switch moves, so a
+    // mode set from a ground station while the pilot only watches stands.
+    channels[5] = match c.mode {
+        polot_core::FlightMode::Acro => 1083,
+        polot_core::FlightMode::ViewOnly => 1250,
+        polot_core::FlightMode::Angle | polot_core::FlightMode::Horizon => 1583,
+    };
     channels
 }
 

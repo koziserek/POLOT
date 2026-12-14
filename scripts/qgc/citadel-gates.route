@@ -1,0 +1,48 @@
+# bearing radius y_guess name
+0 574 0 start
+0 562 0 barbican_front
+0 548 0 barbican_mouth
+0 472 0 main_gate
+0 445 0 court
+-3 429 0 street1
+-14 429 0
+-18.4 407 0 ramp2_foot
+-45 406 35.56 ramp2_head
+-45 400 35.56 gate2
+-45 385 35.56 inside2
+-45 366 35.56
+-43 364 35.56 street2
+9 364 35.56
+13.3 342 35.56 ramp3_foot
+45 341 71.12 ramp3_head
+45 335 71.12 gate3
+45 320 71.12 inside3
+42 301 71.12 street3
+-7 301 71.12
+-11.1 279 71.12 ramp4_foot
+-50 278 106.68 ramp4_head
+-50 272 106.68 gate4
+-50 257 106.68 inside4
+-47 239 106.68 street4
+7 239 106.68
+11.5 217 106.68 ramp5_foot
+52 216 142.24 ramp5_head
+52 210 142.24 gate5
+52 195 142.24 inside5
+48 179 142.24 street5
+-7 179 142.24
+-13 177 142.24
+-11.8 157 142.24 ramp6_foot
+-68 156 177.8 ramp6_head
+-68 150 177.8 gate6
+-68 135 177.8 inside6
+-62 117 177.8 street6
+-30 119 177.8
+-24.5 127.5 177.8 keel_tunnel_before
+-21.63 124.8 177.8 keel_tunnel_mouth
+-16 120.67 177.8
+-10.9 118.13 177.8
+-5.5 116.54 177.8
+0 116 177.8 gate7_low
+0 54.4 213.36 gate7_high
+0 40 213.36 citadel_court

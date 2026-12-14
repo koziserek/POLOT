@@ -268,12 +268,16 @@ galleries and the wall-walk pass through all of them, the lowest gallery
 opens into the gate passage, and the top one crosses over it. All of it is
 solid as drawn except the corbels, and all of it is there to fly through.
 The inside of the galleries is limewashed so that it is not too dark to
-see. Before the main gate stands a barbican: a walled and roofed passage
-36 m long, 10 m wide and 9 m high inside, with a wall-walk and parapets on
-its roof, three holes in the roof to drop things through, and at its outer
-end a gatehouse with a raised portcullis between two round towers. The
-gate's own arch is walled up above the passage, so the barbican is the only
-way in at ground level. The ring walls of tiers 2 to 7 get the same parapet on corbels in
+see. Before the main gate stands a barbican: a tunnel 78 m long, 10 m wide
+and 9 m high, through a block of masonry as high as the wall, whose
+wall-walk runs out along its roof. Stone ribs cross the tunnel every 9 m,
+five shafts drop into it from the roof 19 m up (a drone fits down them), a
+second portcullis hangs half way along, a turret stands out of each flank,
+and at its outer end is a gatehouse with a raised portcullis between two
+round towers three-quarters the height of the gate's own. It is the only
+way in at ground level, and the roads of the plain, which the greybox
+brought together at the gate itself, are bent to meet in a paved court
+before its mouth. The ring walls of tiers 2 to 7 get the same parapet on corbels in
 white stone (not solid, as before). Past every tower, going away from the
 gate, flights of stairs 2.4 m wide go up through the ceilings from gallery
 to gallery and out on to the wall-walk, and from the court behind the main
@@ -293,8 +297,11 @@ the out-wall where each stream leaves (five), a wood yard at two villages,
 the head of each tier's cistern on its square (a roofed draw-well and a
 grating; the cisterns themselves are not there), the water mains as cover
 slabs up the ramps, a valve house, a foot stair up the cliff from each of tiers 1 to 5 to the next,
-and the goods hoist beside the keel. Bridges, foot stairs, well kerbs and
-the hoist's posts are solid.
+and the goods hoist beside the keel. The foot stairs are of timber: eight
+flights a metre wide turning back and forth between landings in a frame of
+posts, braces and rails against the rock, with a gangway to a postern door
+at the top. Bridges, the stairs' treads, landings and posts, well kerbs and
+the hoist's posts are solid; the stairs' rails and braces are not.
 
 The same script builds what the brief's notes asked for on things that were
 already there. Under the squares of tiers 2 to 5 the generator cuts a
@@ -796,6 +803,100 @@ the radio link's packet rate, channel 5 to arm. When the link is lost for
 
 The HUD names it "radio receiver over USB bridge" with the link quality.
 
+### Flight modes
+
+The `/` key goes round four ways of taking the sticks; the readout names the
+one in use when it is not acro.
+
+| Mode | Built-in | Betaflight SITL | ArduPilot | PX4 |
+| --- | --- | --- | --- | --- |
+| Acro | rates | acro | acro | acro |
+| View only | hovers | angle, height held by the sim | loiter | hold |
+| Angle | the stick sets the bank, centred is level | angle | stabilize | stabilized |
+| Horizon | level round the centre, rates at the ends of the stick | horizon | stabilize | stabilized |
+
+In **view only** nothing of the sticks is passed on but the arm switch: the
+craft keeps its place, and ArduPilot or PX4 waits there for a ground
+station (a mode chosen from the ground station stands, because the
+firmware takes a mode from the radio only when its switch moves). It is how
+a mission is watched, see below. The firmwares are told the mode on a radio
+channel: Betaflight on AUX2 (angle and horizon are added to its saved
+configuration on the next start, over whatever is there), ArduPilot on
+channel 5 and PX4 on channel 6. Planes have acro and view only. Not in the
+flying school, which sets its own help.
+
+### Missions with QGroundControl
+
+PX4 in POLOT flies missions planned in
+[QGroundControl](https://qgroundcontrol.com) (on NixOS
+`nix run nixpkgs#qgroundcontrol`). Start POLOT with PX4 (`--fc=px4-sitl`,
+or F2), press `/` once for view only, and QGroundControl finds the craft by
+itself. What it needs beyond that is a map to plan on, since the places are
+not on the globe: POLOT puts a map's origin near Zurich (47.397742 N,
+8.545594 E, 488 m), with the map's x to the east and its z to the south.
+
+```sh
+scripts/qgc-map.sh          # draws the Citadel from above, 10 cm to the pixel, and cuts 14 500 tiles
+scripts/qgc-map.sh serve    # serves them on http://localhost:8123
+```
+
+In QGroundControl choose the map provider `CustomURL` with the type `Custom`
+(Application Settings, General in 4.4, Maps in 5), and give the map server
+as `http://localhost:8123/{z}/{x}/{y}.png` (in 4.4 under Offline Maps,
+Options, "Custom Map URL"; in 5 on the Maps page). The Citadel is then the
+map of the Plan and Fly views, at every zoom, and waypoints are placed on
+its streets by hand. QGroundControl keeps the tiles it has fetched: after
+drawing the map anew, delete its default tile set under Offline Maps. The
+tiles are drawn from the map as it is on this computer and stay in `dist/`.
+
+`missions/citadel-gates.plan` is a mission made this way round: from the
+spawn point before the barbican, through the barbican and the main gate,
+round each tier's street, through the keel, up each ramp and through the
+gates of tiers 2 to 6, into the keel's tunnel on tier 6 and up the sloping
+tunnel that is the seventh gate, to land in the court of the fountain. It
+keeps 4 m over the ground all the way (heights in the plan are over the
+take-off point, so they rise with the city to 217 m), at 4 m/s, in 392
+items over 2.7 km. Open it in the Plan view, upload, and start it from the
+Fly view; the hexacopter (`--drone=hexa`) has the battery for it. Two
+seconds after a landing in view only POLOT disarms PX4, as PX4 would itself
+if that were not switched off for flying by hand.
+
+`missions/citadel-gates-fast.plan` is the same way at 10 m/s, in 149
+items: under nine minutes from take-off to landing. Its waypoints lie far
+apart wherever there is room overhead, so on the ramps it flies up to some
+metres higher than 4 m (PX4 climbs to a waypoint's height at once, not
+along the leg), it cuts the streets' curves within 3 m, and it slows to
+2.5 m/s for the sloping tunnel. It strays up to 2 m to the side where the
+slow one keeps within 1.3.
+
+The way was laid from a few points given by hand
+(`scripts/qgc/citadel-gates.route`) by `scripts/qgc/route.gd`, which finds
+the ground under every 3 m of it, steps aside from what stands in the
+street and checks the result against the map's solids (`SPARSE=1` for the
+fast one); `scripts/qgc/plan.py` writes the plan, and
+`scripts/qgc/fly_plan.py` uploads and starts one without a ground station.
+Any other map is drawn by `scripts/qgc/overhead.gd` and cut by
+`scripts/qgc/tiles.py` likewise.
+
+Three things about PX4 that a plan made by hand runs into:
+
+- **Level ground wants one height exactly.** Where a waypoint and the next
+  differ in height at all, PX4 lets itself arrive at up to its full climb
+  rate, and see-saws about the waypoint: a plan that followed every dip of
+  the paving swung between 3 and 8 m. `plan.py` gives every point within
+  half a metre of the last one's height that height. In QGroundControl,
+  type the same altitude for the waypoints of one street.
+- **It climbs to a waypoint's height at once**, not along the leg: under a
+  roof, waypoints on a slope lie close together.
+- **A higher climb limit is not faster.** At 15 m/s (`MPC_Z_V_AUTO_UP`) it
+  shot 15 m over the head of every ramp and came back down for the
+  waypoint; PX4's own 3 m/s stays.
+
+PX4 is given each airframe's hover throttle and counts a waypoint's height
+as reached within 3 m (`settings_for`); `POLOT_PX4_SET=NAME=value,...`
+gives it anything else for a try. PX4 keeps a parameter it was once given
+until it is given another.
+
 ## Controls
 
 | | Gamepad (mode 2) | Radio over USB | Keyboard (no stick device) |
@@ -814,11 +915,11 @@ The HUD names it "radio receiver over USB bridge" with the link quality.
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
-F2 switches flight controller, J and K tilt the camera down and up by 5
+F2 switches flight controller, / the flight mode (above), J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
 degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
 of a small camera (blur while turning and while flying fast and low, colour
-fringes, dark corners, noise, exposure that follows the scene), G richer light (light bouncing between
+fringes, dark corners, noise, exposure that follows the scene), G the gimbal view (the camera keeps level and the arrow keys aim it), E richer light (light bouncing between
 surfaces and haze the sun shines through, at a cost in frame rate), V changes
 the view (on board, chase, from the ground at the spawn point; in the chase
 view drag with the left mouse button to look around the quad and use the
@@ -827,6 +928,12 @@ hide the flight readout, the race readout and the settings lines, Y goes through
 (the citadel) the number keys jump between them.
 
 ## Camera tilt and stick curves
+
+G hangs the on-board camera in a **gimbal**: it keeps level whatever the
+craft does and turns with its heading, the left and right arrows pan it
+and the up and down arrows (or J and K, in steps) tilt it, from straight
+down to 60 degrees up. G again fixes it to the craft at the tilt it had.
+While it is on the arrow keys do not fly the craft from the keyboard.
 
 The start screen has two things a pilot sets once and keeps:
 
