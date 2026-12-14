@@ -261,10 +261,15 @@ func _ready() -> void:
 	drone.add_child(model)
 	if drone.is_plane():
 		model.setup_plane(drone.get_rotor_layout(), drone.get_prop_radius())
+	elif drone.get_airframe() == "whoop":
+		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius())
 	else:
 		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
 	# A bigger airframe is watched from further back.
 	chase_distance = CHASE_DISTANCE * maxf(1.0, 0.6 * model.size)
+	if model.size < 0.5:
+		# Something that fits in a hand is watched from an arm's length.
+		chase_distance = 0.6
 	outside = Camera3D.new()
 	outside.fov = OUTSIDE_FOV_DEG
 	outside.near = 0.05

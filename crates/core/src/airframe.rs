@@ -12,6 +12,9 @@ const LOWER_ROTOR: f32 = 0.85;
 pub enum Airframe {
     /// A 5" FPV quad on 6S: 0.65 kg, about fifteen times its weight in thrust.
     Racer,
+    /// A tiny whoop: 65 mm across with ducts round its 31 mm props, on one
+    /// cell, 23 g with its battery. For flying indoors and between things.
+    Whoop,
     /// A heavy-lift quad on 15" props: 8 kg.
     Heavy,
     /// A hexacopter on 10" props: 2.8 kg.
@@ -38,8 +41,9 @@ pub enum Layout {
 }
 
 impl Airframe {
-    pub const ALL: [Airframe; 6] = [
+    pub const ALL: [Airframe; 7] = [
         Airframe::Racer,
+        Airframe::Whoop,
         Airframe::Heavy,
         Airframe::Hexa,
         Airframe::X8,
@@ -51,6 +55,7 @@ impl Airframe {
     pub fn key(self) -> &'static str {
         match self {
             Airframe::Racer => "racer",
+            Airframe::Whoop => "whoop",
             Airframe::Heavy => "heavy",
             Airframe::Hexa => "hexa",
             Airframe::X8 => "x8",
@@ -65,7 +70,7 @@ impl Airframe {
 
     pub fn layout(self) -> Layout {
         match self {
-            Airframe::Racer | Airframe::Heavy => Layout::QuadX,
+            Airframe::Racer | Airframe::Whoop | Airframe::Heavy => Layout::QuadX,
             Airframe::Hexa => Layout::HexaX,
             Airframe::X8 => Layout::OctoQuadX,
             Airframe::X12 => Layout::DodecaHexaX,
@@ -76,6 +81,7 @@ impl Airframe {
     pub fn params(self) -> DroneParams {
         match self {
             Airframe::Racer => DroneParams::default(),
+            Airframe::Whoop => whoop(),
             Airframe::Heavy => heavy(),
             Airframe::Hexa => hexa(),
             Airframe::X8 => x8(),
@@ -130,6 +136,57 @@ fn with_15_inch_rotors(p: DroneParams) -> DroneParams {
         collision_radius: 0.08,
         restitution: 0.15,
         ..p
+    }
+}
+
+fn whoop() -> DroneParams {
+    // 65 mm between opposite motors. Betaflight's order, as on the racer.
+    // The battery hangs under the frame and the canopy sits on it, which
+    // puts the centre of mass all but in the plane of the props.
+    let (a, h) = (0.023, 0.001);
+    let radius = a * std::f32::consts::SQRT_2;
+    let motors = vec![
+        mount(135.0, radius, h, true, 1.0),
+        mount(45.0, radius, h, false, 1.0),
+        mount(-135.0, radius, h, false, 1.0),
+        mount(-45.0, radius, h, true, 1.0),
+    ];
+    // It stands on its battery and the bottoms of its ducts, and what
+    // meets a wall is a duct: a ball the size of one round each motor.
+    let mut contact_points: Vec<Vec3> = motors.iter().map(|m| m.position - Vec3::Y * 0.004).collect();
+    contact_points.push(Vec3::new(0.0, -0.004, 0.0));
+    DroneParams {
+        airframe: Airframe::Whoop,
+        mass: 0.023,
+        inertia: Vec3::new(6.5e-6, 1.2e-5, 6.0e-6),
+        contact_points,
+        motors,
+        // Four ducts and a canopy: much to push through the air for its weight.
+        drag_area: Vec3::new(0.0022, 0.0040, 0.0022),
+        angular_drag: 2.0e-6,
+        // An 0802 motor of 19 000 KV on one cell turning a three-bladed
+        // 31 mm propeller in a duct: 19 g of thrust flat out, which hovers
+        // it a little under a third of the way up the throttle stick.
+        prop_radius: 0.0155,
+        thrust_coeff: 3.2e-9,
+        torque_coeff: 0.0048,
+        pitch_per_radian: 0.0045,
+        rotor_drag_coeff: 2.1e-6,
+        rotor_inertia: 8.0e-9,
+        motor_kv: 19_000.0 * std::f32::consts::TAU / 60.0,
+        motor_resistance: 0.2,
+        max_current: 3.0,
+        brake_current: 2.0,
+        rotor_friction: 1.0e-8,
+        cells: 1,
+        capacity_ah: 0.3,
+        battery_resistance: 0.07,
+        max_rate: 720.0,
+        collision_radius: 0.018,
+        // Light plastic: it bounces off what it meets.
+        restitution: 0.4,
+        friction: 0.5,
+        ..DroneParams::default()
     }
 }
 
@@ -448,6 +505,13 @@ mod tests {
                 run(&mut sim, 0.6, &c);
                 let w = sim.state.angular_velocity;
                 assert!(w.length() < 0.05, "{key} after axis {axis}: {w}");
+                // And back the way it came, to be level for the next stick:
+                // left banked it would slide off faster than the lightest
+                // of them can fly, which is no test of its controller.
+                (c.roll, c.pitch, c.yaw) = (-sticks.0, -sticks.1, -sticks.2);
+                run(&mut sim, 0.3, &c);
+                (c.roll, c.pitch, c.yaw) = (0.0, 0.0, 0.0);
+                run(&mut sim, 0.6, &c);
             }
         }
     }

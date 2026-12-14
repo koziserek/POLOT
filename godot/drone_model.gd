@@ -167,6 +167,53 @@ func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades:
 	_layout = layout
 
 
+## The tiny whoop: a ring round each prop, the four joined by a plastic
+## frame, a canopy over the camera and the board, the battery slung under.
+## Drawn to the measures of `whoop()` in crates/core/src/airframe.rs.
+func setup_whoop(layout: PackedVector4Array, prop_radius: float) -> void:
+	var plastic := _mat(Color(0.95, 0.42, 0.08), 0.5, 0.0)
+	var dark := _mat(Color(0.05, 0.05, 0.06), 0.55, 0.1)
+	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
+	var reach := Vector2(layout[0].x, layout[0].z).length()
+	size = reach / RACER_REACH
+	var big := prop_radius / RACER_PROP
+	_blur_speed = BLUR_SPEED / sqrt(big)
+	camera_at = Vector3(0.0, 0.013, -0.019)
+	camera_tilt = 20.0
+	var hub: float = layout[0].y
+	for rotor in layout:
+		var at := Vector3(rotor.x, hub, rotor.z)
+		# The duct: a wall round the prop with a lip top and bottom.
+		var wall := TorusMesh.new()
+		wall.inner_radius = prop_radius + 0.0008
+		wall.outer_radius = prop_radius + 0.0022
+		wall.rings = 32
+		wall.ring_segments = 8
+		for lift in [-0.005, 0.0, 0.005]:
+			_add(wall, at + Vector3(0.0, lift, 0.0), plastic)
+		# Three spokes hold the motor in its middle.
+		for k in 3:
+			var spoke := _box(Vector3(prop_radius + 0.001, 0.0012, 0.002), at + Vector3(0.0, -0.006, 0.0), plastic)
+			spoke.rotation.y = TAU * k / 3.0 + 0.4
+			spoke.translate_object_local(Vector3(0.5 * prop_radius, 0.0, 0.0))
+	# The frame between the ducts, the canopy on it, the battery under it.
+	_box(Vector3(0.030, 0.002, 0.030), Vector3(0.0, hub - 0.006, 0.0), plastic)
+	_box(Vector3(0.022, 0.012, 0.028), Vector3(0.0, hub + 0.003, -0.002), dark)
+	_box(Vector3(0.018, 0.006, 0.020), Vector3(0.0, hub + 0.011, 0.001), dark)
+	_box(Vector3(0.012, 0.007, 0.050), Vector3(0.0, hub - 0.011, 0.003), _mat(Color(0.75, 0.75, 0.78), 0.4, 0.3))
+	var lens := _cylinder(0.004, 0.005, Vector3(0.0, hub + 0.006, -0.018), _mat(Color(0.02, 0.02, 0.05), 0.05, 0.6))
+	lens.rotation_degrees.x = 90.0 - camera_tilt
+	var antenna := _cylinder(0.0006, 0.03, Vector3(0.0, hub + 0.02, 0.014), dark)
+	antenna.rotation_degrees.x = 25.0
+	var light := StandardMaterial3D.new()
+	light.albedo_color = Color(0.4, 0.0, 0.0)
+	light.emission_enabled = true
+	light.emission = Color(1.0, 0.05, 0.02)
+	light.emission_energy_multiplier = 4.0
+	_box(Vector3(0.012, 0.003, 0.002), Vector3(0.0, hub + 0.002, 0.0125), light)
+	_rotors(layout, prop_radius, big, 3, metal, false)
+
+
 ## The plane: a high-wing trainer on three wheels, drawn to the measures of
 ## `plane()` in crates/core/src/airframe.rs. Its control surfaces move, see
 ## `set_surfaces`.

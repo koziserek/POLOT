@@ -18,6 +18,51 @@ extends Node3D
 ##
 ## The lamps and lanterns burn at dusk.
 
+const Kit := preload("res://maps/course_kit.gd")
+
+## The map's own course, for the tiny whoop. Off when another track is laid
+## over the map.
+@export var race_course := true
+
+## The whoop course: the points the racing line passes over (x, z; the
+## streets here are level, at height 0), and what stands at each. Out of the
+## crossing and up the street past the bistro's terrace, through the archway,
+## round the lamp posts where the street opens into the round place, back
+## through the archway and between the two bollards at its mouth, across
+## the crossing and down the west street, under the edge of a parasol, round
+## the lamp post at its far end and home. Some 170 m, flown at knee to chest
+## height. Every leg was checked against what is solid in the level: a
+## ball of 0.3 m passes along each.
+const COURSE := [
+	["arch", Vector2(-1.0, 4.0)],
+	["gate", Vector2(1.0, -4.0)],
+	["gate", Vector2(1.5, -13.0)],
+	["gate", Vector2(-1.0, -21.5)],
+	["gate", Vector2(-1.5, -29.0)],
+	["way", Vector2(-1.5, -36.0)],
+	["gate", Vector2(-3.0, -46.0)],
+	["gate", Vector2(-0.5, -53.0)],
+	["gate", Vector2(4.0, -48.0)],
+	["way", Vector2(3.0, -38.0)],
+	["gate", Vector2(1.2, -30.0)],
+	["gate", Vector2(1.35, -22.0)],
+	["way", Vector2(1.35, -16.0)],
+	["gate", Vector2(3.0, -10.0)],
+	["gate", Vector2(3.0, -3.0)],
+	["way", Vector2(0.0, 1.5)],
+	["gate", Vector2(-8.0, 3.0)],
+	["way", Vector2(-14.0, 3.5)],
+	["gate", Vector2(-20.0, 5.5)],
+	["way", Vector2(-25.0, 3.5)],
+	["way", Vector2(-29.5, 1.3)],
+	["gate", Vector2(-25.0, -1.5)],
+	["gate", Vector2(-17.0, 0.0)],
+	["way", Vector2(-9.0, 1.8)],
+]
+## A whoop gate's opening, m, and how high its sill stands.
+const GATE := Vector2(0.8, 0.7)
+const GATE_SILL := 0.4
+
 const LEVEL := "res://bistro/MainScene.tscn"
 const Settings := preload("res://settings.gd")
 ## A loose thing smaller than this in every direction is solid as a box.
@@ -63,9 +108,13 @@ func _ready() -> void:
 	_build_surround()
 	_light_lamps(_time() == "dusk")
 	_make_solid()
-	# Where the level's own walker stands: the middle of the crossing,
-	# looking up the long street. Then the far ends, and up high.
-	_spawn("Spawn", Vector3(-3.0, 0.0, 5.1), 200.0)
+	if race_course:
+		_build_course()
+	# The middle of the crossing, looking up the long street past the
+	# bistro: a few steps short of the whoop course's start. Then where the
+	# level's own walker stands, the far ends, and up high.
+	_spawn("Spawn", Vector3(-1.0, 0.0, 6.6), 0.0)
+	_spawn("Spawn_0_Crossing", Vector3(-3.0, 0.0, 5.1), 200.0)
 	_spawn("Spawn_1_Terrace", Vector3(-9.0, 0.0, -2.0), 120.0)
 	_spawn("Spawn_2_Up_the_street", Vector3(-28.0, 0.0, -52.0), 160.0)
 	_spawn("Spawn_3_Side_street", Vector3(16.0, 0.0, 34.0), 300.0)
@@ -170,6 +219,35 @@ func _build_sky_and_light() -> void:
 	add_child(world_env)
 	# There is no land to see clouds' shadows drift over.
 	set_meta("cloud_shadows", {"default": 0.0, "morning": 0.0, "noon": 0.0, "golden": 0.0, "dusk": 0.0})
+
+
+## The whoop course (see `COURSE`).
+func _build_course() -> void:
+	var course := Node3D.new()
+	course.name = "Course"
+	add_child(course)
+	var count := COURSE.size()
+	var gates := 0
+	for entry: Array in COURSE:
+		gates += 1 if entry[0] == "gate" else 0
+	var number := 0
+	for i in count:
+		var kind: String = COURSE[i][0]
+		if kind == "way":
+			continue
+		var p0: Vector2 = COURSE[(i - 1 + count) % count][1]
+		var p1: Vector2 = COURSE[i][1]
+		var p2: Vector2 = COURSE[(i + 1) % count][1]
+		var along := (p2 - p0).normalized()
+		var piece := Node3D.new()
+		piece.position = Vector3(p1.x, 0.0, p1.y)
+		piece.rotation.y = atan2(along.x, along.y)
+		course.add_child(piece)
+		if kind == "arch":
+			Kit.arch(piece, 1.6, 1.1)
+		else:
+			number += 1
+			Kit.gate(piece, Kit.lap_color(float(number) / (gates + 1)), GATE_SILL, number, GATE.x, GATE.y)
 
 
 ## The level is a film set: a few streets and nothing behind the houses.

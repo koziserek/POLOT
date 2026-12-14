@@ -10,6 +10,7 @@ const FILE := "user://settings.cfg"
 ## for them.
 const DRONES := {
 	"racer": "5\" racer, 6S, 0.65 kg",
+	"whoop": "Tiny whoop, 65 mm, 1S, 23 g",
 	"heavy": "Heavy quad, 15\" props, 8 kg",
 	"hexa": "Hexacopter, 10\" props, 2.8 kg",
 	"x8": "Coaxial quad (4x2), 15\" props, 14 kg",

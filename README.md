@@ -94,12 +94,13 @@ process, `POLOT_SCHED=default` the loop as well, for comparing.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are five, and a plane (`crates/core/src/airframe.rs`),
+motors and battery. There are six, and a plane (`crates/core/src/airframe.rs`),
 picked on the start screen or with `-- --drone=<name>`:
 
 | Name | What | Weight | Thrust to weight |
 | --- | --- | --- | --- |
 | `racer` | 5" FPV quad on 6S (the default) | 0.65 kg | 15 |
+| `whoop` | tiny whoop, 65 mm, ducted 31 mm props, 1S | 23 g | 3.3 |
 | `heavy` | heavy-lift quad, 15" props | 8 kg | 2.9 |
 | `hexa` | hexacopter, 10" props, 4S | 2.8 kg | 2.6 |
 | `x8` | coaxial quad, eight 15" rotors on four arms | 14 kg | 3.0 |
@@ -110,7 +111,10 @@ All are estimates of typical builds, as the racer is. The built-in controller,
 ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
 by how much less hard an airframe's rotors can turn it and how much more
 slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
-is set up for the racer only. Spawn points, the drawn model, the on-board
+is set up for the racer only. The tiny whoop has been flown with the built-in
+controller alone: it hovers a little under a third of the way up the
+throttle stick, bounces off what it touches, and is watched in the chase
+view from an arm's length. Spawn points, the drawn model, the on-board
 camera and the prop sound follow the airframe.
 
 ### The plane
@@ -474,6 +478,14 @@ scripts, sounds, sun and sky, lights it as this project's maps are lit (so
 the times of day work, and its lamps burn at dusk), and makes solid the
 simplified meshes the level brings for its houses and streets, with a box
 for each loose thing. It is a film set: there is nothing behind the houses.
+
+Its own course is for the tiny whoop (`-- --drone=whoop`, or the drone list
+on the start screen): 15 gates with openings of 0.8 by 0.7 m, their sills
+at knee height, and 170 m round. Up the street past the bistro's terrace,
+through the archway, round the lamp posts where the street opens into the
+round place, back through the archway and between the two bollards at its
+mouth, down the west street, round the lamp post at its end and home. Every
+leg was checked against what is solid in the level.
 
 ### Racing
 

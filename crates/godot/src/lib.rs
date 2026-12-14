@@ -416,7 +416,7 @@ impl Drone {
         best
     }
 
-    /// Which airframe to fly: "racer", "heavy", "hexa", "x8", "x12" or
+    /// Which airframe to fly: "racer", "whoop", "heavy", "hexa", "x8", "x12" or
     /// "plane". Best
     /// called before the node enters the tree; later it restarts the flight
     /// on the built-in controller. False if there is no such airframe.

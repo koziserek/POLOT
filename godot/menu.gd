@@ -18,6 +18,7 @@ const CLASSIC := {
 	"citadel_fancy": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
 	"citadel_simple": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
 	"flat": "A slalom of eight gates and a ring of towers. No lap timing.",
+	"bistro": "A course for the tiny whoop: 15 gates of 0.8 m, up the street past the terrace, twice through the archway, round the lamp posts and back. 170 m. Choose the tiny whoop as the drone.",
 	"islands": "The island's own lap: 12 gates up the beach, round the sea stack, back over the bay on floats, over the pier and down a dive tower. 940 m.",
 }
 ## Scenes in the maps folder that are not offered: they are another map
