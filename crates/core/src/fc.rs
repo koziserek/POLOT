@@ -1,6 +1,6 @@
 //! The seam between the airframe and whatever is flying it.
 
-use crate::control::{mix, Controls, RateController, Rates};
+use crate::control::{mix, Controls, FlightMode, RateController, Rates};
 use crate::dynamics::State;
 use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER};
 use crate::sensors::Reading;
@@ -25,6 +25,11 @@ pub struct FcInput<'a> {
     /// Only the built-in controller heeds it.
     pub level: bool,
 }
+
+/// In horizon mode, how far out the roll or pitch stick is when levelling
+/// starts to give way to plain rates, and where it has gone altogether.
+const HORIZON_FROM: f32 = 0.35;
+const HORIZON_TO: f32 = 0.75;
 
 /// Bank at full stick when self-levelling, degrees.
 pub const LEVEL_MAX_TILT: f32 = 30.0;
@@ -71,6 +76,12 @@ pub trait FlightController: Send {
     /// the sim loop. In-process controllers have none.
     fn take_link_stats(&mut self) -> Option<FcLinkStats> {
         None
+    }
+    /// Whether a craft left to this controller with centred sticks is flown
+    /// by something else (a mission, a ground station). The built-in one is
+    /// not: the sim helps it hover when the pilot only watches.
+    fn takes_orders_from_elsewhere(&self) -> bool {
+        true
     }
 }
 
@@ -169,7 +180,18 @@ impl FlightController for BuiltinFc {
             self.pid.reset_integral();
         }
         let mut setpoint = self.rates.body_setpoint(c);
-        if input.level {
+        // How much of the turning is levelling: all of it at an angle, none
+        // in acro; in horizon all with the sticks near centre, falling away
+        // to none from a third of the way out to three quarters.
+        let levelling = if input.level || c.mode == FlightMode::Angle || c.mode == FlightMode::ViewOnly {
+            1.0
+        } else if c.mode == FlightMode::Horizon {
+            let out = c.roll.abs().max(c.pitch.abs());
+            (1.0 - (out - HORIZON_FROM) / (HORIZON_TO - HORIZON_FROM)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if levelling > 0.0 {
             // Where "up" lies as the craft sees it tells how far it is
             // banked right and nose down; the sticks say how far it should
             // be, and the difference is turned at a rate that closes it.
@@ -181,9 +203,9 @@ impl FlightController for BuiltinFc {
             let limit = 5.0;
             let roll = (quick * (c.roll.clamp(-1.0, 1.0) * most - banked)).clamp(-limit, limit);
             let pitch = (quick * (c.pitch.clamp(-1.0, 1.0) * most - nosed)).clamp(-limit, limit);
-            setpoint.x = -pitch;
-            setpoint.z = -roll;
-            setpoint.y *= 0.5;
+            setpoint.x += levelling * (-pitch - setpoint.x);
+            setpoint.z += levelling * (-roll - setpoint.z);
+            setpoint.y *= 1.0 - 0.5 * levelling;
         }
         let demand = self.pid.update(setpoint, input.imu.gyro, input.dt);
         // The mixer works in thrust; thrust goes roughly with the square of
@@ -199,5 +221,9 @@ impl FlightController for BuiltinFc {
 
     fn name(&self) -> &str {
         "built-in"
+    }
+
+    fn takes_orders_from_elsewhere(&self) -> bool {
+        false
     }
 }

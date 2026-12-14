@@ -339,6 +339,7 @@ fn in_process_is_deterministic() {
                 roll: if t > 10.0 { (t * 7.0).sin() * 0.4 } else { 0.0 },
                 pitch: if t > 10.0 { (t * 5.0).cos() * 0.3 } else { 0.0 },
                 yaw: if t > 10.5 { 0.3 } else { 0.0 },
+                ..Controls::default()
             };
             sim.step(&controls);
             trace.push(sim.motor_commands);

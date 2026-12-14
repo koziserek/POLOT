@@ -33,7 +33,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::{Mat3, Quat, Vec3};
-use polot_core::{FcInput, FcLinkStats, FlightController, Outputs, PerRotor, MAX_ROTORS};
+use polot_core::{FcInput, FcLinkStats, FlightController, FlightMode, Outputs, PerRotor, MAX_ROTORS};
 
 const PORT_MOTORS: u16 = 9002; // SITL -> us
 const PORT_STATE: u16 = 9003; // us -> SITL
@@ -53,6 +53,9 @@ const RC_EVERY_N_STEPS: u64 = 2;
 const DEFAULT_CLI: &[&str] = &[
     // Arm on AUX1 high.
     "aux 0 0 0 1700 2100 0 0",
+    // AUX2: angle in its middle, horizon high, acro low (the '/' key).
+    "aux 1 1 1 1300 1700 0 0",
+    "aux 2 2 1 1700 2100 0 0",
     // The virtual accelerometer is ideal: mark it calibrated so arming isn't blocked.
     "set acc_calibration = 0,0,0,1",
     // Allow arming at any attitude (after a crash, say).
@@ -92,7 +95,12 @@ impl BetaflightSitl {
             ));
         }
         fs::create_dir_all(&config.workdir)?;
-        if !config.workdir.join("eeprom.bin").exists() {
+        // On first run, and again when our settings have grown since the
+        // config was made: they are laid over what is saved, so the pilot's
+        // own changes stay.
+        let ours = DEFAULT_CLI.join("\n") + "\n";
+        let applied = fs::read_to_string(config.workdir.join("polot-defaults.cli")).unwrap_or_default();
+        if !config.workdir.join("eeprom.bin").exists() || applied != ours {
             provision(&config.binary, &config.workdir)?;
         }
 
@@ -208,6 +216,11 @@ impl FlightController for BetaflightSitl {
         // quad back to the start. It is disarmed by the arm switch going low.
     }
 
+    /// Betaflight flies nothing by itself: watched only, it is helped to hover.
+    fn takes_orders_from_elsewhere(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &str {
         "Betaflight SITL"
     }
@@ -225,7 +238,8 @@ impl Drop for BetaflightSitl {
 }
 
 /// RC channels in microseconds (1000..2000), in Betaflight's default channel
-/// order: roll, pitch, throttle, yaw, then AUX1 (arm) and unused AUX channels.
+/// order: roll, pitch, throttle, yaw, then AUX1 (arm), AUX2 (the flight
+/// mode) and unused AUX channels.
 pub(crate) fn rc_channels(input: &FcInput) -> [u16; 16] {
     let c = input.controls;
     let stick = |v: f32| (1500.0 + 500.0 * v.clamp(-1.0, 1.0)).round() as u16;
@@ -235,6 +249,12 @@ pub(crate) fn rc_channels(input: &FcInput) -> [u16; 16] {
     channels[2] = (1000.0 + 1000.0 * c.throttle.clamp(0.0, 1.0)).round() as u16;
     channels[3] = stick(c.yaw);
     channels[4] = if c.armed { 2000 } else { 1000 };
+    channels[5] = match c.mode {
+        FlightMode::Acro => 1000,
+        // Watched only, it holds itself level; the sim holds its height.
+        FlightMode::Angle | FlightMode::ViewOnly => 1500,
+        FlightMode::Horizon => 2000,
+    };
     channels
 }
 

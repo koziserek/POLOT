@@ -38,13 +38,16 @@ const SERVO_MAGIC_32: u16 = 29569;
 /// same for every airframe: flown in acro, armed by a switch, with nothing
 /// that would take the sticks away from the pilot.
 const DEFAULTS: &str = "\
-# Every position of the mode switch is acro.
+# The mode switch (channel 5): acro low, then loiter (the pilot only
+# watching: it keeps its place until a ground station says otherwise),
+# stabilize from its middle up (the '/' key; ArduCopter has no horizon
+# mode, and gets stabilize for it).
 FLTMODE1 1
-FLTMODE2 1
+FLTMODE2 5
 FLTMODE3 1
-FLTMODE4 1
-FLTMODE5 1
-FLTMODE6 1
+FLTMODE4 0
+FLTMODE5 0
+FLTMODE6 0
 # Arm and disarm on channel 7.
 RC7_OPTION 153
 # The sim's sensors are ideal: no pre-arm checks to wait for.
@@ -252,6 +255,15 @@ impl ArduPilotSitl {
         let ours = workdir.join("polot.parm");
         if !ours.exists() {
             fs::write(&ours, settings_for(&config.params))?;
+        } else if !plane {
+            // A file from before the mode switch had modes on it, when every
+            // position was acro: give it today's, and leave the rest alone.
+            let had = fs::read_to_string(&ours)?;
+            let old = "FLTMODE1 1\nFLTMODE2 1\nFLTMODE3 1\nFLTMODE4 1\nFLTMODE5 1\nFLTMODE6 1\n";
+            if had.contains(old) {
+                let new = "FLTMODE1 1\nFLTMODE2 5\nFLTMODE3 1\nFLTMODE4 0\nFLTMODE5 0\nFLTMODE6 0\n";
+                fs::write(&ours, had.replace(old, new))?;
+            }
         }
         let (_, outputs) = frame(config.params.airframe.layout());
 
@@ -414,6 +426,11 @@ fn rc_channels(input: &FcInput) -> [u16; 8] {
     channels[1] = stick(-c.pitch);
     channels[2] = (1000.0 + 1000.0 * c.throttle.clamp(0.0, 1.0)).round() as u16;
     channels[3] = stick(c.yaw);
+    channels[4] = match c.mode {
+        polot_core::FlightMode::Acro => 1000,
+        polot_core::FlightMode::ViewOnly => 1300,
+        polot_core::FlightMode::Angle | polot_core::FlightMode::Horizon => 1550,
+    };
     channels[6] = if c.armed { 2000 } else { 1000 };
     channels
 }

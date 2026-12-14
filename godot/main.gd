@@ -15,8 +15,9 @@ extends Node3D
 ## (where there is no room to take off), 1-9 = jump to a spawn point, F2 = next flight
 ## controller, J / K = tilt the camera down / up by 5 degrees, H / L = narrow /
 ## widen its field of view by 5 degrees, F = fisheye lens on / off, B = the
-## look of a small camera on / off (see `camera_look.gdshader`), G = richer
-## light on / off (light bouncing between surfaces, and haze that the sun
+## look of a small camera on / off (see `camera_look.gdshader`), G = gimbal
+## view on / off (the on-board camera keeps level and is aimed with the arrow
+## keys), E = richer light on / off (light bouncing between surfaces, and haze that the sun
 ## shines through; costs frame rate), V = next
 ## view (on board, chase, from the ground), P = pause, Shift+M = prop sound on / off,
 ## - / = = props quieter / louder, M = music on / off, N = next radio station,
@@ -70,6 +71,15 @@ const CHASE_DISTANCE_MAX := 40.0
 const CHASE_SWING := 6.0
 ## Eye height of the pilot standing at the spawn point, m.
 const GROUND_EYE_HEIGHT := 1.7
+
+## The flight modes of the '/' key, as `Drone.set_flight_mode` counts them:
+## the name on the readout, and what the radio says on choosing it.
+const FLIGHT_MODES := [
+	["ACRO", "acro: the sticks set rates of turn"],
+	["VIEW ONLY", "view only: your sticks are not passed on, the drone hovers. The arm switch still disarms"],
+	["ANGLE", "angle: the stick sets the bank, centred is level"],
+	["HORIZON", "horizon: level round the centre of the stick, rolls over at its ends"],
+]
 
 enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_COUNT }
 enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
@@ -127,6 +137,20 @@ var camera_look := false
 ## How dark cloud shadows are here and now, and how far they have drifted.
 var cloud_shade := 0.0
 var cloud_drift := Vector2.ZERO
+## The gimbal view (G): the on-board camera hangs level whatever the craft
+## does, follows its heading, and is aimed with the arrow keys. How far it
+## is turned to the right of the heading and raised above the horizon, in
+## degrees, and the heading it follows.
+var gimbal := false
+var gimbal_pan := 0.0
+var gimbal_tilt := -10.0
+var gimbal_heading := 0.0
+## The fixed camera's tilt, kept while the gimbal has the camera.
+var fixed_tilt := 0.0
+const GIMBAL_PAN_RATE := 70.0
+const GIMBAL_TILT_RATE := 50.0
+const GIMBAL_FOLLOW := 5.0
+
 ## Bounced light and sunlit haze, see `_set_rich_light`.
 var rich_light := false
 var look_layer: CanvasLayer
@@ -361,8 +385,8 @@ func _process(delta: float) -> void:
 		key_throttle = clampf(key_throttle + climb * KEY_THROTTLE_RATE * delta, 0.0, 1.0)
 		drone.set_sticks(
 			key_throttle,
-			KEY_STICK * (float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT))),
-			KEY_STICK * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))),
+			0.0 if gimbal else KEY_STICK * (float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT))),
+			0.0 if gimbal else KEY_STICK * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))),
 			KEY_STICK * (float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))),
 		)
 	model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta)
@@ -372,6 +396,7 @@ func _process(delta: float) -> void:
 	if lesson:
 		lesson.advance(0.0 if drone.is_paused() else delta)
 	_update_outside(delta)
+	_update_gimbal(delta)
 	_update_fisheye()
 	_update_camera_look(delta)
 	_update_clouds(delta)
@@ -462,6 +487,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				_show_help(help_layer == null or not help_layer.visible)
 			return
+		if event.unicode == 47 or (event.keycode == KEY_SLASH and not event.shift_pressed and event.unicode == 0):
+			if not leaving:
+				_next_flight_mode()
+			return
 		if leaving:
 			# Only two answers: Q leaves, Escape (or the help's own keys)
 			# goes back to the flight.
@@ -539,6 +568,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera_look = not camera_look
 				_apply_lens()
 			KEY_G:
+				_set_gimbal(not gimbal)
+			KEY_E:
 				_set_rich_light(not rich_light)
 			KEY_V:
 				_set_view((view + 1) % VIEW_COUNT)
@@ -567,6 +598,24 @@ func _unhandled_input(event: InputEvent) -> void:
 					_go_to_spawn(number)
 
 
+## The '/' key: acro, view only, angle, horizon, and round again.
+func _next_flight_mode() -> void:
+	if lesson:
+		Radio.say("the flying school sets its own help: no flight modes here")
+		return
+	var mode: int = (drone.get_flight_mode() + 1) % FLIGHT_MODES.size()
+	if drone.is_plane() and mode > 1:
+		# A plane has the two: flown by hand, or watched.
+		mode = 0
+	drone.set_flight_mode(mode)
+	var said: String = FLIGHT_MODES[mode][1]
+	if mode == 1 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
+		said = "view only: your sticks are not passed on; the firmware holds its place until a ground station tells it otherwise. The arm switch still disarms"
+	elif mode == 3 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
+		said = "horizon: this firmware has none, it flies its angle mode"
+	Radio.say(said)
+
+
 func _apply_prop_volume(volume: float) -> void:
 	drone.set_sound_volume(0.0 if muted else volume)
 
@@ -581,12 +630,13 @@ const HELP := [
 		["T", "catapult the plane into the air"],
 		["F2", "next flight controller"],
 		["P", "pause"],
+		["/", "next flight mode: acro, view only (sticks not passed on), angle, horizon"],
 		["Z", "turtle mode: armed, the stick turns that side's motors backwards to flip off its back"],
 		["X", "noclip: fly through everything"],
 		["N / Backspace", "flying school: skip the step / start the lesson again"],
 		["W / S", "keyboard: throttle up / down"],
 		["A / D", "keyboard: yaw left / right"],
-		["Arrows", "keyboard: pitch and roll"],
+		["Arrows", "keyboard: pitch and roll; in the gimbal view (G), aim the camera"],
 	]],
 	["Race", [
 		["Enter", "restart the race at its start"],
@@ -606,7 +656,8 @@ const HELP := [
 		["H / L", "narrow / widen the field of view"],
 		["F", "fisheye lens"],
 		["B", "the look of a small camera"],
-		["G", "richer light (costs frame rate)"],
+		["G", "gimbal view: the camera keeps level; the arrows aim it"],
+		["E", "richer light (costs frame rate)"],
 		["Mouse", "chase view: drag to look round, wheel for distance"],
 	]],
 	["Sound", [
@@ -906,7 +957,37 @@ func _update_fisheye() -> void:
 	fisheye_lens.set_shader_parameter("screen_height", window.y)
 
 
+## The gimbal view on or off. Off, the camera is fixed to the craft again at
+## the tilt it had.
+func _set_gimbal(on: bool) -> void:
+	if on == gimbal:
+		return
+	gimbal = on
+	if on:
+		fixed_tilt = camera.rotation_degrees.x
+		gimbal_heading = _heading()
+		Radio.say("gimbal view: the camera keeps level, the arrow keys aim it")
+	else:
+		camera.rotation_degrees = Vector3(fixed_tilt, 0.0, 0.0)
+		Radio.say("fixed camera")
+
+
+## Aim the gimbal by the arrow keys and hold the camera where it points:
+## level, whatever the craft does, and turning with its heading.
+func _update_gimbal(delta: float) -> void:
+	if not gimbal:
+		return
+	if not leaving and not (help_layer and help_layer.visible):
+		gimbal_pan = wrapf(gimbal_pan + GIMBAL_PAN_RATE * delta * (float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT))), -180.0, 180.0)
+		gimbal_tilt = clampf(gimbal_tilt + GIMBAL_TILT_RATE * delta * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))), -90.0, 60.0)
+	gimbal_heading = lerp_angle(gimbal_heading, _heading(), 1.0 - exp(-GIMBAL_FOLLOW * delta))
+	camera.global_basis = Basis(Vector3.UP, gimbal_heading - deg_to_rad(gimbal_pan)) * Basis(Vector3.RIGHT, deg_to_rad(gimbal_tilt))
+
+
 func _tilt_camera(by_deg: float) -> void:
+	if gimbal:
+		gimbal_tilt = clampf(gimbal_tilt + by_deg, -90.0, 60.0)
+		return
 	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x + by_deg, 0.0, CAMERA_TILT_MAX_DEG)
 	if own_tilt:
 		Settings.camera_tilt = snappedf(camera.rotation_degrees.x, 0.5)
@@ -936,6 +1017,10 @@ func _update_osd(state: String) -> void:
 	osd.state = state
 	osd.paused = drone.is_paused()
 	osd.flag = ("TURTLE" if drone.is_turtle() else "") + (" NOCLIP" if drone.is_noclip() else "")
+	if gimbal:
+		osd.flag = (osd.flag + " GIMBAL").strip_edges()
+	if drone.get_flight_mode() != 0:
+		osd.flag = (FLIGHT_MODES[drone.get_flight_mode()][0] + " " + osd.flag).strip_edges()
 	osd.throttle = drone.get_sticks().x
 	osd.velocity = drone.get_velocity()
 	osd.place = drone.position
@@ -971,10 +1056,18 @@ func _update_hud() -> void:
 			state = "ARM SWITCH ON, FLIGHT CONTROLLER NOT READY (cycle the switch)"
 	elif drone.is_arm_pending():
 		state = "LOWER THROTTLE TO ARM"
+	else:
+		# Armed from a ground station, not by our switch: the firmware's
+		# own doing shows in its motors.
+		for m in drone.get_motor_commands():
+			if m > 0.0:
+				state = "ARMED BY THE FIRMWARE"
 	if drone.is_turtle():
 		state = "TURTLE MODE (Z): push the stick to a side" if drone.is_armed() else "TURTLE MODE (Z): arm to turn over"
 	if drone.is_noclip():
 		state += "  |  NOCLIP (X)"
+	if drone.get_flight_mode() != 0:
+		state += "  |  %s (/)" % FLIGHT_MODES[drone.get_flight_mode()][0]
 	var device := drone.get_stick_device()
 	if device.is_empty():
 		device = "keyboard"
@@ -1003,8 +1096,9 @@ func _update_hud() -> void:
 	if track_name != "":
 		device += "  |  track: " + track_name
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
-	hud_info.text = "camera tilt %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (G), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc then Q quit, F1 or ? all keys  |  radio: %s (M)" % [
-		roundi(camera.rotation_degrees.x),
+	hud_info.text = "camera %s %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (E), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc then Q quit, F1 or ? all keys  |  radio: %s (M)" % [
+		"on its gimbal (G, arrows)," if gimbal else "tilt",
+		roundi(gimbal_tilt if gimbal else camera.rotation_degrees.x),
 		roundi(camera.fov),
 		"fisheye lens" if fisheye else "flat lens",
 		"on" if camera_look else "off",

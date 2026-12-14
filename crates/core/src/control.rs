@@ -4,6 +4,39 @@ use glam::Vec3;
 
 use crate::params::{DroneParams, PerRotor, MAX_ROTORS};
 
+/// How the sticks are taken: what the pilot has asked of whichever
+/// controller flies the craft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlightMode {
+    /// The roll and pitch stick set a rate of turn; nothing levels the craft.
+    #[default]
+    Acro,
+    /// The pilot only watches: the sticks are not passed on. The controller
+    /// is sent centred sticks and the throttle at its middle, to fly as it
+    /// is told from elsewhere (a ground station's mission, a program). The
+    /// built-in controller, which has nobody else to listen to, hovers.
+    ViewOnly,
+    /// The roll and pitch stick set an angle of bank, and centred sticks
+    /// bring the craft level.
+    Angle,
+    /// Levels like `Angle` round the centre of the sticks and turns at a
+    /// rate like `Acro` towards their ends, so it can still be rolled over.
+    Horizon,
+}
+
+impl FlightMode {
+    pub const ALL: [FlightMode; 4] =
+        [FlightMode::Acro, FlightMode::ViewOnly, FlightMode::Angle, FlightMode::Horizon];
+
+    pub fn from_index(index: u8) -> Self {
+        Self::ALL[index as usize % Self::ALL.len()]
+    }
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+}
+
 /// Pilot input. Sticks follow the usual convention: positive roll = right,
 /// positive pitch = nose down (stick forward), positive yaw = nose right.
 #[derive(Clone, Copy, Debug, Default)]
@@ -17,6 +50,8 @@ pub struct Controls {
     /// -1..1
     pub yaw: f32,
     pub armed: bool,
+    /// Set by the sim from `Sim::mode`, for the controller to read.
+    pub mode: FlightMode,
 }
 
 /// Betaflight "Actual" rates for one axis.

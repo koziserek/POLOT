@@ -47,6 +47,7 @@ struct Drone {
     noclip: bool,
     turtle: bool,
     tutor: u8,
+    mode: u8,
     /// The pilot's stick curves for the built-in controller, if not its own.
     rates: Option<Rates>,
     /// Whether the stick devices are being read already.
@@ -92,6 +93,7 @@ impl INode3D for Drone {
             noclip: false,
             turtle: false,
             tutor: 0,
+            mode: 0,
             rates: None,
             reading_devices: false,
             manual_clock: false,
@@ -211,6 +213,7 @@ impl Drone {
         runtime.set_noclip(self.noclip);
         runtime.set_turtle(self.turtle);
         runtime.set_tutor(self.tutor);
+        runtime.set_mode(polot_core::FlightMode::from_index(self.mode));
         runtime.set_manual_clock(self.manual_clock);
         runtime.set_wind(self.wind);
         self.runtime = Some(runtime);
@@ -673,6 +676,23 @@ impl Drone {
     #[func]
     fn get_tutor(&self) -> i32 {
         self.tutor as i32
+    }
+
+    /// How the sticks are taken: 0 acro, 1 view only (the sticks are not
+    /// passed on: a firmware gets them centred and flies as a ground
+    /// station tells it, the built-in controller hovers), 2 angle, 3 horizon.
+    /// PX4 and ArduPilot have no horizon mode and fly their angle mode for it.
+    #[func]
+    fn set_flight_mode(&mut self, mode: i32) {
+        self.mode = mode.clamp(0, 3) as u8;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_mode(polot_core::FlightMode::from_index(self.mode));
+        }
+    }
+
+    #[func]
+    fn get_flight_mode(&self) -> i32 {
+        self.mode as i32
     }
 
     /// Throttle stick position (0..1) at which the built-in controller

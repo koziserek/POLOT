@@ -14,7 +14,7 @@ pub mod sim;
 pub mod world;
 
 pub use airframe::{Airframe, Layout};
-pub use control::{AxisGains, AxisRate, Controls, RateController, Rates};
+pub use control::{AxisGains, AxisRate, Controls, FlightMode, RateController, Rates};
 pub use dynamics::{State, Surroundings};
 pub use fc::{BuiltinFc, FcInput, FcLinkStats, FlightController, Outputs};
 pub use params::{

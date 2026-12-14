@@ -1,6 +1,6 @@
 use glam::{Quat, Vec3};
 
-use crate::control::Controls;
+use crate::control::{Controls, FlightMode};
 use crate::dynamics::{State, Surroundings};
 use crate::fc::{BuiltinFc, FcInput, FlightController, Outputs};
 use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
@@ -35,6 +35,8 @@ pub struct Sim {
     /// Help for a learner, a sum of the `TUTOR_...` bits: self-levelling,
     /// a held height, and sticks that are not yet in use held at centre.
     pub tutor: u8,
+    /// How the sticks are taken: see `FlightMode`.
+    pub mode: FlightMode,
     /// What the held height has learnt about the throttle it takes.
     hold_trim: f32,
     /// Simulated time since the last reset, s.
@@ -68,9 +70,27 @@ impl Sim {
     /// Fastest climb and descent with the height held, m/s.
     pub const HOLD_CLIMB: f32 = 2.5;
 
-    /// The controls as the tutor passes them on.
+    /// The controls as the tutor, and the flight mode, pass them on.
     fn tutored(&mut self, controls: &Controls) -> Controls {
         let mut c = *controls;
+        c.mode = self.mode;
+        let mut tutor = self.tutor;
+        if self.mode == FlightMode::ViewOnly {
+            // The pilot only watches: nothing of the sticks goes through
+            // but the arm switch, which stays theirs to stop the craft with.
+            (c.roll, c.pitch, c.yaw, c.throttle) = (0.0, 0.0, 0.0, 0.5);
+            if !self.fc.takes_orders_from_elsewhere() {
+                // Nobody else flies it: it hovers where it is.
+                tutor |= Self::TUTOR_HOLD_HEIGHT;
+            }
+        }
+        let was = std::mem::replace(&mut self.tutor, tutor);
+        let c = self.helped(c);
+        self.tutor = was;
+        c
+    }
+
+    fn helped(&mut self, mut c: Controls) -> Controls {
         if self.tutor & Self::TUTOR_LOCK_ROLL != 0 {
             c.roll = 0.0;
         }
@@ -131,6 +151,7 @@ impl Sim {
             noclip: false,
             turtle: false,
             tutor: 0,
+            mode: FlightMode::Acro,
             hold_trim: 0.0,
             time: 0.0,
             dt: Self::DT,
@@ -196,7 +217,7 @@ impl Sim {
     pub fn step(&mut self, controls: &Controls) {
         let dt = self.dt;
         let tutored = self.tutored(controls);
-        let controls = if self.tutor != 0 { &tutored } else { controls };
+        let controls = &tutored;
         let imu = self
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
@@ -296,6 +317,8 @@ impl Sim {
         let mut push_out = Vec3::ZERO;
         self.on_ground = false;
         let mut touching = false;
+        // The contact points the ground has pushed back at this step.
+        let mut pressed: u32 = 0;
 
         // A few passes let simultaneous contacts (all feet on the ground)
         // settle against each other.
@@ -331,6 +354,9 @@ impl Sim {
                     };
                     let k = inv_mass + n.dot(inv_inertia(r.cross(n)).cross(r));
                     let jn = -(1.0 + bounce) * approach / k;
+                    if n.y > 0.7 {
+                        pressed |= 1 << point;
+                    }
                     velocity += n * (jn * inv_mass);
                     spin += inv_inertia(r.cross(n * jn));
 
@@ -361,6 +387,18 @@ impl Sim {
         }
         // Scuffing along a surface bleeds off spin.
         spin *= (-4.0 * dt).exp();
+        // Standing on three feet or more and all but still, it stands: the
+        // little that the passes above leave over is theirs, not the
+        // craft's. Left in, a craft at rest crept (a quad whose motors
+        // pushed unevenly, far too little to lift a foot, was levered onto
+        // its side in a quarter of a minute), and its accelerometer and gyro
+        // chattered, which a firmware's estimator takes for flight. Lifting
+        // off, or tipping over an edge, fewer feet are pressed and this
+        // does not hold it.
+        if pressed.count_ones() >= 3 && velocity.length() < 0.05 && spin.length() < 0.2 {
+            velocity = Vec3::ZERO;
+            spin = Vec3::ZERO;
+        }
         // The accelerometer feels the hit.
         s.accel_body += rotation.inverse() * ((velocity - s.velocity) / dt);
         s.velocity = velocity;
@@ -428,7 +466,7 @@ mod tests {
         let fc = Box::new(BuiltinFc::with_rates(params.clone(), rates));
         let mut sim = Sim::with_fc(params, fc);
         sim.state.position = Vec3::new(0.0, 50.0, 0.0);
-        let controls = Controls { throttle: 0.5, roll: 1.0, pitch: 0.0, yaw: 0.0, armed: true };
+        let controls = Controls { throttle: 0.5, roll: 1.0, pitch: 0.0, yaw: 0.0, armed: true, ..Controls::default() };
         for _ in 0..400 {
             sim.step(&controls);
         }
@@ -437,13 +475,63 @@ mod tests {
         assert!((rolling - 200.0).abs() < 25.0, "rolling at {rolling} deg/s");
     }
 
+    /// Bank, in degrees, after flying `seconds` with the roll stick at `roll`.
+    fn bank_after(mode: FlightMode, roll: f32, seconds: f32) -> f32 {
+        let p = DroneParams::default();
+        let mut sim = Sim::new(p.clone());
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, 50.0, 0.0), 0.0);
+        sim.mode = mode;
+        let c = Controls { throttle: p.hover_throttle(), roll, armed: true, ..Controls::default() };
+        for _ in 0..(seconds * Sim::RATE_HZ) as u32 {
+            sim.step(&c);
+        }
+        let up = sim.state.rotation * Vec3::Y;
+        up.y.clamp(-1.0, 1.0).acos().to_degrees()
+    }
+
+    #[test]
+    fn angle_holds_a_bank_and_horizon_rolls_over_at_full_stick() {
+        // A third of the stick: both hold a moderate bank, acro keeps turning.
+        let angle = bank_after(FlightMode::Angle, 0.3, 1.5);
+        let horizon = bank_after(FlightMode::Horizon, 0.3, 1.5);
+        assert!((5.0..30.0).contains(&angle), "angle banks {angle}");
+        assert!((5.0..30.0).contains(&horizon), "horizon banks {horizon}");
+        // Full stick: angle stops at its greatest bank, horizon goes round.
+        let mut furthest = 0.0f32;
+        for tenth in 1..=10 {
+            furthest = furthest.max(bank_after(FlightMode::Horizon, 1.0, 0.1 * tenth as f32));
+        }
+        assert!(furthest > 150.0, "horizon at full stick reached only {furthest}");
+        assert!(bank_after(FlightMode::Angle, 1.0, 1.0) < 70.0);
+        // Let go, both come level.
+        assert!(bank_after(FlightMode::Horizon, 0.0, 1.0) < 1.0);
+    }
+
+    #[test]
+    fn view_only_passes_no_sticks_and_the_built_in_controller_hovers() {
+        let p = DroneParams::default();
+        let mut sim = Sim::new(p.clone());
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, 20.0, 0.0), 0.0);
+        sim.mode = FlightMode::ViewOnly;
+        // The pilot pushes everything; none of it arrives.
+        let c = Controls { throttle: 1.0, roll: 1.0, pitch: -1.0, yaw: 1.0, armed: true, ..Controls::default() };
+        for _ in 0..4000 {
+            sim.step(&c);
+        }
+        let s = &sim.state;
+        assert!((s.position - Vec3::new(0.0, 20.0, 0.0)).length() < 0.5, "drifted to {:?}", s.position);
+        assert!(s.velocity.length() < 0.1 && s.angular_velocity.length() < 0.05);
+    }
+
     #[test]
     fn the_tutor_holds_a_locked_stick_at_centre() {
         let mut sim = Sim::default();
         sim.sensor_noise = SensorNoise::none();
         sim.reset(Vec3::new(0.0, 20.0, 0.0), 0.0);
         sim.tutor = Sim::TUTOR_LEVEL | Sim::TUTOR_HOLD_HEIGHT | Sim::TUTOR_LOCK_ROLL | Sim::TUTOR_LOCK_PITCH;
-        let pushed = Controls { throttle: 0.5, roll: 1.0, pitch: 1.0, yaw: 0.5, armed: true };
+        let pushed = Controls { throttle: 0.5, roll: 1.0, pitch: 1.0, yaw: 0.5, armed: true, ..Controls::default() };
         run(&mut sim, 2.0, &pushed);
         assert!((sim.state.rotation * Vec3::Y).y > 0.999, "locked sticks must not bank it");
         assert!(sim.state.angular_velocity.y.abs() > 0.3, "the yaw stick is free and should turn it");

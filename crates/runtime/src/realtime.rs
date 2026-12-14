@@ -76,6 +76,7 @@ struct Shared {
     noclip: AtomicBool,
     turtle: AtomicBool,
     tutor: std::sync::atomic::AtomicU8,
+    mode: std::sync::atomic::AtomicU8,
     /// Stepped by hand (`Runtime::advance`) rather than by the clock, and
     /// how many steps are still owed.
     manual: AtomicBool,
@@ -104,6 +105,7 @@ impl Runtime {
             noclip: AtomicBool::new(sim.noclip),
             turtle: AtomicBool::new(sim.turtle),
             tutor: std::sync::atomic::AtomicU8::new(sim.tutor),
+            mode: std::sync::atomic::AtomicU8::new(sim.mode.index()),
             manual: AtomicBool::new(false),
             owed: std::sync::atomic::AtomicU32::new(0),
             wind: Mutex::new(sim.wind),
@@ -184,6 +186,11 @@ impl Runtime {
     /// The learner's help, a sum of `Sim::TUTOR_...` bits (`Sim::tutor`).
     pub fn set_tutor(&self, bits: u8) {
         self.shared.tutor.store(bits, Ordering::Relaxed);
+    }
+
+    /// How the sticks are taken (`Sim::mode`).
+    pub fn set_mode(&self, mode: polot_core::FlightMode) {
+        self.shared.mode.store(mode.index(), Ordering::Relaxed);
     }
 
     /// Steady wind, world frame, m/s: the velocity of the air.
@@ -274,6 +281,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
         sim.noclip = shared.noclip.load(Ordering::Relaxed);
         sim.turtle = shared.turtle.load(Ordering::Relaxed);
         sim.tutor = shared.tutor.load(Ordering::Relaxed);
+        sim.mode = polot_core::FlightMode::from_index(shared.mode.load(Ordering::Relaxed));
         // Sample the sticks as late as possible, right before they are used.
         let (input, _) = hub.latest();
         // Like a real FC: the switch arms only once throttle is low, and
@@ -286,6 +294,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             pitch: input.pitch,
             yaw: input.yaw,
             armed,
+            ..Controls::default()
         });
 
         if let Some(s) = window.record(late, started.elapsed()) {
