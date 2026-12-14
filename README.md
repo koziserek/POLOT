@@ -670,6 +670,53 @@ godot --path godot -- --map=res://maps/flat.tscn          # flat test field
 On NixOS without Godot installed, prefix the `godot` commands with
 `nix shell nixpkgs#godot -c`.
 
+### NixOS, and Nix anywhere
+
+The repository is a flake. Without installing anything:
+
+    nix run github:koziserek/POLOT                # the game, built-in flight controller
+    nix run github:koziserek/POLOT#firmware       # once: build Betaflight, ArduPilot and PX4
+    nix run github:koziserek/POLOT#full           # the game with every flight controller
+
+Arguments after `--` go to the game, as with `run.sh`:
+`nix run github:koziserek/POLOT -- --map=res://maps/islands.tscn --drone=whoop`.
+
+`polot` (the default package) is an ordinary Nix build: the library, and
+the Godot project with everything imported, run by nixpkgs' Godot. It has
+the game's own maps; the Bistro and the scenery packs from Fab are not in
+the repository and so not in it. Music is looked for in `~/Music`, or where
+`POLOT_MUSIC` points.
+
+`polot-full` adds two commands. `polot-firmware` builds the firmwares as
+`scripts/build-*.sh` do, into `~/.local/share/polot/third_party`: this is
+not a Nix build, because ArduPilot's and PX4's build systems fetch their
+submodules and Python packages themselves (some 3 GB, and a good while).
+Name the ones wanted to build fewer: `polot-firmware betaflight`.
+`polot-full` starts the game looking for them there.
+
+To install on NixOS, in a flake-based configuration:
+
+```nix
+{
+  inputs.polot.url = "github:koziserek/POLOT";
+
+  # ... and in a module, with `inputs` passed to it:
+  environment.systemPackages = [ inputs.polot.packages.x86_64-linux.polot-full ];
+
+  # Reading a gamepad or a radio directly needs the "input" group; a radio
+  # receiver on a flight controller's USB port needs "dialout".
+  users.users.yourname.extraGroups = [ "input" "dialout" ];
+
+  # Lets the sim's loop run at real-time priority (see "Loop timing").
+  security.pam.loginLimits = [
+    { domain = "yourname"; type = "-"; item = "rtprio"; value = "20"; }
+  ];
+}
+```
+
+Log out and in again after changing groups or limits. `nix develop` gives a
+shell with cargo, Godot and what `scripts/build-release.sh` needs.
+
 ### A build to hand out
 
     scripts/build-release.sh

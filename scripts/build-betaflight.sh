@@ -12,8 +12,12 @@ set -euo pipefail
 
 REV=e1187fde5e6404eada0e0538666d2ab79f600f56
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SRC=$ROOT/third_party/betaflight
-OUT=$ROOT/third_party/build
+# Where the sources and what is built from them go: third_party/ here, or
+# the folder POLOT_THIRD_PARTY names (the flake builds into the user's data
+# folder, this one being read-only there).
+THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
+SRC=$THIRD/betaflight
+OUT=$THIRD/build
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
 if ! command -v make >/dev/null && command -v nix >/dev/null; then

@@ -11,8 +11,12 @@ set -euo pipefail
 # Copter-4.7.3
 REV=d9c5097c3d8333435712ffed86bca8ce00c4bb46
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SRC=$ROOT/third_party/ardupilot
-OUT=$ROOT/third_party/build
+# Where the sources and what is built from them go: third_party/ here, or
+# the folder POLOT_THIRD_PARTY names (the flake builds into the user's data
+# folder, this one being read-only there).
+THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
+SRC=$THIRD/ardupilot
+OUT=$THIRD/build
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
 if ! command -v gcc >/dev/null && command -v nix >/dev/null; then
@@ -31,7 +35,7 @@ echo "== Fetching ArduPilot's submodules"
 git -C "$SRC" submodule update -q --init --recursive --depth 1
 
 # The build's own Python needs: kept apart from the system's.
-VENV=$ROOT/third_party/ardupilot-venv
+VENV=$THIRD/ardupilot-venv
 if [ ! -x "$VENV/bin/python" ]; then
     python3 -m venv "$VENV"
 fi

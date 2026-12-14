@@ -11,8 +11,12 @@ set -euo pipefail
 # v1.18.0
 REV=e148285b4e272964ae94e7f8a35fdde23a04c638
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SRC=$ROOT/third_party/px4
-OUT=$ROOT/third_party/build
+# Where the sources and what is built from them go: third_party/ here, or
+# the folder POLOT_THIRD_PARTY names (the flake builds into the user's data
+# folder, this one being read-only there).
+THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
+SRC=$THIRD/px4
+OUT=$THIRD/build
 
 if ! command -v cmake >/dev/null && command -v nix >/dev/null; then
     exec nix shell nixpkgs#gcc nixpkgs#cmake nixpkgs#ninja nixpkgs#gnumake nixpkgs#python3 nixpkgs#git -c "$0" "$@"
@@ -30,7 +34,7 @@ echo "== Fetching PX4's submodules"
 git -C "$SRC" submodule update -q --init --recursive --depth 1
 
 # The build's own Python needs: kept apart from the system's.
-VENV=$ROOT/third_party/px4-venv
+VENV=$THIRD/px4-venv
 if [ ! -x "$VENV/bin/python" ]; then
     python3 -m venv "$VENV"
 fi

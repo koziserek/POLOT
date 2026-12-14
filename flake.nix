@@ -1,0 +1,163 @@
+{
+  description = "POLOT: a flight simulator for FPV drones (Rust core, Godot front end)";
+
+  # The nixpkgs the game was developed against: it has Godot 4.7.2.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/58d0d3e9d527ca7263be6a45d1f86eacdc700dab";
+
+  outputs = { self, nixpkgs }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      lib = pkgs.lib;
+
+      # The flight model and its bridge to Godot.
+      library = pkgs.rustPlatform.buildRustPackage {
+        pname = "polot-godot";
+        version = "0.1.0";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+        };
+        cargoLock.lockFile = ./Cargo.lock;
+        cargoBuildFlags = [ "-p" "polot-godot" ];
+        # The tests are run where the code is worked on (cargo test).
+        doCheck = false;
+        installPhase = ''
+          install -Dm755 target/*/release/libpolot_godot.so $out/lib/libpolot_godot.so
+        '';
+      };
+
+      # The game as Godot runs it from its project folder, its pictures,
+      # sounds and shaders imported once here so that nothing has to be
+      # written beside them later (the store is read-only).
+      game = pkgs.stdenv.mkDerivation {
+        pname = "polot";
+        version = "0.1.0";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [ ./godot ./LICENSE ];
+        };
+        nativeBuildInputs = [ pkgs.godot pkgs.coreutils ];
+        dontConfigure = true;
+        buildPhase = ''
+          runHook preBuild
+          # As in the source tree: the project in godot/, the library where
+          # godot/polot.gdextension looks for it.
+          # Godot from nixpkgs is the editor's build, which takes the
+          # "debug" entry of that file: the one library serves as both.
+          mkdir -p target/release target/debug
+          cp ${library}/lib/libpolot_godot.so target/release/
+          ln -s ../release/libpolot_godot.so target/debug/libpolot_godot.so
+          export HOME=$TMPDIR/home
+          mkdir -p $HOME
+          # Godot does not always come back from an import: it is given
+          # its time, and judged by what it has left behind.
+          # Twice: the first pass finds the library, the second loads it,
+          # and only then do the scripts that use its classes make sense.
+          timeout 1800 godot --headless --path godot --import > import-1.log 2>&1 || true
+          timeout 1800 godot --headless --path godot --import > import-2.log 2>&1 || true
+          if grep -q 'SCRIPT ERROR' import-2.log; then
+            cat import-2.log
+            echo "the scripts do not load: see above"
+            exit 1
+          fi
+          test -d godot/.godot/imported
+          test -n "$(ls godot/.godot/imported | head -1)"
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          mkdir -p $out/share/polot $out/bin
+          cp -r godot target $out/share/polot/
+          install -Dm644 LICENSE $out/share/licenses/polot/LICENSE
+          cat > $out/bin/polot <<SH
+          #!${pkgs.runtimeShell}
+          # Arguments go to the game, as with run.sh in the source tree:
+          #   polot --map=res://maps/islands.tscn --drone=whoop
+          exec ${pkgs.godot}/bin/godot \''${WAYLAND_DISPLAY:+--display-driver wayland} --path $out/share/polot/godot -- "\$@"
+          SH
+          chmod +x $out/bin/polot
+          runHook postInstall
+        '';
+        meta = {
+          description = "A flight simulator for FPV drones";
+          homepage = "https://github.com/koziserek/POLOT";
+          license = lib.licenses.gpl3Only;
+          platforms = [ system ];
+          mainProgram = "polot";
+        };
+      };
+
+      # Where the firmwares are built and kept: the user's data folder.
+      firmwareHome = ''''${XDG_DATA_HOME:-$HOME/.local/share}/polot/third_party'';
+
+      # Builds Betaflight (as a separate process and in-process), ArduPilot
+      # (copter and plane) and PX4 for the sim, as scripts/build-*.sh do in
+      # the source tree. Not a Nix build: ArduPilot's and PX4's own build
+      # systems fetch their submodules and Python packages from the network,
+      # some 3 GB, and take a good while.
+      firmware = pkgs.writeShellApplication {
+        name = "polot-firmware";
+        runtimeInputs = with pkgs; [ bash coreutils git gcc gnumake python3 openssl rsync cmake ninja gnused gnugrep gawk findutils which ];
+        text = ''
+          export POLOT_THIRD_PARTY="${firmwareHome}"
+          mkdir -p "$POLOT_THIRD_PARTY"
+          # The scripts keep their patch beside them; they are run from a
+          # copy, since they want to be executable files.
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cp -r ${./scripts} "$work/scripts"
+          cp -r ${./patches} "$work/patches"
+          chmod -R u+w "$work"
+          if [ $# -eq 0 ]; then
+            set -- betaflight ardupilot px4
+          fi
+          for which in "$@"; do
+            echo "=== $which"
+            bash "$work/scripts/build-$which.sh"
+          done
+          echo "Built into $POLOT_THIRD_PARTY. Start the game with: polot-full"
+        '';
+      };
+
+      # The game with every flight controller: the firmwares are looked for
+      # where `polot-firmware` builds them.
+      full = pkgs.writeShellApplication {
+        name = "polot-full";
+        text = ''
+          third="${firmwareHome}"
+          if [ ! -x "$third/build/betaflight_SITL.elf" ]; then
+            echo "The firmwares have not been built yet. Run once:  polot-firmware" >&2
+            echo "(or, without installing:  nix run github:koziserek/POLOT#firmware)" >&2
+            echo "Starting with the built-in flight controller alone." >&2
+          fi
+          export POLOT_BETAFLIGHT_DIR="$third/build"
+          export POLOT_PX4_DIR="$third/px4/build/px4_sitl_default"
+          exec ${game}/bin/polot "$@"
+        '';
+      };
+    in
+    {
+      packages.${system} = {
+        default = game;
+        polot = game;
+        polot-full = pkgs.symlinkJoin {
+          name = "polot-full-0.1.0";
+          paths = [ full firmware game ];
+          meta = game.meta // { mainProgram = "polot-full"; };
+        };
+        polot-firmware = firmware;
+      };
+
+      apps.${system} = {
+        default = { type = "app"; program = "${game}/bin/polot"; };
+        full = { type = "app"; program = "${full}/bin/polot-full"; };
+        firmware = { type = "app"; program = "${firmware}/bin/polot-firmware"; };
+      };
+
+      # For working on it: cargo, Godot and what the release build needs.
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [ cargo rustc gcc godot cargo-zigbuild zig ];
+      };
+    };
+}
