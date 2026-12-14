@@ -114,6 +114,8 @@ var chase_distance := CHASE_DISTANCE
 ## Heading the chase camera has swung to so far.
 var chase_heading := 0.0
 var fisheye := false
+## Whether this flight uses and keeps the pilot's own camera tilt.
+var own_tilt := false
 ## Where the world is drawn while the fisheye lens is on, and its camera.
 var fisheye_view: SubViewport
 var fisheye_camera: Camera3D
@@ -239,6 +241,13 @@ func _ready() -> void:
 	if not spawns.is_empty():
 		drone.transform = spawns[current_spawn].global_transform.orthonormalized()
 	drone.set_wind(wind)
+	# Which gamepad or radio, and what its axes and buttons do.
+	if Settings.from_menu:
+		Settings.apply_input(drone)
+	# The pilot's stick curves for the built-in controller; the school's
+	# first lessons are judged with its own.
+	if Settings.from_menu and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5:
+		drone.set_rates(PackedFloat32Array(Settings.rates))
 	if not drone.set_airframe(airframe):
 		push_warning("No airframe '%s': flying the racer (there are %s)" % [airframe, ", ".join(Settings.DRONES.keys())])
 	add_child(drone)
@@ -265,6 +274,12 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.position = model.camera_at
 	camera.rotation_degrees.x = model.camera_tilt
+	# The pilot's own tilt, set on the start screen or with J and K in an
+	# earlier flight. Not in the first lessons of the school, which are
+	# flown level and looked at from outside.
+	own_tilt = Settings.from_menu and not drone.is_plane() and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5
+	if own_tilt and Settings.camera_tilt >= 0.0:
+		camera.rotation_degrees.x = clampf(Settings.camera_tilt, 0.0, CAMERA_TILT_MAX_DEG)
 	camera.fov = CAMERA_FOV_DEG
 	camera.near = 0.02
 	camera.far = map.get_meta("view_distance", 8000.0)
@@ -765,8 +780,11 @@ func _apply_lens() -> void:
 	if fisheye_view:
 		fisheye_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 		fisheye_layer.visible = on
-		# The screen shows the bent picture: don't draw the world twice.
-		get_viewport().disable_3d = on
+	# The screen shows the bent picture: don't draw the world twice. Set
+	# whether or not this flight has had the lens on: the window outlives the
+	# flight, and one that ended with the lens on left the next with a window
+	# that drew no world at all, grey until the lens was switched.
+	get_viewport().disable_3d = on
 	_update_fisheye()
 
 
@@ -887,6 +905,9 @@ func _update_fisheye() -> void:
 
 func _tilt_camera(by_deg: float) -> void:
 	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x + by_deg, 0.0, CAMERA_TILT_MAX_DEG)
+	if own_tilt:
+		Settings.camera_tilt = snappedf(camera.rotation_degrees.x, 0.5)
+		Settings.keep("camera_tilt", Settings.camera_tilt)
 
 
 ## Show or hide the flight readout, in the style chosen with Y.
@@ -956,7 +977,8 @@ func _update_hud() -> void:
 		device = "keyboard"
 	var loop := drone.get_loop_stats()
 	var fc := drone.get_flight_controller()
-	if drone.get_fc_missed_fraction() > 0.05:
+	# From one step in a hundred it can be felt.
+	if drone.get_fc_missed_fraction() >= 0.01:
 		fc += " (%d%% steps unanswered)" % roundi(drone.get_fc_missed_fraction() * 100.0)
 	if not fc_error.is_empty():
 		fc += "  [%s]" % fc_error

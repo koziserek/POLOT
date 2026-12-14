@@ -39,6 +39,33 @@ const AFLOAT := -0.3
 ## Bump when the land's shape changes in a way its source text does not show.
 const BED_VERSION := 1
 
+## The island's own course. Off when another track is laid over the map.
+@export var race_course := true
+
+## The course, as points the racing line passes over: out of the field and
+## north up the beach, round the sea stack off the bay's north end, back
+## south over the water of the bay, over the pier, down through the tower
+## on the south beach and in to the field again. Some 940 m.
+const COURSE := [
+	["arch", Vector2(36, 46)],
+	["gate", Vector2(4, 40)],
+	["gate", Vector2(-22, -10)],
+	["gate", Vector2(-55, -70)],
+	["high", Vector2(-95, -125)],
+	["gate", Vector2(-130, -228)],
+	["gate", Vector2(-195, -222)],
+	["high", Vector2(-185, -160)],
+	["gate", Vector2(-140, -85)],
+	["gate", Vector2(-105, 5)],
+	["high", Vector2(-78, 68)],
+	["dive", Vector2(-45, 150)],
+	["gate", Vector2(5, 95)],
+	["flag", Vector2(62, 62)],
+]
+## A piece that would stand in water stands on a float, its deck this high
+## over still water: the swell passes under it.
+const FLOAT_DECK := 0.9
+
 ## The level ground the flights start from, behind the bay.
 const FIELD := Vector2(52.0, 46.0)
 const FIELD_HEIGHT := 4.4
@@ -90,6 +117,8 @@ func _ready() -> void:
 	_build_land()
 	_build_plants()
 	_build_works()
+	if race_course:
+		_build_course()
 	_place_spawns()
 
 
@@ -678,6 +707,86 @@ func _build_works() -> void:
 	Kit.box(light, Vector3(0.0, 19.6, 0.0), Vector3(2.0, 2.3, 2.0), Kit.glow(Color(1.0, 0.9, 0.6), 3.0))
 	Kit.box(light, Vector3(0.0, 21.0, 0.0), Vector3(2.8, 0.5, 2.8), red)
 	set_meta("lighthouse", best)
+
+
+# --- The course ----------------------------------------------------------------
+
+func _build_course() -> void:
+	var course := Node3D.new()
+	course.name = "Course"
+	add_child(course)
+	var dark := Kit.dark()
+	var buoy := Kit.paint(Color(0.85, 0.42, 0.08))
+	var count := COURSE.size()
+	var gate_number := 0
+	for i in count:
+		var p0: Vector2 = COURSE[(i - 1 + count) % count][1]
+		var p1: Vector2 = COURSE[i][1]
+		var p2: Vector2 = COURSE[(i + 1) % count][1]
+		var along := (p2 - p0).normalized()
+		var kind: String = COURSE[i][0]
+		var colour := Kit.lap_color(float(i) / count)
+		var at := p1
+		if kind == "flag":
+			# Flags stand outside the turn.
+			var turn := (p2 - p1).normalized() - (p1 - p0).normalized()
+			at = p1 - turn.normalized() * 5.0
+		var ground := bed(at.x, at.y)
+		var afloat := ground < 0.6
+		var piece := Node3D.new()
+		piece.position = Vector3(at.x, FLOAT_DECK if afloat else ground, at.y)
+		piece.rotation.y = atan2(along.x, along.y)
+		course.add_child(piece)
+		if afloat:
+			# A float, drawing a metre and more so that it shows in a trough.
+			var wide := 5.6 if kind == "dive" else (1.6 if kind == "flag" else 5.2)
+			var deep := 5.6 if kind == "dive" else (1.6 if kind == "flag" else 2.4)
+			Kit.box(piece, Vector3(0.0, -1.1, 0.0), Vector3(wide, 2.2, deep), buoy)
+			Kit.box(piece, Vector3(0.0, 0.02, 0.0), Vector3(wide - 0.4, 0.04, deep - 0.4), dark)
+		match kind:
+			"arch":
+				Kit.arch(piece)
+			"gate":
+				gate_number += 1
+				Kit.gate(piece, colour, 0.0, gate_number)
+			"high":
+				gate_number += 1
+				Kit.gate(piece, colour, 3.2, gate_number)
+			"dive":
+				gate_number += 1
+				_add_dive_tower(piece, colour, gate_number)
+			"flag":
+				Kit.flag(piece, colour)
+
+
+## Four posts with a level ring on top: climb over it, drop through the ring
+## and leave between the posts.
+func _add_dive_tower(piece: Node3D, colour: Color, number: int) -> void:
+	const W := 3.4
+	const TOP := 11.0
+	const T := 0.3
+	Kit.mark(piece, number, Vector3(0.0, TOP + T * 0.5, 0.0), Vector2(W, W), true)
+	var dark := Kit.dark()
+	var paint := Kit.paint(colour)
+	var led := Kit.glow(colour.lerp(Color.WHITE, 0.3), 3.2)
+	var half := (W + T) * 0.5
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			Kit.box(piece, Vector3(sx * half, TOP * 0.5, sz * half), Vector3(0.2, TOP, 0.2), dark)
+			Kit.box(piece, Vector3(sx * half, 0.05, sz * half), Vector3(0.9, 0.1, 0.9), dark)
+			for k in 4:
+				Kit.box(piece, Vector3(sx * half, 1.5 + k * 2.6, sz * half), Vector3(0.24, 0.6, 0.24), paint)
+	for side in [-1.0, 1.0]:
+		Kit.box(piece, Vector3(side * half, TOP + T * 0.5, 0.0), Vector3(T, T, W + 2.0 * T), paint)
+		Kit.box(piece, Vector3(side * half, TOP + T * 0.5, 0.0), Vector3(0.05, T + 0.02, W), led, false)
+		Kit.box(piece, Vector3(0.0, TOP + T * 0.5, side * half), Vector3(W, T, T), paint)
+		Kit.box(piece, Vector3(0.0, TOP + T * 0.5, side * half), Vector3(W, T + 0.02, 0.05), led, false)
+		# Bracing part of the way up; the way out is below it.
+		Kit.box(piece, Vector3(side * half, 6.4, 0.0), Vector3(0.14, 0.14, W + T), dark)
+		Kit.box(piece, Vector3(0.0, 6.4, side * half), Vector3(W + T, 0.14, 0.14), dark)
+	Kit.add_number(piece, number, Vector3(0.0, TOP + 1.3, 0.0), colour)
+	Kit.add_lamp(piece, Vector3(0.0, TOP - 1.0, 0.0), colour)
+	Kit.add_lamp(piece, Vector3(0.0, 2.0, 0.0), colour)
 
 
 # --- Places to start from ------------------------------------------------------

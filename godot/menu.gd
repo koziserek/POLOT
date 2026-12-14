@@ -18,6 +18,7 @@ const CLASSIC := {
 	"citadel_fancy": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
 	"citadel_simple": "The citadel's own lap: 12 gates through its streets and tunnels and round the tower.",
 	"flat": "A slalom of eight gates and a ring of towers. No lap timing.",
+	"islands": "The island's own lap: 12 gates up the beach, round the sea stack, back over the bay on floats, over the pier and down a dive tower. 940 m.",
 }
 ## Scenes in the maps folder that are not offered: they are another map
 ## with a track chosen.
@@ -54,6 +55,42 @@ var _wind_label: Label
 var _from: OptionButton
 var _drone: OptionButton
 var _controller: OptionButton
+var _tilt: HSlider
+var _tilt_label: Label
+var _curves_button: Button
+## A drone that never flies: it reads the stick devices for the dialog in
+## which one is chosen and mapped.
+var _pad: Object
+var _pad_dialog: PopupPanel
+var _pad_device: OptionButton
+var _pad_reading: Label
+var _pad_custom: CheckBox
+var _pad_axis: Array[SpinBox] = []
+var _pad_turned: Array[CheckBox] = []
+var _pad_bar: Array[ProgressBar] = []
+var _pad_arm_kind: OptionButton
+var _pad_arm_index: SpinBox
+var _pad_reset: SpinBox
+var _pad_deadzone: SpinBox
+var _pad_raw: Label
+var _pad_armed: Label
+var _pad_hint: Label
+## What "Find" is waiting for: "" nothing, "axis0".."axis3", "arm", "reset";
+## since when, and what the device said then.
+var _finding := ""
+var _finding_since := 0
+var _finding_axes := PackedFloat32Array()
+var _finding_buttons := 0
+var _setups_dialog: PopupPanel
+var _setups_list: ItemList
+var _setups_name: LineEdit
+var _setups_said: Label
+var _curves: PopupPanel
+var _curve_boxes: Array[SpinBox] = []
+var _curve_graph: Control
+## Whether the map chosen is one of the school's first lessons, which are
+## flown with the camera and the stick curves as they come.
+var _early_lesson := false
 ## Why some choices are shut, on a lesson of the flying school.
 var _fixed_note: Label
 ## What the pilot had chosen for each choice a lesson has shut (by name: the
@@ -200,6 +237,32 @@ func _ready() -> void:
 		_controller.add_item(Settings.CONTROLLER_NAMES[id])
 	_controller.select(maxi(Settings.CONTROLLERS.find(Settings.controller), 0))
 	right.add_child(_controller)
+	_controller.item_selected.connect(func(_i: int) -> void: _show_curves_button())
+	_curves_button = Button.new()
+	_curves_button.pressed.connect(_open_curves)
+	right.add_child(_curves_button)
+
+	var pad_button := Button.new()
+	pad_button.text = "Controller and its mapping..."
+	pad_button.pressed.connect(_open_pad)
+	right.add_child(pad_button)
+	var setups_button := Button.new()
+	setups_button.text = "Setups: save and load..."
+	setups_button.pressed.connect(_open_setups)
+	right.add_child(setups_button)
+
+	right.add_child(_heading("Camera tilt (on board; J and K in flight)"))
+	_tilt_label = Label.new()
+	right.add_child(_tilt_label)
+	_tilt = HSlider.new()
+	# One notch under 0 stands for "as the airframe has it".
+	_tilt.min_value = -5.0
+	_tilt.max_value = 80.0
+	_tilt.step = 5.0
+	_tilt.value = Settings.camera_tilt if Settings.camera_tilt >= 0.0 else -5.0
+	_tilt.value_changed.connect(func(_v: float) -> void: _show_tilt())
+	right.add_child(_tilt)
+	_show_tilt()
 
 	_fixed_note = Label.new()
 	_fixed_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -330,6 +393,11 @@ func _fix_for(school: int) -> void:
 		_own.erase("wind")
 	_wind.editable = not scripted
 	_show_wind()
+	# The first five lessons are flown level, seen from outside and judged
+	# with the controller's own curves.
+	_early_lesson = school >= 0 and school < 5
+	_show_tilt()
+	_show_curves_button()
 	if school < 0:
 		_fixed_note.text = ""
 	elif school < 5:
@@ -374,6 +442,506 @@ func _show_track() -> void:
 	_gate_style.disabled = not ruled
 
 
+# --- The controller and its mapping --------------------------------------------
+
+const PAD_FUNCTIONS := ["Throttle", "Roll", "Pitch", "Yaw"]
+const PAD_ARM_KINDS := ["the keyboard only (Space)", "a switch that reports as a button", "a push button: press to arm, press to disarm",
+	"a switch on an axis (a radio's channel)", "a switch on an axis, armed on its low side"]
+
+
+func _open_pad() -> void:
+	if _pad == null:
+		_pad = ClassDB.instantiate("Drone")
+		Settings.apply_input(_pad)
+		_pad.read_devices()
+	if _pad_dialog == null:
+		_pad_dialog = PopupPanel.new()
+		add_child(_pad_dialog)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 8)
+		box.custom_minimum_size.x = 640
+		_pad_dialog.add_child(box)
+		box.add_child(_heading("The gamepad or radio flown with"))
+		_pad_device = OptionButton.new()
+		_pad_device.item_selected.connect(func(_i: int) -> void: _pad_changed())
+		box.add_child(_pad_device)
+		_pad_reading = Label.new()
+		_pad_reading.modulate = Color(1, 1, 1, 0.7)
+		_pad_reading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(_pad_reading)
+		_pad_custom = CheckBox.new()
+		_pad_custom.text = "My own mapping (off: the device's usual layout, a gamepad in mode 2, a radio's channels as AETR with arm on 5)"
+		_pad_custom.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_pad_custom.toggled.connect(func(_on: bool) -> void: _pad_changed())
+		box.add_child(_pad_custom)
+		var grid := GridContainer.new()
+		grid.columns = 5
+		grid.add_theme_constant_override("h_separation", 12)
+		box.add_child(grid)
+		for head in ["", "axis", "", "", "as mapped"]:
+			var label := Label.new()
+			label.text = head
+			label.modulate = Color(1, 1, 1, 0.7)
+			grid.add_child(label)
+		for k in 4:
+			var label := Label.new()
+			label.text = PAD_FUNCTIONS[k]
+			grid.add_child(label)
+			var axis := SpinBox.new()
+			axis.min_value = 1
+			axis.max_value = 16
+			axis.value_changed.connect(func(_v: float) -> void: _pad_changed())
+			grid.add_child(axis)
+			_pad_axis.append(axis)
+			var turned := CheckBox.new()
+			turned.text = "the other way"
+			turned.toggled.connect(func(_on: bool) -> void: _pad_changed())
+			grid.add_child(turned)
+			_pad_turned.append(turned)
+			var find := Button.new()
+			find.text = "Find"
+			find.pressed.connect(_find.bind("axis%d" % k))
+			grid.add_child(find)
+			var bar := ProgressBar.new()
+			bar.min_value = 0.0 if k == 0 else -1.0
+			bar.max_value = 1.0
+			bar.step = 0.001
+			bar.show_percentage = false
+			bar.custom_minimum_size = Vector2(200, 14)
+			bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			grid.add_child(bar)
+			_pad_bar.append(bar)
+		var arm_row := HBoxContainer.new()
+		arm_row.add_theme_constant_override("separation", 10)
+		box.add_child(arm_row)
+		var arm_label := Label.new()
+		arm_label.text = "Arm with"
+		arm_row.add_child(arm_label)
+		_pad_arm_kind = OptionButton.new()
+		for kind in PAD_ARM_KINDS:
+			_pad_arm_kind.add_item(kind)
+		_pad_arm_kind.item_selected.connect(func(_i: int) -> void: _pad_changed())
+		arm_row.add_child(_pad_arm_kind)
+		_pad_arm_index = SpinBox.new()
+		_pad_arm_index.min_value = 1
+		_pad_arm_index.max_value = 32
+		_pad_arm_index.value_changed.connect(func(_v: float) -> void: _pad_changed())
+		arm_row.add_child(_pad_arm_index)
+		var find_arm := Button.new()
+		find_arm.text = "Find"
+		find_arm.pressed.connect(_find.bind("arm"))
+		arm_row.add_child(find_arm)
+		_pad_armed = Label.new()
+		arm_row.add_child(_pad_armed)
+		var more := HBoxContainer.new()
+		more.add_theme_constant_override("separation", 10)
+		box.add_child(more)
+		var reset_label := Label.new()
+		reset_label.text = "Back to the pad with button (0: none)"
+		more.add_child(reset_label)
+		_pad_reset = SpinBox.new()
+		_pad_reset.max_value = 32
+		_pad_reset.value_changed.connect(func(_v: float) -> void: _pad_changed())
+		more.add_child(_pad_reset)
+		var find_reset := Button.new()
+		find_reset.text = "Find"
+		find_reset.pressed.connect(_find.bind("reset"))
+		more.add_child(find_reset)
+		var dead_label := Label.new()
+		dead_label.text = "   Play round centre"
+		more.add_child(dead_label)
+		_pad_deadzone = SpinBox.new()
+		_pad_deadzone.max_value = 0.3
+		_pad_deadzone.step = 0.01
+		_pad_deadzone.value_changed.connect(func(_v: float) -> void: _pad_changed())
+		more.add_child(_pad_deadzone)
+		_pad_hint = Label.new()
+		_pad_hint.modulate = Color(1.0, 0.92, 0.6)
+		_pad_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(_pad_hint)
+		box.add_child(_heading("What the device says"))
+		_pad_raw = Label.new()
+		_pad_raw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_pad_raw.add_theme_font_size_override("font_size", 14)
+		_pad_raw.custom_minimum_size.y = 64
+		box.add_child(_pad_raw)
+		var buttons := HBoxContainer.new()
+		buttons.add_theme_constant_override("separation", 10)
+		box.add_child(buttons)
+		var stock := Button.new()
+		stock.text = "Back to the usual"
+		stock.pressed.connect(func() -> void:
+			Settings.input = Settings.STOCK_INPUT.duplicate(true)
+			_fill_pad())
+		buttons.add_child(stock)
+		var done := Button.new()
+		done.text = "Done"
+		done.pressed.connect(func() -> void: _pad_dialog.hide())
+		buttons.add_child(done)
+	_fill_pad()
+	_pad_dialog.popup_centered()
+
+
+## The dialog's controls from `Settings.input`.
+func _fill_pad() -> void:
+	_pad_device.clear()
+	_pad_device.add_item("Whichever is found (a radio before a gamepad)")
+	var names: PackedStringArray = _pad.list_stick_devices()
+	var chosen := String(Settings.input["device"])
+	if chosen != "" and not names.has(chosen):
+		names.append(chosen)
+	for device in names:
+		_pad_device.add_item(device)
+	_pad_device.select(maxi(names.find(chosen) + 1, 0))
+	_pad_custom.set_pressed_no_signal(bool(Settings.input["custom"]))
+	for k in 4:
+		_pad_axis[k].set_value_no_signal(int(Settings.input["axes"][k]) + 1)
+		_pad_turned[k].set_pressed_no_signal(int(Settings.input["inverted"][k]) != 0)
+	_pad_arm_kind.select(clampi(int(Settings.input["arm_kind"]), 0, PAD_ARM_KINDS.size() - 1))
+	_pad_arm_index.set_value_no_signal(int(Settings.input["arm_index"]) + 1)
+	_pad_reset.set_value_no_signal(int(Settings.input["reset_button"]) + 1)
+	_pad_deadzone.set_value_no_signal(float(Settings.input["deadzone"]))
+	_pad_changed()
+
+
+## `Settings.input` from the dialog's controls, and on to the device reader.
+func _pad_changed() -> void:
+	var custom := _pad_custom.button_pressed
+	var axes: Array = []
+	var inverted: Array = []
+	for k in 4:
+		axes.append(int(_pad_axis[k].value) - 1)
+		inverted.append(1 if _pad_turned[k].button_pressed else 0)
+		_pad_axis[k].editable = custom
+		_pad_turned[k].disabled = not custom
+	Settings.input = {
+		"device": "" if _pad_device.selected <= 0 else _pad_device.get_item_text(_pad_device.selected),
+		"custom": custom, "axes": axes, "inverted": inverted, "deadzone": _pad_deadzone.value,
+		"arm_kind": _pad_arm_kind.selected, "arm_index": int(_pad_arm_index.value) - 1,
+		"reset_button": int(_pad_reset.value) - 1,
+	}
+	_pad_arm_kind.disabled = not custom
+	_pad_arm_index.editable = custom and _pad_arm_kind.selected > 0
+	_pad_reset.editable = custom
+	_pad_deadzone.editable = custom
+	Settings.apply_input(_pad)
+
+
+## Wait for the pilot to move a stick, flip a switch or press a button, and
+## take whichever it was for `what`.
+func _find(what: String) -> void:
+	if not _pad_custom.button_pressed:
+		_pad_custom.button_pressed = true
+	_finding = what
+	_finding_since = Time.get_ticks_msec()
+	_finding_axes = _pad.get_raw_axes()
+	_finding_buttons = _pad.get_raw_buttons()
+
+
+func _process(_delta: float) -> void:
+	if _pad_dialog == null or not _pad_dialog.visible:
+		_finding = ""
+		return
+	var device: String = _pad.get_stick_device()
+	_pad_reading.text = ("Reading: " + device) if device != "" else "No gamepad or radio is being read. Plug one in; a radio must be on, with its USB mode set to joystick."
+	var axes: PackedFloat32Array = _pad.get_raw_axes()
+	var buttons: int = _pad.get_raw_buttons()
+	var said := "axes  "
+	for i in axes.size():
+		said += "%d: %+.2f   " % [i + 1, axes[i]]
+	said += "\nbuttons held  "
+	var any := false
+	for i in 32:
+		if buttons & (1 << i):
+			said += "%d  " % (i + 1)
+			any = true
+	_pad_raw.text = said + ("" if any else "none")
+	var sticks: Vector4 = _pad.get_mapped_sticks()
+	for k in 4:
+		_pad_bar[k].value = sticks[k]
+	_pad_armed.text = "ARM SWITCH ON" if _pad.get_arm_switch() else ""
+	_pad_armed.modulate = Color(1.0, 0.5, 0.4)
+
+	if _finding == "":
+		_pad_hint.text = "\"Find\" waits for you to move that stick fully, flip the switch or press the button."
+		return
+	var left := 6.0 - (Time.get_ticks_msec() - _finding_since) / 1000.0
+	if left <= 0.0:
+		_finding = ""
+		return
+	var wants_button := _finding == "reset" or (_finding == "arm" and _pad_arm_kind.selected in [1, 2])
+	_pad_hint.text = ("Press the button now" if _finding == "reset" else ("Flip the arm switch or press the arm button now" if _finding == "arm" else "Move the %s stick to its end now" % PAD_FUNCTIONS[int(_finding.right(1))].to_lower())) + "  (%d s)" % ceili(left)
+	# A button newly held.
+	var fresh := buttons & ~_finding_buttons
+	if fresh != 0 and (_finding == "reset" or _finding == "arm"):
+		var index := 0
+		while fresh & (1 << index) == 0:
+			index += 1
+		if _finding == "reset":
+			_pad_reset.value = index + 1
+		else:
+			if not wants_button:
+				_pad_arm_kind.select(1)
+			_pad_arm_index.value = index + 1
+		_finding = ""
+		_pad_changed()
+		return
+	# The axis that has moved most, and far.
+	if _finding != "reset" and axes.size() == _finding_axes.size():
+		var most := 0.0
+		var which := -1
+		for i in axes.size():
+			if absf(axes[i] - _finding_axes[i]) > most:
+				most = absf(axes[i] - _finding_axes[i])
+				which = i
+		if most > 0.6:
+			if _finding == "arm":
+				# Armed on the side it was flipped to.
+				_pad_arm_kind.select(3 if axes[which] > 0.0 else 4)
+				_pad_arm_index.value = which + 1
+			else:
+				var k := int(_finding.right(1))
+				_pad_axis[k].value = which + 1
+				# The way it was pushed is up, right, forward, right.
+				_pad_turned[k].button_pressed = axes[which] < _finding_axes[which]
+			_finding = ""
+			_pad_changed()
+
+
+func _exit_tree() -> void:
+	if _pad:
+		_pad.free()
+		_pad = null
+
+
+# --- Setups ----------------------------------------------------------------------
+
+func _open_setups() -> void:
+	if _setups_dialog == null:
+		_setups_dialog = PopupPanel.new()
+		add_child(_setups_dialog)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 8)
+		box.custom_minimum_size.x = 520
+		_setups_dialog.add_child(box)
+		box.add_child(_heading("Setups: stick curves, camera tilt, controller and mapping, flight controller"))
+		_setups_list = ItemList.new()
+		_setups_list.custom_minimum_size.y = 220
+		_setups_list.item_selected.connect(func(i: int) -> void: _setups_name.text = _setups_list.get_item_text(i))
+		_setups_list.item_activated.connect(func(_i: int) -> void: _load_setup())
+		box.add_child(_setups_list)
+		_setups_name = LineEdit.new()
+		_setups_name.placeholder_text = "a name for the setup as it is now"
+		box.add_child(_setups_name)
+		var buttons := HBoxContainer.new()
+		buttons.add_theme_constant_override("separation", 10)
+		box.add_child(buttons)
+		for action: Array in [["Save under this name", _save_setup], ["Load", _load_setup], ["Delete", _delete_setup], ["Where are these files?", _where_setups]]:
+			var button := Button.new()
+			button.text = action[0]
+			button.pressed.connect(action[1])
+			buttons.add_child(button)
+		_setups_said = Label.new()
+		_setups_said.modulate = Color(1.0, 0.92, 0.6)
+		_setups_said.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(_setups_said)
+		var done := Button.new()
+		done.text = "Done"
+		done.pressed.connect(func() -> void: _setups_dialog.hide())
+		box.add_child(done)
+	_setups_said.text = ""
+	_list_setups()
+	_setups_dialog.popup_centered()
+
+
+func _list_setups() -> void:
+	_setups_list.clear()
+	for setup in Settings.setups():
+		_setups_list.add_item(setup)
+
+
+func _save_setup() -> void:
+	var setup := Settings.setup_name(_setups_name.text)
+	if setup == "":
+		_setups_said.text = "Give the setup a name first."
+		return
+	# What is on the screen now is what is kept.
+	Settings.camera_tilt = _tilt.value if _tilt.value >= 0.0 else -1.0
+	Settings.controller = Settings.CONTROLLERS[int(_own.get("controller", _controller.selected))]
+	_setups_said.text = ("Kept as \"%s\"." % setup) if Settings.save_setup(setup) else "That could not be written."
+	_list_setups()
+
+
+func _load_setup() -> void:
+	var setup := Settings.setup_name(_setups_name.text)
+	if not Settings.load_setup(setup):
+		_setups_said.text = "There is no setup \"%s\"." % setup
+		return
+	# On to the screen, and to the device reader if it is running.
+	_tilt.value = Settings.camera_tilt if Settings.camera_tilt >= 0.0 else -5.0
+	var flown := maxi(Settings.CONTROLLERS.find(Settings.controller), 0)
+	if _own.has("controller"):
+		_own["controller"] = flown
+	else:
+		_controller.select(flown)
+	_show_tilt()
+	_show_curves_button()
+	if _pad:
+		Settings.apply_input(_pad)
+	_setups_said.text = "\"%s\" is in use." % setup
+
+
+func _delete_setup() -> void:
+	var setup := Settings.setup_name(_setups_name.text)
+	if setup == "":
+		return
+	Settings.delete_setup(setup)
+	_setups_said.text = "\"%s\" is gone." % setup
+	_list_setups()
+
+
+func _where_setups() -> void:
+	var folder := ProjectSettings.globalize_path(Settings.SETUPS_DIR)
+	var note := AcceptDialog.new()
+	note.title = "Where the setups are kept"
+	note.dialog_autowrap = true
+	note.dialog_text = "Each setup is one small text file, named after the setup, in this folder:\n\n%s\n\nCopy a file there from another machine and it shows in the list; copy one out to keep or share it. The files can be read and edited as text.\n\nWhat is in use now, without a name, is in settings.cfg one folder up, with the map and the weather last chosen." % folder
+	note.min_size = Vector2i(640, 0)
+	note.add_button("Open the folder", true, "open")
+	note.custom_action.connect(func(_action: StringName) -> void:
+		DirAccess.make_dir_recursive_absolute(Settings.SETUPS_DIR)
+		OS.shell_open(folder))
+	note.confirmed.connect(note.queue_free)
+	note.canceled.connect(note.queue_free)
+	add_child(note)
+	note.popup_centered()
+
+
+func _show_tilt() -> void:
+	if _early_lesson:
+		_tilt_label.text = "as the lesson has it"
+	elif _tilt.value < 0.0:
+		_tilt_label.text = "as the airframe has it (the racer: 25 degrees)"
+	else:
+		_tilt_label.text = "%d degrees up" % roundi(_tilt.value)
+	_tilt.editable = not _early_lesson
+
+
+func _show_curves_button() -> void:
+	var builtin: bool = Settings.CONTROLLERS[_controller.selected] == "builtin"
+	_curves_button.disabled = not builtin or _early_lesson
+	if _early_lesson:
+		_curves_button.text = "Stick curves: as the lesson has them"
+	elif builtin:
+		_curves_button.text = "Stick curves..." if Settings.rates == Settings.STOCK_RATES else "Stick curves (your own)..."
+	else:
+		_curves_button.text = "Stick curves: set in the firmware"
+
+
+## The dialog for the built-in controller's stick curves: for each of roll,
+## pitch and yaw the rate round the centre, the rate at full stick and the
+## expo, with the three curves drawn as they are changed.
+func _open_curves() -> void:
+	if _curves == null:
+		_curves = PopupPanel.new()
+		add_child(_curves)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 10)
+		_curves.add_child(box)
+		var title := _heading("Stick curves of the built-in controller, as the 5\" racer flies them")
+		box.add_child(title)
+		var grid := GridContainer.new()
+		grid.columns = 4
+		grid.add_theme_constant_override("h_separation", 14)
+		box.add_child(grid)
+		for head in ["", "round the centre, deg/s", "at full stick, deg/s", "expo, 0 to 1"]:
+			var label := Label.new()
+			label.text = head
+			label.modulate = Color(1, 1, 1, 0.7)
+			grid.add_child(label)
+		var names := ["Roll", "Pitch", "Yaw"]
+		for axis in 3:
+			var label := Label.new()
+			label.text = names[axis]
+			label.modulate = CURVE_COLOURS[axis]
+			grid.add_child(label)
+			for part in 3:
+				var spin := SpinBox.new()
+				spin.min_value = 0.0 if part == 2 else 20.0
+				spin.max_value = 1.0 if part == 2 else 1800.0
+				spin.step = 0.05 if part == 2 else 10.0
+				spin.custom_minimum_size.x = 130
+				spin.value_changed.connect(func(_v: float) -> void: _curves_changed())
+				grid.add_child(spin)
+				_curve_boxes.append(spin)
+		_curve_graph = Control.new()
+		_curve_graph.custom_minimum_size = Vector2(560, 300)
+		_curve_graph.draw.connect(_draw_curves)
+		box.add_child(_curve_graph)
+		var note := Label.new()
+		note.text = "Across: the stick, centre to full. Up: the rate of turn asked for.\nA bigger airframe turns slower in proportion. The plane does not use these."
+		note.modulate = Color(1, 1, 1, 0.6)
+		note.add_theme_font_size_override("font_size", 13)
+		box.add_child(note)
+		var buttons := HBoxContainer.new()
+		buttons.add_theme_constant_override("separation", 10)
+		box.add_child(buttons)
+		var stock := Button.new()
+		stock.text = "Back to the controller's own"
+		stock.pressed.connect(func() -> void: _fill_curves(Settings.STOCK_RATES))
+		buttons.add_child(stock)
+		var done := Button.new()
+		done.text = "Done"
+		done.pressed.connect(func() -> void: _curves.hide())
+		buttons.add_child(done)
+		_curves.popup_hide.connect(_show_curves_button)
+	_fill_curves(Settings.rates)
+	_curves.popup_centered()
+
+
+const CURVE_COLOURS := [Color(1.0, 0.45, 0.4), Color(0.45, 0.9, 0.5), Color(0.5, 0.7, 1.0)]
+
+
+func _fill_curves(values: Array) -> void:
+	for k in _curve_boxes.size():
+		_curve_boxes[k].set_value_no_signal(values[k])
+	_curves_changed()
+
+
+func _curves_changed() -> void:
+	var values: Array = []
+	for spin in _curve_boxes:
+		values.append(spin.value)
+	for axis in 3:
+		# The rate at full stick is never under the rate round the centre.
+		values[axis * 3 + 1] = maxf(values[axis * 3 + 1], values[axis * 3])
+	Settings.rates = values
+	_curve_graph.queue_redraw()
+
+
+func _draw_curves() -> void:
+	var size := _curve_graph.size
+	var most := 100.0
+	for axis in 3:
+		most = maxf(most, Settings.rates[axis * 3 + 1])
+	most = ceilf(most / 200.0) * 200.0
+	_curve_graph.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.35))
+	var font := ThemeDB.fallback_font
+	for line in range(0, int(most) + 1, 200):
+		var y := size.y - size.y * line / most
+		_curve_graph.draw_line(Vector2(0, y), Vector2(size.x, y), Color(1, 1, 1, 0.12))
+		_curve_graph.draw_string(font, Vector2(4, y - 3), "%d" % line, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.5))
+	for quarter in range(1, 4):
+		_curve_graph.draw_line(Vector2(size.x * quarter / 4.0, 0), Vector2(size.x * quarter / 4.0, size.y), Color(1, 1, 1, 0.08))
+	for axis in 3:
+		var points := PackedVector2Array()
+		for k in 61:
+			var stick := k / 60.0
+			var rate := Settings.rate_at(stick, Settings.rates[axis * 3], Settings.rates[axis * 3 + 1], Settings.rates[axis * 3 + 2])
+			points.append(Vector2(size.x * stick, size.y - size.y * rate / most))
+		_curve_graph.draw_polyline(points, CURVE_COLOURS[axis], 2.0, true)
+
+
 func _show_wind() -> void:
 	_wind_label.text = "calm" if _wind.value < 0.5 else "%d km/h  (%.1f m/s)" % [roundi(_wind.value), _wind.value / 3.6]
 	_from.disabled = _wind.value < 0.5 or not _wind.editable
@@ -388,6 +956,7 @@ func _start() -> void:
 	Settings.wind_from = _from.selected * 45.0
 	Settings.gate_size = Tracks.GATE_SIZES.keys()[_gate_size.selected]
 	Settings.gate_style = Tracks.GATE_STYLES.keys()[_gate_style.selected]
+	Settings.camera_tilt = _tilt.value if _tilt.value >= 0.0 else -1.0
 	# What is remembered is the pilot's own choice, also where a lesson has
 	# shut it; the flight then takes what is on the screen.
 	Settings.wind_kmh = _own.get("wind", _wind.value)

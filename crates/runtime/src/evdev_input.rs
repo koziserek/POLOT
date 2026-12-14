@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use evdev::{AbsoluteAxisCode as Abs, Device, EventSummary, KeyCode};
 
-use crate::input::InputHub;
+use crate::input::{ArmControl, InputHub, InputMap, MAX_RAW_BUTTONS};
 
 const GAMEPAD_DEADZONE: f32 = 0.05;
 /// BTN_JOYSTICK up to (not including) BTN_DIGI: joystick and gamepad buttons.
@@ -21,8 +21,8 @@ pub fn spawn(hub: &Arc<InputHub>) {
             // Stick reports should reach the sim without queueing behind other work.
             crate::sched::make_responsive();
             // Runs until the hub is gone, reconnecting across unplugs.
-            while hub.strong_count() > 0 {
-                match find_device() {
+            while let Some(wanted) = hub.upgrade().map(|h| h.map().device) {
+                match find_device(&wanted) {
                     Some(device) => read(device, &hub),
                     None => thread::sleep(Duration::from_secs(1)),
                 }
@@ -67,20 +67,49 @@ fn layout_of(device: &Device) -> Layout {
     }
 }
 
-/// The stick device to fly with. A radio wins over a gamepad: Steam, while it
-/// runs, adds a pretend gamepad that mirrors the radio with the sticks
-/// rearranged, and which of the two is listed first is a matter of chance.
-fn find_device() -> Option<Device> {
+/// The names of the stick devices plugged in, for choosing among.
+pub fn device_names() -> Vec<String> {
+    let mut names: Vec<String> = evdev::enumerate()
+        .map(|(_, d)| d)
+        .filter(is_stick_device)
+        .filter_map(|d| d.name().map(str::to_owned))
+        .collect();
+    names.dedup();
+    names
+}
+
+/// The stick device to fly with: the one named `wanted` if it is there.
+/// Otherwise a radio wins over a gamepad: Steam, while it runs, adds a
+/// pretend gamepad that mirrors the radio with the sticks rearranged, and
+/// which of the two is listed first is a matter of chance.
+fn find_device(wanted: &str) -> Option<Device> {
     let mut found: Vec<Device> = evdev::enumerate()
         .map(|(_, d)| d)
         .filter(is_stick_device)
         .collect();
+    let named = found
+        .iter()
+        .position(|d| !wanted.is_empty() && d.name() == Some(wanted));
     let radio = found.iter().position(|d| layout_of(d) == Layout::Radio);
     if found.is_empty() {
         None
     } else {
-        Some(found.swap_remove(radio.unwrap_or(0)))
+        Some(found.swap_remove(named.or(radio).unwrap_or(0)))
     }
+}
+
+/// Sleep until `device` has a report or a fifth of a second has passed:
+/// true if it has one. The pause lets a change of the chosen device be
+/// noticed while this one lies untouched.
+fn wait_for_report(device: &Device) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: device.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd.
+    unsafe { libc::poll(&mut fd, 1, 200) != 0 }
 }
 
 fn is_stick_device(d: &Device) -> bool {
@@ -134,13 +163,35 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
         .collect();
     axes.sort_by_key(|a| a.code.0);
 
-    // Position of the radio's arm channel when last looked at.
+    // The device's joystick buttons in the order of their codes: that is
+    // their numbering in a mapping of the pilot's own.
+    let mut buttons: Vec<KeyCode> = device
+        .supported_keys()
+        .map(|k| k.iter().filter(|k| JOYSTICK_BUTTONS.contains(&k.0)).collect())
+        .unwrap_or_default();
+    buttons.sort_by_key(|b| b.0);
+    buttons.truncate(MAX_RAW_BUTTONS);
+    let mut pressed: u32 = 0;
+    if let Ok(keys) = device.get_key_state() {
+        for (i, b) in buttons.iter().enumerate() {
+            if keys.contains(*b) {
+                pressed |= 1 << i;
+            }
+        }
+    }
+
+    // Position of the arm switch on an axis when last looked at.
     let mut arm_channel = None;
     match hub.upgrade() {
         Some(hub) => {
-            hub.set_device(Some(name));
-            publish(&hub, layout, &axes, &mut arm_channel);
-            if arm_button_on {
+            hub.set_device(Some(name.clone()));
+            let map = hub.map();
+            publish(&hub, &map, layout, &axes, pressed, &mut arm_channel);
+            if map.custom {
+                if let ArmControl::HeldButton(i) = map.arm {
+                    hub.set_arm_switch(pressed & (1 << i) != 0);
+                }
+            } else if arm_button_on {
                 hub.set_arm_switch(true);
             }
         }
@@ -148,9 +199,20 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
     }
 
     loop {
-        // Blocks until the kernel has a report for us.
-        let events = device.fetch_events().map(|e| e.collect::<Vec<_>>());
+        // Sleeps until the kernel has a report for us, looking up now and
+        // then for a change of device.
+        let ready = wait_for_report(&device);
         let Some(hub) = hub.upgrade() else { return };
+        let map = hub.map();
+        if !map.device.is_empty() && map.device != name && device_names().contains(&map.device) {
+            // Another device has been chosen: let go of this one.
+            hub.set_device(None);
+            return;
+        }
+        if !ready {
+            continue;
+        }
+        let events = device.fetch_events().map(|e| e.collect::<Vec<_>>());
         let Ok(events) = events else {
             hub.set_device(None);
             return;
@@ -162,23 +224,64 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
                         a.value = (raw as f32 - a.min) / a.span * 2.0 - 1.0;
                     }
                 }
-                EventSummary::Key(_, code, pressed @ (0 | 1)) if Some(code) == arm_button => {
-                    hub.set_arm_switch(pressed == 1)
-                }
-                EventSummary::Key(_, KeyCode::BTN_SOUTH, 1) if layout == Layout::Gamepad => {
-                    hub.toggle_arm_switch()
-                }
-                EventSummary::Key(_, KeyCode::BTN_EAST, 1) if layout == Layout::Gamepad => {
-                    hub.request_reset()
+                EventSummary::Key(_, code, state @ (0 | 1)) => {
+                    let index = buttons.iter().position(|b| *b == code);
+                    if let Some(i) = index {
+                        pressed = (pressed & !(1 << i)) | ((state as u32) << i);
+                    }
+                    if map.custom {
+                        match map.arm {
+                            ArmControl::HeldButton(i) if index == Some(i) => {
+                                hub.set_arm_switch(state == 1)
+                            }
+                            ArmControl::PushButton(i) if index == Some(i) && state == 1 => {
+                                hub.toggle_arm_switch()
+                            }
+                            _ => {}
+                        }
+                        if state == 1 && index.is_some() && index == map.reset_button {
+                            hub.request_reset();
+                        }
+                    } else if Some(code) == arm_button {
+                        hub.set_arm_switch(state == 1)
+                    } else if layout == Layout::Gamepad && state == 1 {
+                        match code {
+                            KeyCode::BTN_SOUTH => hub.toggle_arm_switch(),
+                            KeyCode::BTN_EAST => hub.request_reset(),
+                            _ => {}
+                        }
+                    }
                 }
                 _ => {}
             }
         }
-        publish(&hub, layout, &axes, &mut arm_channel);
+        publish(&hub, &map, layout, &axes, pressed, &mut arm_channel);
     }
 }
 
-fn publish(hub: &InputHub, layout: Layout, axes: &[Axis], arm_channel: &mut Option<bool>) {
+fn publish(
+    hub: &InputHub,
+    map: &InputMap,
+    layout: Layout,
+    axes: &[Axis],
+    pressed: u32,
+    arm_channel: &mut Option<bool>,
+) {
+    hub.set_raw(axes.iter().map(|a| a.value), pressed);
+    if map.custom {
+        let axis = |i: usize| axes.get(i).map_or(0.0, |a| a.value);
+        let [throttle, roll, pitch, yaw] = map.sticks(axis);
+        hub.set_sticks(throttle, roll, pitch, yaw);
+        // Acts when the switch moves, not continuously, so that the
+        // keyboard can still arm.
+        if let Some(on) = map.arm_axis(axis) {
+            if *arm_channel != Some(on) {
+                *arm_channel = Some(on);
+                hub.set_arm_switch(on);
+            }
+        }
+        return;
+    }
     let by_code = |code: Abs| {
         axes.iter()
             .find(|a| a.code == code)

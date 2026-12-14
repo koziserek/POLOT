@@ -23,13 +23,26 @@ mod evdev_input;
 pub use ardupilot::{ArduPilotConfig, ArduPilotSitl};
 pub use betaflight::{BetaflightConfig, BetaflightSitl};
 pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
-pub use input::{InputHub, PilotInput};
+pub use input::{ArmControl, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS};
 pub use px4::{Px4Config, Px4Sitl};
 pub use realtime::{LoopStats, Runtime, Snapshot};
 pub use sched::Scheduling;
 pub use sound::PropSound;
 
 use std::sync::Arc;
+
+/// The names of the gamepads and radios plugged in, for choosing among
+/// (`InputMap::device`). Empty where there is no direct backend.
+pub fn stick_device_names() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        evdev_input::device_names()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
 
 /// Start reading sticks straight from the OS, bypassing the game engine.
 /// Returns false where no direct backend exists; the host should then feed

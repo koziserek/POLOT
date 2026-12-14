@@ -38,9 +38,43 @@ pub fn make_responsive() -> Scheduling {
     imp::make_responsive()
 }
 
+/// Give every thread of another process (a flight controller's firmware
+/// running beside the sim) real-time priority, one step under the sim loop's
+/// own. True if that was granted.
+///
+/// The sim loop does not wait for the firmware: a step uses whatever motor
+/// outputs have arrived. With the loop real-time and the firmware an
+/// ordinary process, a busy machine now and then leaves the firmware waiting
+/// for a CPU through several steps, and the craft flies those on stale
+/// outputs: a twitch. Best effort; `POLOT_SCHED=default` skips it, and so
+/// does `POLOT_SCHED=loop` (the sim's own threads tuned, the firmware left
+/// ordinary: for comparing).
+pub fn make_process_responsive(pid: u32) -> bool {
+    if std::env::var_os("POLOT_SCHED").is_some_and(|v| v == "default" || v == "loop") {
+        return false;
+    }
+    imp::make_process_responsive(pid)
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use super::Scheduling;
+
+    pub fn make_process_responsive(pid: u32) -> bool {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+            return false;
+        };
+        let mut granted = false;
+        for task in tasks.flatten() {
+            let Some(tid) = task.file_name().to_str().and_then(|t| t.parse::<i32>().ok()) else {
+                continue;
+            };
+            let param = libc::sched_param { sched_priority: 9 };
+            // SAFETY: a plain syscall with valid arguments; failure is a return value.
+            granted |= unsafe { libc::sched_setscheduler(tid, libc::SCHED_FIFO, &param) } == 0;
+        }
+        granted
+    }
 
     /// `struct sched_attr` from the kernel's uapi (libc doesn't export it everywhere).
     #[repr(C)]
@@ -91,6 +125,10 @@ mod imp {
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
+    pub fn make_process_responsive(_pid: u32) -> bool {
+        false
+    }
+
     pub fn make_responsive() -> super::Scheduling {
         super::Scheduling::Default
     }

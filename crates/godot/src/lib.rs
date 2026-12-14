@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use polot_core::glam::{Quat, Vec3};
-use polot_core::{Airframe, DroneParams, FlightController, Sim, World, MAX_ROTORS};
+use polot_core::{
+    Airframe, AxisRate, BuiltinFc, DroneParams, FlightController, Rates, Sim, World, MAX_ROTORS,
+};
 use polot_runtime::{
-    spawn_device_reader, ArduPilotConfig, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
+    spawn_device_reader, stick_device_names, ArmControl, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
     BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Sitl, Runtime,
     Snapshot,
 };
@@ -45,6 +47,10 @@ struct Drone {
     noclip: bool,
     turtle: bool,
     tutor: u8,
+    /// The pilot's stick curves for the built-in controller, if not its own.
+    rates: Option<Rates>,
+    /// Whether the stick devices are being read already.
+    reading_devices: bool,
     manual_clock: bool,
     wind: Vec3,
     base: Base<Node3D>,
@@ -86,6 +92,8 @@ impl INode3D for Drone {
             noclip: false,
             turtle: false,
             tutor: 0,
+            rates: None,
+            reading_devices: false,
             manual_clock: false,
             wind: Vec3::ZERO,
             base,
@@ -99,7 +107,7 @@ impl INode3D for Drone {
         };
         self.spawn = (Vec3::new(p.x, p.y, p.z), yaw);
         self.world = Arc::new(self.building.take().unwrap_or_default());
-        spawn_device_reader(&self.hub);
+        self.read_devices();
         self.start(None);
         self.sound = self.start_sound();
     }
@@ -188,9 +196,13 @@ impl Drone {
         self.runtime = None;
         self.hub.request_reset();
         let params = self.params.clone();
-        let mut sim = match fc {
-            Some(fc) => Sim::with_fc(params, fc),
-            None => Sim::new(params),
+        let mut sim = match (fc, self.rates) {
+            (Some(fc), _) => Sim::with_fc(params, fc),
+            (None, Some(rates)) => {
+                let fc = Box::new(BuiltinFc::with_rates(params.clone(), rates));
+                Sim::with_fc(params, fc)
+            }
+            (None, None) => Sim::new(params),
         };
         sim.world = self.world.clone();
         let runtime =
@@ -634,6 +646,28 @@ impl Drone {
         }
     }
 
+    /// The stick curves of the built-in controller, as the 5-inch racer
+    /// flies them: for roll, pitch and yaw in turn the rate of turn per unit
+    /// of stick round its centre (deg/s), the rate at full stick (deg/s) and
+    /// the expo (0 a straight line, 1 a very soft centre). Nine numbers;
+    /// anything else goes back to the controller's own. Takes effect when
+    /// the built-in controller next starts: call it before the drone enters
+    /// the tree.
+    #[func]
+    fn set_rates(&mut self, values: PackedFloat32Array) {
+        let v = values.as_slice();
+        if v.len() != 9 {
+            self.rates = None;
+            return;
+        }
+        let axis = |k: usize| AxisRate {
+            center: v[k].clamp(10.0, 2000.0),
+            max: v[k + 1].clamp(10.0, 2000.0),
+            expo: v[k + 2].clamp(0.0, 1.0),
+        };
+        self.rates = Some(Rates { roll: axis(0), pitch: axis(3), yaw: axis(6) });
+    }
+
     #[func]
     fn get_tutor(&self) -> i32 {
         self.tutor as i32
@@ -706,6 +740,94 @@ impl Drone {
         self.sound.as_ref().map_or(0.0, |s| {
             1000.0 * s.queue as f32 / AudioServer::singleton().get_mix_rate()
         })
+    }
+
+    /// The names of the gamepads and radios plugged in.
+    #[func]
+    fn list_stick_devices(&self) -> PackedStringArray {
+        stick_device_names().iter().map(GString::from).collect()
+    }
+
+    /// Start reading the stick devices without starting a flight: for a
+    /// screen where the device is chosen and its axes are mapped. A drone
+    /// that enters the tree reads them anyway.
+    #[func]
+    fn read_devices(&mut self) {
+        if !self.reading_devices {
+            self.reading_devices = true;
+            spawn_device_reader(&self.hub);
+        }
+    }
+
+    /// Which device to fly with and what its axes and buttons do.
+    /// `device`: its name, or empty for whichever is found. `custom` false:
+    /// its usual layout, and the rest is ignored. Otherwise `axes` and
+    /// `inverted` say for throttle, roll, pitch and yaw which of the
+    /// device's axes (from 0; a radio's channels) and whether it runs the
+    /// other way; `deadzone` is the play round centre; `arm_kind` is 0 for
+    /// nothing, 1 a switch reporting as button `arm_index`, 2 a push button,
+    /// 3 a switch on axis `arm_index`, 4 the same armed on its low side;
+    /// `reset_button` puts the craft back on its pad (-1 for none).
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn set_input_map(
+        &mut self,
+        device: GString,
+        custom: bool,
+        axes: PackedInt32Array,
+        inverted: PackedInt32Array,
+        deadzone: f32,
+        arm_kind: i32,
+        arm_index: i32,
+        reset_button: i32,
+    ) {
+        let mut map = InputMap {
+            device: device.to_string(),
+            custom,
+            deadzone: deadzone.clamp(0.0, 0.5),
+            ..InputMap::default()
+        };
+        for k in 0..4 {
+            if let (Some(axis), Some(turned)) = (axes.get(k), inverted.get(k)) {
+                map.axes[k] = (axis.max(0) as usize, turned != 0);
+            }
+        }
+        let index = arm_index.max(0) as usize;
+        map.arm = match arm_kind {
+            1 => ArmControl::HeldButton(index),
+            2 => ArmControl::PushButton(index),
+            3 => ArmControl::Axis { index, inverted: false },
+            4 => ArmControl::Axis { index, inverted: true },
+            _ => ArmControl::None,
+        };
+        map.reset_button = (reset_button >= 0).then_some(reset_button as usize);
+        self.hub.set_map(map);
+    }
+
+    /// The device's axes as it reports them, each -1..1 (a radio's
+    /// channels), before any mapping.
+    #[func]
+    fn get_raw_axes(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.hub.raw().0.as_slice())
+    }
+
+    /// Its buttons, bit 0 the first.
+    #[func]
+    fn get_raw_buttons(&self) -> i64 {
+        self.hub.raw().1 as i64
+    }
+
+    /// The four sticks and the arm switch as the mapping gives them:
+    /// (throttle 0..1, roll, pitch, yaw -1..1), for a screen without a flight.
+    #[func]
+    fn get_mapped_sticks(&self) -> Vector4 {
+        let (input, _) = self.hub.latest();
+        Vector4::new(input.throttle, input.roll, input.pitch, input.yaw)
+    }
+
+    #[func]
+    fn get_arm_switch(&self) -> bool {
+        self.hub.latest().0.arm_switch
     }
 
     /// True while a gamepad or radio is being read directly.

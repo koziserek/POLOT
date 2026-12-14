@@ -413,6 +413,24 @@ mod tests {
     }
 
     #[test]
+    fn the_pilots_own_stick_curves_set_the_rate_of_turn() {
+        use crate::control::{AxisRate, Rates};
+        let slow = AxisRate { center: 60.0, max: 200.0, expo: 0.0 };
+        let rates = Rates { roll: slow, pitch: slow, yaw: slow };
+        let params = DroneParams::default();
+        let fc = Box::new(BuiltinFc::with_rates(params.clone(), rates));
+        let mut sim = Sim::with_fc(params, fc);
+        sim.state.position = Vec3::new(0.0, 50.0, 0.0);
+        let controls = Controls { throttle: 0.5, roll: 1.0, pitch: 0.0, yaw: 0.0, armed: true };
+        for _ in 0..400 {
+            sim.step(&controls);
+        }
+        // Full right stick: 200 degrees a second, where the stock curve gives 720.
+        let rolling = -sim.state.angular_velocity.z.to_degrees();
+        assert!((rolling - 200.0).abs() < 25.0, "rolling at {rolling} deg/s");
+    }
+
+    #[test]
     fn the_tutor_holds_a_locked_stick_at_centre() {
         let mut sim = Sim::default();
         sim.sensor_noise = SensorNoise::none();

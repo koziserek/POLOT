@@ -79,6 +79,16 @@ security.pam.loginLimits = [
 
 Elsewhere add `yourname - rtprio 20` to `/etc/security/limits.conf`.
 
+Betaflight SITL runs beside the sim on its own clock, and the two clocks
+drift by a millisecond in a quarter of a minute. A step that finds no fresh
+motor outputs therefore waits for them, up to half a millisecond; without
+that, each time the firmware's answers crept across the step boundary a
+third of the steps flew on outputs a step old for a second or two (measured:
+3 % of all steps, now 0.01 %). The firmware's threads also get real-time
+priority, one under the loop's. The HUD says so when 1 % or more of the
+steps go unanswered. `POLOT_SCHED=loop` leaves the firmware an ordinary
+process, `POLOT_SCHED=default` the loop as well, for comparing.
+
 ## Airframes
 
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
@@ -436,7 +446,9 @@ The land is one heightfield (`_bed` in `maps/islands.gd`), which the
 solver, the picture and the collider are all made from; it is worked out on
 the first start and kept in the user-data folder. The sea is solid at
 still-water level: a drone that comes down in it stays afloat. Six places
-to start from; the rule-laid tracks fit.
+to start from; the rule-laid tracks fit. Its own course is 12 gates and
+940 m: north up the beach, round the sea stack, back over the bay through
+gates on floats, over the pier, down a dive tower on the south beach.
 
 It needs the Forward+ renderer and a strong graphics card (60 pictures a
 second at 4K on an RTX 5090 with room to spare; not measured on less).
@@ -729,6 +741,41 @@ view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
 hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off. Esc pauses the flight and shows the list of keys with "confirm exit (Q)" over it: Q leaves (to the start screen, or out), Esc again carries on. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
 (the citadel) the number keys jump between them.
+
+## Camera tilt and stick curves
+
+The start screen has two things a pilot sets once and keeps:
+
+- **Camera tilt**: how far the on-board camera looks up, 0 to 80 degrees,
+  or "as the airframe has it". `J` and `K` in flight change it too, and
+  what they leave is kept for the next flight. Multirotors only.
+- **Stick curves** of the built-in controller (the button under the flight
+  controller): for roll, pitch and yaw the rate of turn round the stick's
+  centre, the rate at full stick and the expo, Betaflight's "actual" rates,
+  with the curves drawn as they are changed. They are given as the 5-inch
+  racer flies them; a bigger airframe turns slower in proportion. A
+  firmware (Betaflight, ArduPilot, PX4) keeps its own rates, set in the
+  firmware.
+
+Neither applies to lessons 1 to 5 of the flying school, which are flown
+level, seen from outside, and judged with the controller's own curves.
+
+- **Controller and its mapping**: which gamepad or radio is flown with,
+  by name, or whichever is found. With "my own mapping" on, each of
+  throttle, roll, pitch and yaw takes any of the device's axes, either way
+  round; arming takes a switch (one that reports as a button, or one on an
+  axis: a radio's channel) or a push button; a button can put the craft
+  back on its pad; and the sticks can have play round their centre. "Find"
+  waits for you to move the stick, flip the switch or press the button and
+  takes whichever it was. The dialog shows what the device says and what
+  the mapping makes of it as you go. A radio receiver read through a flight
+  controller's USB port takes the same mapping, its channels as the axes.
+- **Setups**: the stick curves, the camera tilt, the controller with its
+  mapping and the flight controller, kept under a name and taken back from
+  a list. Each is a small text file in `setups/` in the user-data folder
+  (`~/.local/share/godot/app_userdata/POLOT/setups/` on Linux): the
+  dialog's "Where are these files?" says where and opens the folder. A file
+  copied in from elsewhere shows in the list.
 
 ## Radio
 

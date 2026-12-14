@@ -234,10 +234,22 @@ fn read(port: Port, hub: &Weak<InputHub>) {
             RC_CHANNELS => {
                 if let Some(ch) = channels(payload) {
                     last_sticks = Some(Instant::now());
-                    let stick = |i: usize| ((ch[i] as f32 - TICKS_MID) / TICKS_HALF).clamp(-1.0, 1.0);
-                    // AETR, as a radio's USB joystick has them.
-                    hub.set_sticks((stick(2) + 1.0) * 0.5, stick(0), stick(1), stick(3));
-                    let on = stick(4) > 0.0;
+                    let stick = |i: usize| {
+                        ch.get(i)
+                            .map_or(0.0, |&t| ((t as f32 - TICKS_MID) / TICKS_HALF).clamp(-1.0, 1.0))
+                    };
+                    hub.set_raw((0..ch.len()).map(stick), 0);
+                    let map = hub.map();
+                    let on = if map.custom {
+                        // The pilot's own mapping, the channels as its axes.
+                        let [throttle, roll, pitch, yaw] = map.sticks(stick);
+                        hub.set_sticks(throttle, roll, pitch, yaw);
+                        map.arm_axis(stick).unwrap_or(false)
+                    } else {
+                        // AETR, as a radio's USB joystick has them.
+                        hub.set_sticks((stick(2) + 1.0) * 0.5, stick(0), stick(1), stick(3));
+                        stick(4) > 0.0
+                    };
                     if arm_channel != Some(on) {
                         arm_channel = Some(on);
                         hub.set_arm_switch(on);

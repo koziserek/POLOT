@@ -39,6 +39,28 @@ static var controller := "builtin"
 static var track := "classic"
 static var gate_size := "training"
 static var gate_style := "realistic"
+## How far the on-board camera is tilted up, degrees; below 0, as the
+## airframe has it. Multirotors only: a plane's camera looks along its nose.
+static var camera_tilt := -1.0
+## The built-in controller's stick curves as the 5-inch racer flies them:
+## for roll, pitch and yaw in turn the rate of turn per unit of stick round
+## its centre (deg/s), the rate at full stick (deg/s), and the expo (0 a
+## straight line, 1 a very soft centre). Betaflight's "actual" rates.
+const STOCK_RATES := [150.0, 720.0, 0.4, 150.0, 720.0, 0.4, 150.0, 540.0, 0.3]
+static var rates: Array = STOCK_RATES.duplicate()
+## Which gamepad or radio is flown with and what its axes and buttons do,
+## as `Drone.set_input_map` takes it: `device` its name (empty: whichever is
+## found); `custom` false for the device's usual layout; else `axes` and
+## `inverted` for throttle, roll, pitch and yaw (axes from 0), `deadzone`,
+## `arm_kind` (0 keyboard only, 1 a switch reporting as a button, 2 a push
+## button, 3 a switch on an axis, 4 the same armed on its low side) with
+## `arm_index`, and `reset_button` (-1: none).
+const STOCK_INPUT := {"device": "", "custom": false, "axes": [2, 0, 1, 3], "inverted": [0, 0, 0, 0],
+	"deadzone": 0.0, "arm_kind": 3, "arm_index": 4, "reset_button": -1}
+static var input: Dictionary = STOCK_INPUT.duplicate(true)
+## Setups (stick curves, camera tilt, the controller and its mapping, the
+## flight controller) are kept by name as files here.
+const SETUPS_DIR := "user://setups/"
 
 
 static func load_saved() -> void:
@@ -54,6 +76,11 @@ static func load_saved() -> void:
 	track = file.get_value("flight", "track", track)
 	gate_size = file.get_value("flight", "gate_size", gate_size)
 	gate_style = file.get_value("flight", "gate_style", gate_style)
+	camera_tilt = file.get_value("flight", "camera_tilt", camera_tilt)
+	var kept: Variant = file.get_value("flight", "rates", rates)
+	if kept is Array and (kept as Array).size() == STOCK_RATES.size():
+		rates = kept
+	input = _whole_input(file.get_value("flight", "input", input))
 	if map == "res://maps/citadel_race.tscn":
 		# Once a map of its own, now the citadel with its classic course.
 		map = "res://maps/citadel.tscn"
@@ -73,7 +100,96 @@ static func save() -> void:
 	file.set_value("flight", "track", track)
 	file.set_value("flight", "gate_size", gate_size)
 	file.set_value("flight", "gate_style", gate_style)
+	file.set_value("flight", "camera_tilt", camera_tilt)
+	file.set_value("flight", "rates", rates)
+	file.set_value("flight", "input", input)
 	file.save(FILE)
+
+
+## `kept` with whatever it lacks taken from the stock mapping.
+static func _whole_input(kept: Variant) -> Dictionary:
+	var whole: Dictionary = STOCK_INPUT.duplicate(true)
+	if kept is Dictionary:
+		for key: String in whole:
+			if (kept as Dictionary).has(key) and typeof(kept[key]) == typeof(whole[key]):
+				whole[key] = kept[key]
+	return whole
+
+
+## Tell `drone` which device to read and how.
+static func apply_input(drone: Object) -> void:
+	drone.set_input_map(String(input["device"]), bool(input["custom"]), PackedInt32Array(input["axes"]),
+			PackedInt32Array(input["inverted"]), float(input["deadzone"]), int(input["arm_kind"]),
+			int(input["arm_index"]), int(input["reset_button"]))
+
+
+## The names of the setups kept, in order.
+static func setups() -> PackedStringArray:
+	var names := PackedStringArray()
+	if not DirAccess.dir_exists_absolute(SETUPS_DIR):
+		return names
+	for file in DirAccess.get_files_at(SETUPS_DIR):
+		if file.ends_with(".cfg"):
+			names.append(file.get_basename())
+	names.sort()
+	return names
+
+
+## A name as it can be a file's: letters, digits, spaces, dashes.
+static func setup_name(wanted: String) -> String:
+	var clean := ""
+	for c in wanted.strip_edges():
+		clean += c if (c.to_lower() != c.to_upper() or c.is_valid_int() or c in " -_") else "_"
+	return clean.left(40)
+
+
+## Keep the stick curves, the camera tilt, the controller with its mapping
+## and the flight controller under `name`. False if it could not be written.
+static func save_setup(name: String) -> bool:
+	DirAccess.make_dir_recursive_absolute(SETUPS_DIR)
+	var file := ConfigFile.new()
+	file.set_value("setup", "rates", rates)
+	file.set_value("setup", "camera_tilt", camera_tilt)
+	file.set_value("setup", "input", input)
+	file.set_value("setup", "controller", controller)
+	return file.save(SETUPS_DIR + setup_name(name) + ".cfg") == OK
+
+
+## Take the setup kept under `name`. False if there is none to read.
+static func load_setup(name: String) -> bool:
+	var file := ConfigFile.new()
+	if file.load(SETUPS_DIR + setup_name(name) + ".cfg") != OK:
+		return false
+	var kept: Variant = file.get_value("setup", "rates", rates)
+	if kept is Array and (kept as Array).size() == STOCK_RATES.size():
+		rates = kept
+	camera_tilt = float(file.get_value("setup", "camera_tilt", camera_tilt))
+	input = _whole_input(file.get_value("setup", "input", input))
+	var flown: String = file.get_value("setup", "controller", controller)
+	if CONTROLLERS.has(flown):
+		controller = flown
+	return true
+
+
+static func delete_setup(name: String) -> void:
+	DirAccess.remove_absolute(SETUPS_DIR + setup_name(name) + ".cfg")
+
+
+## Keep one setting without touching the others in the file: for what is
+## changed in flight, when the rest may be standing in for a lesson.
+static func keep(key: String, value: Variant) -> void:
+	var file := ConfigFile.new()
+	file.load(FILE)
+	file.set_value("flight", key, value)
+	file.save(FILE)
+
+
+## The rate of turn (deg/s) the curve (centre, full, expo) asks for at stick
+## position `stick`, -1..1: as `AxisRate::apply` in crates/core has it.
+static func rate_at(stick: float, centre: float, full: float, expo: float) -> float:
+	var a := absf(stick)
+	var curve := a * (pow(stick, 5.0) * expo + stick * (1.0 - expo))
+	return stick * centre + maxf(full - centre, 0.0) * curve
 
 
 ## The wind as the velocity of the air, m/s, in world coordinates.

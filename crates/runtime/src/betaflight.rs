@@ -6,9 +6,20 @@
 //! PID loop, rates and mixer are in the loop as on a real flight controller.
 //!
 //! The firmware runs its 1 kHz loop on its own clock, at an arbitrary phase
-//! to ours, and answers each sensor packet 0..1 ms later. Rather than stall
-//! the sim waiting, a step uses whatever arrived since the previous one: the
-//! sensor-to-motor delay is therefore a steady one step (1 ms).
+//! to ours, and answers each sensor packet 0..1 ms later. A step uses what
+//! arrived since the previous one, so the sensor-to-motor delay is one step
+//! (1 ms).
+//!
+//! The two clocks drift, a millisecond in some 15 to 20 s, and so the
+//! answers' arrival creeps across our step boundary. Left alone, the
+//! crossing takes a couple of seconds in which the answer comes now just
+//! before a step, now just after: a third of the steps then fly on outputs a
+//! step old and the next get two answers at once, which is felt as a rough
+//! patch every quarter of a minute. So a step that finds no answer waits
+//! for it, up to `WAIT_FOR_ANSWER`: through the crossing the answer is
+//! always the fresh one, the wait growing from nothing to the limit, and
+//! then a single step goes without. The sim is never stalled by a firmware
+//! that has stopped answering for longer than that.
 //!
 //! Wire format and conventions follow `src/platform/SIMULATOR/sitl.c` and
 //! `src/test/sitl/sitl_harness.py` in the Betaflight tree (default build,
@@ -27,6 +38,10 @@ use polot_core::{FcInput, FcLinkStats, FlightController, Outputs, PerRotor, MAX_
 const PORT_MOTORS: u16 = 9002; // SITL -> us
 const PORT_STATE: u16 = 9003; // us -> SITL
 const PORT_RC: u16 = 9004; // us -> SITL
+
+/// How long a step waits for the firmware's answer when none has come.
+/// Half a step: the rest is left for the step's own work and its wake-up.
+const WAIT_FOR_ANSWER: Duration = Duration::from_micros(500);
 
 /// RC frames per second sent to the firmware: every other 1 kHz step, the
 /// rate of a fast ExpressLRS link.
@@ -100,6 +115,8 @@ impl BetaflightSitl {
         die_with_parent(&mut command);
         let mut child = command.spawn()?;
         wait_until_booted(&mut child, &config.workdir.join("sitl.log"))?;
+        // Its threads exist now: let none of them be kept waiting for a CPU.
+        crate::sched::make_process_responsive(child.id());
 
         Ok(Self {
             child,
@@ -133,17 +150,35 @@ impl BetaflightSitl {
         let _ = self.state_tx.send(&packet);
     }
 
+    /// Take the motor packets that have arrived, or failing any the one that
+    /// arrives within `WAIT_FOR_ANSWER`; true if there was one.
+    fn await_motors(&mut self) -> bool {
+        if self.receive_motors() {
+            return true;
+        }
+        // Sleep on the socket rather than spin: the loop's thread is woken
+        // promptly when the packet lands. `ppoll`, because its timeout is
+        // kept to the microsecond; a socket's own read timeout is rounded up
+        // to the kernel's tick and stalled the loop for 10 to 20 ms.
+        wait_readable(&self.motors_rx, WAIT_FOR_ANSWER) && self.receive_motors()
+    }
+
+    fn take_motors(&mut self, packet: &[u8]) -> bool {
+        if packet.len() < 16 {
+            return false;
+        }
+        for (m, chunk) in self.motors.iter_mut().zip(packet[..16].chunks_exact(4)) {
+            *m = f32::from_le_bytes(chunk.try_into().unwrap()).clamp(0.0, 1.0);
+        }
+        true
+    }
+
     /// Take every motor packet that has arrived; true if there was one.
     fn receive_motors(&mut self) -> bool {
         let mut got = false;
         let mut buf = [0u8; 64];
         while let Ok(n) = self.motors_rx.recv(&mut buf) {
-            if n >= 16 {
-                for (m, chunk) in self.motors.iter_mut().zip(buf[..16].chunks_exact(4)) {
-                    *m = f32::from_le_bytes(chunk.try_into().unwrap()).clamp(0.0, 1.0);
-                }
-                got = true;
-            }
+            got |= self.take_motors(&buf[..n]);
         }
         got
     }
@@ -157,7 +192,7 @@ impl FlightController for BetaflightSitl {
         // The firmware answers every state packet with one motor packet, so
         // by now the answer to the previous step's packet should be here.
         self.link.steps += 1;
-        if !self.receive_motors() {
+        if !self.await_motors() {
             self.link.missed += 1;
         }
         if self.steps.is_multiple_of(RC_EVERY_N_STEPS) {
@@ -264,6 +299,29 @@ pub(crate) fn provision(binary: &Path, workdir: &Path) -> io::Result<()> {
 /// state packets from the first moment, but hands them to a gyro driver that
 /// only exists later in start-up: a packet arriving in between crashes it.
 /// Opening the MSP port comes after the sensors, and is announced in the log.
+/// Sleep until `socket` has something to read or `limit` has passed; true
+/// if it has something.
+#[cfg(target_os = "linux")]
+fn wait_readable(socket: &UdpSocket, limit: Duration) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: socket.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let timeout = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: limit.subsec_nanos() as _,
+    };
+    // SAFETY: one valid pollfd and a valid timeout, no signal mask.
+    unsafe { libc::ppoll(&mut fd, 1, &timeout, std::ptr::null()) > 0 }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_readable(_socket: &UdpSocket, _limit: Duration) -> bool {
+    false
+}
+
 fn wait_until_booted(child: &mut Child, log: &Path) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

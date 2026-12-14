@@ -123,6 +123,12 @@ impl BuiltinFc {
     }
 
     pub fn new(params: DroneParams) -> Self {
+        Self::with_rates(params, Rates::default())
+    }
+
+    /// The controller with the pilot's own stick curves, given as the 5-inch
+    /// racer flies them. A plane does not use them.
+    pub fn with_rates(params: DroneParams, rates: Rates) -> Self {
         if params.is_plane() {
             let (rates, pid) = (Rates::default(), RateController::default());
             return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0 };
@@ -131,7 +137,7 @@ impl BuiltinFc {
         // fast as it is built to, and its gains go with how hard its rotors
         // can turn it and how quickly they answer.
         let racer = DroneParams::default();
-        let mut rates = Rates::default();
+        let mut rates = rates;
         let slower = params.max_rate / racer.max_rate;
         for axis in [&mut rates.roll, &mut rates.pitch, &mut rates.yaw] {
             axis.center *= slower;

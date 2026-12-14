@@ -19,7 +19,119 @@ pub struct PilotInput {
     pub arm_switch: bool,
 }
 
+/// What arms the craft, in a mapping of the pilot's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ArmControl {
+    /// Nothing on the device: the keyboard arms.
+    #[default]
+    None,
+    /// A switch that reports as a button: armed while it is held on.
+    HeldButton(usize),
+    /// A push button: each press arms or disarms.
+    PushButton(usize),
+    /// A switch on an axis (a radio's channel): armed on its high side, or
+    /// with `inverted` its low side.
+    Axis { index: usize, inverted: bool },
+}
+
+/// Which device is flown with and what its axes and buttons do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputMap {
+    /// The device's name; empty for whichever is found (a radio first).
+    pub device: String,
+    /// False: the device's usual layout, as it has always been guessed
+    /// (a gamepad in mode 2, a radio's channels as AETR with arm on 5).
+    /// True: what follows.
+    pub custom: bool,
+    /// For throttle, roll, pitch and yaw: which of the device's axes (in the
+    /// order it lists them; for a radio, its channels) and whether it runs
+    /// the other way.
+    pub axes: [(usize, bool); 4],
+    /// Play round the centre of roll, pitch and yaw that counts as none.
+    pub deadzone: f32,
+    pub arm: ArmControl,
+    /// The button that puts the craft back on its pad.
+    pub reset_button: Option<usize>,
+}
+
+impl Default for InputMap {
+    fn default() -> Self {
+        Self {
+            device: String::new(),
+            custom: false,
+            axes: [(2, false), (0, false), (1, false), (3, false)],
+            deadzone: 0.0,
+            arm: ArmControl::None,
+            reset_button: None,
+        }
+    }
+}
+
+impl InputMap {
+    /// The four sticks from a device's axes, each -1..1.
+    pub fn sticks(&self, axis: impl Fn(usize) -> f32) -> [f32; 4] {
+        let read = |k: usize| {
+            let (index, inverted) = self.axes[k];
+            axis(index) * if inverted { -1.0 } else { 1.0 }
+        };
+        let dead = |v: f32| {
+            let d = self.deadzone.clamp(0.0, 0.9);
+            if v.abs() < d {
+                0.0
+            } else {
+                v.signum() * (v.abs() - d) / (1.0 - d)
+            }
+        };
+        // The throttle's axis is used over its whole travel.
+        [(read(0) + 1.0) * 0.5, dead(read(1)), dead(read(2)), dead(read(3))]
+    }
+
+    /// Where an arm switch on an axis stands, if that is what arms.
+    pub fn arm_axis(&self, axis: impl Fn(usize) -> f32) -> Option<bool> {
+        match self.arm {
+            ArmControl::Axis { index, inverted } => Some((axis(index) > 0.0) != inverted),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mapping_of_the_pilots_own_picks_turns_and_quiets_the_axes() {
+        let map = InputMap {
+            custom: true,
+            // Throttle on the fourth axis, roll on the first the other way round.
+            axes: [(3, false), (0, true), (1, false), (2, false)],
+            deadzone: 0.1,
+            arm: ArmControl::Axis { index: 5, inverted: true },
+            ..InputMap::default()
+        };
+        let device = [0.5, 0.05, -1.0, 0.0, 0.0, -0.8];
+        let axis = |i: usize| device.get(i).copied().unwrap_or(0.0);
+        let [throttle, roll, pitch, yaw] = map.sticks(axis);
+        assert_eq!(throttle, 0.5);
+        assert!((roll + 0.4444).abs() < 1e-3, "roll {roll}");
+        assert_eq!(pitch, 0.0, "inside the dead zone");
+        assert_eq!(yaw, -1.0);
+        assert_eq!(map.arm_axis(axis), Some(true), "low side arms when inverted");
+        // An axis the device does not have reads as centred.
+        let far = InputMap { axes: [(9, false); 4], ..map };
+        assert_eq!(far.sticks(axis), [0.5, 0.0, 0.0, 0.0]);
+    }
+}
+
+/// Most axes and buttons of a device that are shown and can be mapped.
+pub const MAX_RAW_AXES: usize = 16;
+pub const MAX_RAW_BUTTONS: usize = 32;
+
 struct HubState {
+    map: InputMap,
+    raw_axes: [f32; MAX_RAW_AXES],
+    raw_axis_count: usize,
+    raw_buttons: u32,
     input: PilotInput,
     changed: Instant,
     reset_requested: bool,
@@ -39,6 +151,10 @@ impl Default for InputHub {
     fn default() -> Self {
         Self {
             state: Mutex::new(HubState {
+                map: InputMap::default(),
+                raw_axes: [0.0; MAX_RAW_AXES],
+                raw_axis_count: 0,
+                raw_buttons: 0,
                 input: PilotInput::default(),
                 changed: Instant::now(),
                 reset_requested: false,
@@ -115,6 +231,34 @@ impl InputHub {
     pub(crate) fn take_reset(&self) -> (bool, Option<(Vec3, f32)>) {
         let mut s = self.state.lock().unwrap();
         (std::mem::take(&mut s.reset_requested), s.move_spawn.take())
+    }
+
+    /// Which device to fly with and how (`InputMap`).
+    pub fn set_map(&self, map: InputMap) {
+        self.state.lock().unwrap().map = map;
+    }
+
+    pub fn map(&self) -> InputMap {
+        self.state.lock().unwrap().map.clone()
+    }
+
+    /// What the device says before any mapping: its axes, each -1..1 (for a
+    /// radio its channels), and its buttons as bits. For showing while a
+    /// mapping is made.
+    pub fn raw(&self) -> (Vec<f32>, u32) {
+        let s = self.state.lock().unwrap();
+        (s.raw_axes[..s.raw_axis_count].to_vec(), s.raw_buttons)
+    }
+
+    pub(crate) fn set_raw(&self, axes: impl Iterator<Item = f32>, buttons: u32) {
+        let mut s = self.state.lock().unwrap();
+        let mut count = 0;
+        for (slot, value) in s.raw_axes.iter_mut().zip(axes) {
+            *slot = value;
+            count += 1;
+        }
+        s.raw_axis_count = count;
+        s.raw_buttons = buttons;
     }
 
     /// Name of the stick device being read directly, if any.
