@@ -5,6 +5,7 @@ members = ["crates/core", "crates/runtime", "crates/godot"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 glam = "0.33"

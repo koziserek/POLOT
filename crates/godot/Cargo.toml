@@ -3,6 +3,7 @@ name = "polot-godot"
 description = "Godot 4 GDExtension exposing the POLOT flight model"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 crate-type = ["cdylib"]

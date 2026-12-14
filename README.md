@@ -867,14 +867,22 @@ cargo test -p polot-runtime --test autopilots -- --ignored --test-threads=1   # 
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 ```
 
-## Licensing note
+## Licence
+
+POLOT is free software under the GNU General Public License, version 3
+(`LICENSE`): you may use, study, change and pass it on, and what you pass on,
+changed or not, stays under the same licence with its source. It comes with
+no warranty. Copyright (C) 2026 the POLOT authors.
+
+That covers the program and what this repository holds, except the parts
+named below, which keep their own licences (all of them allow being passed
+on with a GPL program):
 
 Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` is a modification
 of Betaflight and is under the same licence. Loading the in-process library
-makes Betaflight part of the running program, so a build of POLOT
-distributed together with it has to be GPL-3.0 compatible.
-ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as separate
-programs that POLOT only talks to.
+makes Betaflight part of the running program, which POLOT's own licence
+allows. ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as
+separate programs that POLOT only talks to.
 
 In `godot/maps/shore/`: the shallow-water solver (`sim/`, `shore_sim.gd`)
 and the water and land shaders are from "Realistic Shoreline & Ocean Waves"
@@ -889,3 +897,8 @@ port of the Amazon Lumberyard Bistro: assets CC BY 4.0, which asks for
 credit wherever pictures or copies of it go. Its `ATTRIBUTION` file comes
 with it; one of its ambient sounds is CC BY-NC, and POLOT plays none of
 its sounds.
+
+Not in this repository, and not under its licence: the scenery packs bought
+on Fab (`godot/fab_assets/`), whose licence lets their levels go out inside
+a finished game but not the assets by themselves; and the radio's music
+(`Music/`), which is the authors' own.

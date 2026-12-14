@@ -3,6 +3,7 @@ name = "polot-runtime"
 description = "Real-time loop, direct stick input and flight-controller bridges for POLOT"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 polot-core = { path = "../core" }
