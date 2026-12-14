@@ -48,6 +48,8 @@ if [ -d Music ]; then
 	cp -r Music "$OUT/Music"
 fi
 cp LICENSE "$OUT/LICENSE"
+# The missions for QGroundControl (see the README there).
+cp -r missions "$OUT/missions"
 if [ -f godot/bistro/ATTRIBUTION ]; then
 	# The level is CC BY 4.0: its credits go wherever it goes.
 	if [ ! -f godot/bistro/Audio/silence.wav ] || [ "$(ls godot/bistro/Audio | grep -vc '^silence\.wav')" != 0 ]; then
