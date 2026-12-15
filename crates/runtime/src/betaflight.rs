@@ -21,19 +21,28 @@
 //! then a single step goes without. The sim is never stalled by a firmware
 //! that has stopped answering for longer than that.
 //!
+//! Whether the firmware has armed, and if not why not, is asked over MSP on
+//! its second serial port (TCP 5762, see [`MspWatch`]); the first is left to
+//! Betaflight Configurator.
+//!
 //! Wire format and conventions follow `src/platform/SIMULATOR/sitl.c` and
 //! `src/test/sitl/sitl_harness.py` in the Betaflight tree (default build,
 //! i.e. the "Gazebo bridge" conventions).
 
 use std::fs::{self, File};
-use std::io::{self, ErrorKind};
-use std::net::UdpSocket;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use polot_core::glam::{Mat3, Quat, Vec3};
-use polot_core::{FcInput, FcLinkStats, FlightController, FlightMode, Outputs, PerRotor, MAX_ROTORS};
+use polot_core::{
+    FcInput, FcLinkStats, FcStatus, FlightController, FlightMode, Outputs, PerRotor, MAX_ROTORS,
+};
 
 const PORT_MOTORS: u16 = 9002; // SITL -> us
 const PORT_STATE: u16 = 9003; // us -> SITL
@@ -60,6 +69,9 @@ const DEFAULT_CLI: &[&str] = &[
     "set acc_calibration = 0,0,0,1",
     // Allow arming at any attitude (after a crash, say).
     "set small_angle = 180",
+    // MSP on the second serial port too (TCP 5762), for the sim to ask
+    // whether it has armed while the configurator has the first.
+    "serial UART2 1 115200 57600 0 115200",
 ];
 
 pub struct BetaflightConfig {
@@ -81,6 +93,7 @@ pub struct BetaflightSitl {
     time: f64,
     steps: u64,
     link: FcLinkStats,
+    msp: MspWatch,
 }
 
 impl BetaflightSitl {
@@ -98,9 +111,7 @@ impl BetaflightSitl {
         // On first run, and again when our settings have grown since the
         // config was made: they are laid over what is saved, so the pilot's
         // own changes stay.
-        let ours = DEFAULT_CLI.join("\n") + "\n";
-        let applied = fs::read_to_string(config.workdir.join("polot-defaults.cli")).unwrap_or_default();
-        if !config.workdir.join("eeprom.bin").exists() || applied != ours {
+        if needs_provision(&config.workdir) {
             provision(&config.binary, &config.workdir)?;
         }
 
@@ -135,6 +146,7 @@ impl BetaflightSitl {
             time: 0.0,
             steps: 0,
             link: FcLinkStats::default(),
+            msp: MspWatch::spawn(),
         })
     }
 
@@ -228,6 +240,10 @@ impl FlightController for BetaflightSitl {
     fn take_link_stats(&mut self) -> Option<FcLinkStats> {
         Some(std::mem::take(&mut self.link))
     }
+
+    fn status(&self) -> FcStatus {
+        self.msp.status()
+    }
 }
 
 impl Drop for BetaflightSitl {
@@ -289,6 +305,14 @@ pub(crate) fn state_packet(input: &FcInput, time: f64) -> [f64; 18] {
         s.position.y as f64,
         101_325.0,
     ]
+}
+
+/// Whether our settings are still to be laid over the saved config: on
+/// first run, and again when they have grown since it was made.
+pub(crate) fn needs_provision(workdir: &Path) -> bool {
+    let ours = DEFAULT_CLI.join("\n") + "\n";
+    let applied = fs::read_to_string(workdir.join("polot-defaults.cli")).unwrap_or_default();
+    !workdir.join("eeprom.bin").exists() || applied != ours
 }
 
 /// First run: have the firmware turn our default CLI settings into an
@@ -393,4 +417,176 @@ fn attitude_for_sitl(rotation: Quat) -> [f64; 4] {
     let m = Quat::from_mat3(&(ours_to_enu * Mat3::from_quat(rotation) * flu_to_ours));
     // Conjugating by a half turn about X negates the y and z parts.
     [m.w as f64, m.x as f64, -m.y as f64, -m.z as f64]
+}
+
+/// The firmware's MSP port kept for us (`serial UART2` in `DEFAULT_CLI`).
+const MSP_PORT: u16 = 5762;
+const MSP_STATUS_EX: u8 = 150;
+/// How often the firmware is asked.
+const MSP_EVERY: Duration = Duration::from_millis(100);
+
+/// Asks Betaflight over MSP, ten times a second on a thread of its own,
+/// whether it has armed, in which mode, and what keeps it from arming.
+pub(crate) struct MspWatch {
+    status: Arc<Mutex<FcStatus>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl MspWatch {
+    pub(crate) fn spawn() -> Self {
+        let status = Arc::new(Mutex::new(FcStatus::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (status, stop) = (status.clone(), stop.clone());
+            std::thread::Builder::new()
+                .name("polot-msp".into())
+                .spawn(move || ask_msp(&status, &stop))
+                .ok()
+        };
+        Self { status, stop, thread }
+    }
+
+    pub(crate) fn status(&self) -> FcStatus {
+        self.status.lock().unwrap().clone()
+    }
+}
+
+impl Drop for MspWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn ask_msp(status: &Mutex<FcStatus>, stop: &AtomicBool) {
+    let address = ([127, 0, 0, 1], MSP_PORT).into();
+    let request = [b'$', b'M', b'<', 0, MSP_STATUS_EX, MSP_STATUS_EX];
+    while !stop.load(Ordering::Relaxed) {
+        let Ok(mut tcp) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) else {
+            // Not up yet, or rebooting.
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        };
+        let _ = tcp.set_nodelay(true);
+        let _ = tcp.set_read_timeout(Some(Duration::from_millis(300)));
+        let mut reply = Vec::with_capacity(64);
+        while !stop.load(Ordering::Relaxed) {
+            if tcp.write_all(&request).is_err() {
+                break;
+            }
+            match read_msp_reply(&mut tcp, &mut reply) {
+                Ok(Some(payload)) => {
+                    if let Some(s) = parse_status_ex(payload) {
+                        *status.lock().unwrap() = s;
+                    }
+                }
+                // Something else, or a frame gone wrong: ask again.
+                Ok(None) => {}
+                // A firmware held still (paused) answers late: keep what we
+                // had and ask again.
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+            std::thread::sleep(MSP_EVERY);
+        }
+    }
+}
+
+/// Read one MSP v1 reply; its payload if it is one to `MSP_STATUS_EX`.
+fn read_msp_reply<'a>(tcp: &mut TcpStream, buf: &'a mut Vec<u8>) -> io::Result<Option<&'a [u8]>> {
+    let mut header = [0u8; 5];
+    // Find the start of a reply.
+    loop {
+        tcp.read_exact(&mut header[..1])?;
+        if header[0] == b'$' {
+            break;
+        }
+    }
+    tcp.read_exact(&mut header[1..])?;
+    let (length, command) = (header[3] as usize, header[4]);
+    buf.resize(length + 1, 0);
+    tcp.read_exact(buf)?;
+    let sum = buf[..length].iter().fold(header[3] ^ command, |a, b| a ^ b);
+    if &header[1..3] != b"M>" || command != MSP_STATUS_EX || sum != buf[length] {
+        return Ok(None);
+    }
+    Ok(Some(&buf[..length]))
+}
+
+/// Betaflight's names for what keeps it from arming, by bit
+/// (`armingDisableFlagNames` in `fc/runtime_config.c`).
+const ARMING_DISABLED: [&str; 30] = [
+    "NOGYRO", "FAILSAFE", "RXLOSS", "NOT_DISARMED", "BOXFAILSAFE", "RUNAWAY", "CRASH", "THROTTLE",
+    "ANGLE", "BOOTGRACE", "NOPREARM", "LOAD", "CALIB", "CLI", "CMS", "BST", "MSP", "PARALYZE", "GPS",
+    "RESCUE_SW", "DSHOT_TELEM", "REBOOT_REQD", "DSHOT_BBANG", "NO_ACC_CAL", "MOTOR_PROTO",
+    "FLIP_SWITCH", "ALT_HOLD_SW", "POS_HOLD_SW", "AUTOPILOT_SW", "ARM_SWITCH",
+];
+
+/// What an `MSP_STATUS_EX` reply says: armed is the first of the active
+/// modes, angle and horizon the next two when there is an accelerometer;
+/// then, past the profile numbers and any further mode bytes, the flags
+/// that keep it from arming.
+pub(crate) fn parse_status_ex(p: &[u8]) -> Option<FcStatus> {
+    let sensors = u16::from_le_bytes([*p.get(4)?, *p.get(5)?]);
+    let modes = u32::from_le_bytes(p.get(6..10)?.try_into().ok()?);
+    let more = *p.get(15)? as usize;
+    let at = 16 + more + 1;
+    let disabled = u32::from_le_bytes(p.get(at..at + 4)?.try_into().ok()?);
+    let armed = modes & 1 != 0;
+    let accelerometer = sensors & 1 != 0;
+    let mode = if accelerometer && modes & 0b010 != 0 {
+        "ANGLE"
+    } else if accelerometer && modes & 0b100 != 0 {
+        "HORIZON"
+    } else {
+        "ACRO"
+    };
+    let message = if armed || disabled == 0 {
+        String::new()
+    } else {
+        let names: Vec<&str> = ARMING_DISABLED
+            .iter()
+            .enumerate()
+            .filter(|(bit, _)| disabled & (1 << bit) != 0)
+            .map(|(_, name)| *name)
+            .collect();
+        format!("arming disabled: {}", names.join(" "))
+    };
+    Some(FcStatus { armed: Some(armed), mode: mode.into(), message })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status_ex(sensors: u16, modes: u32, disabled: u32) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.extend_from_slice(&125u16.to_le_bytes()); // cycle time
+        p.extend_from_slice(&0u16.to_le_bytes()); // I2C errors
+        p.extend_from_slice(&sensors.to_le_bytes());
+        p.extend_from_slice(&modes.to_le_bytes());
+        p.push(0); // PID profile
+        p.extend_from_slice(&3u16.to_le_bytes()); // load
+        p.extend_from_slice(&[4, 0]); // profiles, rate profile
+        p.extend_from_slice(&[1, 0]); // one more byte of modes
+        p.push(30);
+        p.extend_from_slice(&disabled.to_le_bytes());
+        p.extend_from_slice(&[0, 0, 0]);
+        p
+    }
+
+    #[test]
+    fn msp_status_says_armed_mode_and_why_not() {
+        let gyro_acc = 0b10_0001;
+        let s = parse_status_ex(&status_ex(gyro_acc, 0b011, 0)).unwrap();
+        assert_eq!(s, FcStatus { armed: Some(true), mode: "ANGLE".into(), message: String::new() });
+        let s = parse_status_ex(&status_ex(gyro_acc, 0, 1 << 7 | 1 << 29)).unwrap();
+        assert_eq!(s.armed, Some(false));
+        assert_eq!(s.mode, "ACRO");
+        assert_eq!(s.message, "arming disabled: THROTTLE ARM_SWITCH");
+        assert!(parse_status_ex(&[0; 12]).is_none());
+    }
 }

@@ -24,7 +24,7 @@ use std::path::PathBuf;
 
 use polot_core::{GpsFix, GpsReading};
 
-use crate::px4::{checksum, next_frame};
+use crate::mavlink::{checksum, next_frame};
 
 /// Where ArduPilot's SERIAL2 sends to (`--serial2`).
 pub const PORT: u16 = 14562;
@@ -156,7 +156,8 @@ impl GpsLink {
             self.pending.extend_from_slice(&buf[..n]);
         }
         let mut at = 0;
-        while let Some((id, payload, next)) = next_frame(&self.pending, at) {
+        while let Some((f, next)) = next_frame(&self.pending, at) {
+            let (id, payload) = (f.id, f.payload);
             if id == PARAM_VALUE && payload.len() >= 9 {
                 // Its value, count and index, then its name (MAVLink 2
                 // leaves trailing zeros off).
@@ -212,7 +213,8 @@ mod tests {
     #[test]
     fn a_param_set_reads_back() {
         let frame = param_set(7, "SIM_GPS1_ENABLE", 0.0);
-        let (id, payload, next) = next_frame(&frame, 0).expect("a whole frame");
+        let (f, next) = next_frame(&frame, 0).expect("a whole frame");
+        let (id, payload) = (f.id, f.payload);
         assert_eq!((id, next, payload.len()), (PARAM_SET, frame.len(), 23));
         assert_eq!(&payload[..4], &0f32.to_le_bytes());
         assert_eq!(&payload[4..6], &[1, 1]);

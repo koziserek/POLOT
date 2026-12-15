@@ -51,6 +51,22 @@ pub struct FcLinkStats {
     pub missed: u32,
 }
 
+/// What a flight controller says of itself: whether it has armed, which
+/// is not always what the pilot's arm switch says (a firmware may refuse
+/// to arm, or be armed by a ground station), its flight mode, and its
+/// latest complaint.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FcStatus {
+    /// Armed as the controller itself has it; `None` when it does not say,
+    /// or has not said yet.
+    pub armed: Option<bool>,
+    /// Its flight mode in its own words ("ACRO", "MISSION"), or empty.
+    pub mode: String,
+    /// The latest warning it gave, such as why it will not arm ("Arming
+    /// denied: ...", Betaflight's arming disable flags), or empty.
+    pub message: String,
+}
+
 /// What a flight controller puts out on one step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outputs {
@@ -90,6 +106,11 @@ pub trait FlightController: Send {
     fn takes_orders_from_elsewhere(&self) -> bool {
         true
     }
+    /// Its own idea of whether it is armed, its mode and its latest warning.
+    /// One that does not say leaves the pilot's arm switch to stand for it.
+    fn status(&self) -> FcStatus {
+        FcStatus::default()
+    }
 }
 
 /// The simple acro controller that ships with the core: rates, PID, mixer.
@@ -102,6 +123,8 @@ pub struct BuiltinFc {
     plane_trim: f32,
     /// Aileron it has been found to need to hold its bank.
     plane_bank: f32,
+    /// Whether it was armed on its last step.
+    armed: bool,
 }
 
 /// Airspeed the plane's gains are right at, m/s: the surfaces bite with the
@@ -149,7 +172,7 @@ impl BuiltinFc {
     pub fn with_rates(params: DroneParams, rates: Rates) -> Self {
         if params.is_plane() {
             let (rates, pid) = (Rates::default(), RateController::default());
-            return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0 };
+            return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false };
         }
         // The rates and gains are the racer's. Another airframe turns as
         // fast as it is built to, and its gains go with how hard its rotors
@@ -169,13 +192,14 @@ impl BuiltinFc {
             gains.i *= weaker * quicker * quicker;
             gains.d *= weaker;
         }
-        Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0 }
+        Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false }
     }
 }
 
 impl FlightController for BuiltinFc {
     fn step(&mut self, input: &FcInput) -> Outputs {
         let c = input.controls;
+        self.armed = c.armed;
         if !c.armed {
             self.pid.reset();
             return Outputs::OFF;
@@ -232,5 +256,57 @@ impl FlightController for BuiltinFc {
 
     fn takes_orders_from_elsewhere(&self) -> bool {
         false
+    }
+
+    /// Armed whenever it is given the arm: it never refuses.
+    fn status(&self) -> FcStatus {
+        FcStatus { armed: Some(self.armed), ..FcStatus::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_builtin_controller_reports_its_own_arming() {
+        let mut fc = BuiltinFc::new(DroneParams::default());
+        // Before its first step it has not been armed.
+        assert_eq!(fc.status().armed, Some(false));
+        let state = State::default();
+        let mut step = |armed: bool| {
+            let controls = Controls { throttle: 0.3, armed, ..Controls::default() };
+            fc.step(&FcInput {
+                controls: &controls,
+                imu: Reading::default(),
+                state: &state,
+                on_ground: true,
+                airspeed: 0.0,
+                time: 0.0,
+                dt: 0.001,
+                level: false,
+                range: None,
+                gps: crate::GpsReading::ideal(&state),
+            });
+            fc.status()
+        };
+        assert_eq!(step(true), FcStatus { armed: Some(true), ..FcStatus::default() });
+        assert_eq!(step(false).armed, Some(false));
+    }
+
+    /// A controller that says nothing of itself leaves it to the switch.
+    #[test]
+    fn a_controller_that_does_not_say_is_unknown() {
+        struct Quiet;
+        impl FlightController for Quiet {
+            fn step(&mut self, _: &FcInput) -> Outputs {
+                Outputs::OFF
+            }
+            fn reset(&mut self) {}
+            fn name(&self) -> &str {
+                "quiet"
+            }
+        }
+        assert_eq!(Quiet.status().armed, None);
     }
 }

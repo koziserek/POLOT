@@ -14,6 +14,12 @@
 //! outputs that have arrived since the last one.
 //!
 //! QGroundControl finds the firmware by itself (UDP 14550).
+//!
+//! Whether PX4 has armed comes with every motor output. Its flight mode
+//! and its warnings ("Arming denied: ...") are heard on the MAVLink link
+//! PX4 keeps for a gimbal (it sends to UDP 13280), which nothing here has
+//! any other use for: QGroundControl's 14550 and the offboard programs'
+//! 14540 are left to them.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
@@ -22,15 +28,21 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FlightController, GpsReading, Outputs, PerRotor, Range, Surfaces, AILERON,
+    DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, GpsReading, Outputs, PerRotor, Range, Surfaces, AILERON,
     ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
 use polot_core::glam::Vec3;
 use crate::betaflight::die_with_parent;
 use crate::frames::{geodetic, magnetometer, ned, pressure_at};
+use crate::mavlink::{self, next_frame, Autopilot, Watch};
 
 const PORT: u16 = 4560;
+/// Where PX4's MAVLink link for a gimbal sends: its heartbeat and its
+/// warnings are heard there.
+const STATUS_PORT: u16 = 13280;
+/// The mode and warnings are taken in every so many steps.
+const STATUS_EVERY: u64 = 50;
 
 const HIL_SENSOR: u32 = 107;
 const HIL_GPS: u32 = 113;
@@ -273,7 +285,17 @@ pub struct Px4Sitl {
     /// Steps left for which the arm switch is still sent low after the
     /// kill switch was let go, see `REARM_STEPS`.
     hold_arm: u32,
+    /// Whether PX4 is armed, as its last motor outputs said.
+    armed: Option<bool>,
+    /// What it tells a ground station of itself, if the port was free.
+    watch: Option<Watch>,
+    /// Steps for which what PX4 complains of is our own kill switch.
+    ours: u32,
 }
+
+/// What PX4 says while the kill switch is held, and for a second after
+/// (its words come a little late), is of our doing, not a refusal.
+const OUR_WORDS_STEPS: u32 = 1000;
 
 /// Stopping PX4's motors for certain. Its arm switch going low only asks: in
 /// a mission PX4 refuses until it has found for itself that it has landed
@@ -329,6 +351,9 @@ impl Px4Sitl {
         // second instance fails here.
         let listener = TcpListener::bind(("127.0.0.1", PORT))?;
         listener.set_nonblocking(true)?;
+        let watch = Watch::bind(STATUS_PORT, Autopilot::Px4)
+            .inspect_err(|e| eprintln!("polot: PX4's mode and warnings will not be shown: UDP {STATUS_PORT}: {e}"))
+            .ok();
 
         let log = File::create(workdir.join("sitl.log"))?;
         let mut command = Command::new(&binary);
@@ -372,6 +397,9 @@ impl Px4Sitl {
             kill: 0,
             ran: false,
             hold_arm: 0,
+            armed: None,
+            watch,
+            ours: 0,
         })
     }
 
@@ -404,8 +432,9 @@ impl Px4Sitl {
         }
         let mut got = false;
         let mut at = 0;
-        while let Some((id, payload, next)) = next_frame(&self.pending, at) {
-            if id == HIL_ACTUATOR_CONTROLS {
+        while let Some((f, next)) = next_frame(&self.pending, at) {
+            let payload = f.payload;
+            if f.id == HIL_ACTUATOR_CONTROLS {
                 // A time and flags, then sixteen outputs. MAVLink cuts
                 // zeros off the end, so some may be missing.
                 let control = |i: usize| match payload.get(16 + i * 4..20 + i * 4) {
@@ -422,6 +451,16 @@ impl Px4Sitl {
                         self.surfaces[surface] = if signal.is_finite() { signal.clamp(-1.0, 1.0) } else { 0.0 };
                     }
                 }
+                // Then its mode flags, armed among them.
+                let mode = payload.get(80).copied().unwrap_or(0);
+                let armed = mode & mavlink::MODE_FLAG_ARMED != 0;
+                if armed && self.armed != Some(true) {
+                    // Whatever kept it from arming is past.
+                    if let Some(watch) = &mut self.watch {
+                        watch.clear_message();
+                    }
+                }
+                self.armed = Some(armed);
                 got = true;
             }
             at = next;
@@ -548,6 +587,18 @@ impl FlightController for Px4Sitl {
             }
         }
         self.send_sensors(input);
+        if self.kill > 0 || self.hold_arm > 0 {
+            self.ours = OUR_WORDS_STEPS;
+        }
+        self.ours = self.ours.saturating_sub(1);
+        if self.steps.is_multiple_of(STATUS_EVERY) {
+            if let Some(watch) = &mut self.watch {
+                watch.poll();
+                if self.ours > 0 {
+                    watch.clear_message();
+                }
+            }
+        }
         self.kill = self.kill.saturating_sub(1);
         self.hold_arm = self.hold_arm.saturating_sub(1);
         let armed = input.controls.armed;
@@ -594,6 +645,18 @@ impl FlightController for Px4Sitl {
 
     fn take_link_stats(&mut self) -> Option<FcLinkStats> {
         Some(std::mem::take(&mut self.link))
+    }
+
+    fn status(&self) -> FcStatus {
+        let mut status = self.watch.as_ref().map(|w| w.status().clone()).unwrap_or_default();
+        // The motor outputs say it at once, the heartbeat once a second.
+        status.armed = self.armed.or(status.armed);
+        if status.armed == Some(true) {
+            if self.kill > 0 {
+                status.message = "kill switch on: motors stopped, PX4 disarms within 5 s".into();
+            }
+        }
+        status
     }
 }
 
@@ -680,78 +743,15 @@ fn rc_channels(input: &FcInput) -> [u16; 8] {
     channels
 }
 
-/// MAVLink's checksum (CRC-16/MCRF4XX), carried on from `crc`.
-pub(crate) fn checksum(data: &[u8], mut crc: u16) -> u16 {
-    for &byte in data {
-        let mut tmp = byte ^ (crc & 0xFF) as u8;
-        tmp ^= tmp << 4;
-        crc = (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4);
-    }
-    crc
-}
-
 /// One MAVLink 2 frame from system 1, component 51 (a simulator's).
 fn frame(sequence: u8, id: u32, extra: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12 + payload.len());
-    out.extend_from_slice(&[0xFD, payload.len() as u8, 0, 0, sequence, 1, 51]);
-    out.extend_from_slice(&id.to_le_bytes()[..3]);
-    out.extend_from_slice(payload);
-    let crc = checksum(&[extra], checksum(&out[1..], 0xFFFF));
-    out.extend_from_slice(&crc.to_le_bytes());
-    out
-}
-
-/// The next whole MAVLink frame (of either version) in `data` from `at`:
-/// its message, its payload, and where the one after it starts. `None` when
-/// what is left is not a whole frame yet.
-pub(crate) fn next_frame(data: &[u8], mut at: usize) -> Option<(u32, &[u8], usize)> {
-    loop {
-        // Anything that is not the start of a frame is skipped.
-        while at < data.len() && data[at] != 0xFD && data[at] != 0xFE {
-            at += 1;
-        }
-        let rest = &data[at..];
-        if rest.len() < 8 {
-            return None;
-        }
-        let length = rest[1] as usize;
-        let (header, id, signed) = if rest[0] == 0xFD {
-            if rest.len() < 10 {
-                return None;
-            }
-            let id = u32::from_le_bytes([rest[7], rest[8], rest[9], 0]);
-            (10, id, rest[2] & 1 != 0)
-        } else {
-            (6, rest[5] as u32, false)
-        };
-        let whole = header + length + 2 + if signed { 13 } else { 0 };
-        if rest.len() < whole {
-            return None;
-        }
-        return Some((id, &rest[header..header + length], at + whole));
-    }
+    mavlink::frame(1, 51, sequence, id, extra, payload)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_frame_reads_back() {
-        let payload = [7u8; 81];
-        let sent = frame(3, HIL_ACTUATOR_CONTROLS, 47, &payload);
-        let mut stream = vec![0x00, 0x11];
-        stream.extend_from_slice(&sent);
-        let (id, got, next) = next_frame(&stream, 0).expect("a whole frame");
-        assert_eq!(id, HIL_ACTUATOR_CONTROLS);
-        assert_eq!(got, &payload);
-        assert_eq!(next, stream.len());
-        // Half a frame is left for later.
-        assert!(next_frame(&stream[..stream.len() - 3], 0).is_none());
-    }
-
-    /// The ideal GPS is sent exactly as it was before there was a choice:
-    /// the payload built here as it then was.
     #[test]
     fn the_ideal_gps_is_sent_as_it_always_was() {
         let state = polot_core::State {
@@ -802,16 +802,5 @@ mod tests {
         assert_eq!(p[38], 100);
         let far = distance_sensor(0, Range::TooFar);
         assert!(u16::from_le_bytes([far[8], far[9]]) > 4000 && far[38] == 1);
-    }
-
-    #[test]
-    fn the_checksum_is_mavlinks() {
-        // A heartbeat (MAVLink 1, sequence 0, system 1, component 1) and
-        // its checksum with the message's seed of 50, as worked out by the
-        // reference routine that also gives the published seeds of the
-        // messages used here.
-        let body = [9u8, 0, 1, 1, 0, 0, 0, 0, 0, 2, 3, 81, 4, 3];
-        let crc = checksum(&[50], checksum(&body, 0xFFFF));
-        assert_eq!(crc.to_le_bytes(), [0x7D, 0xDD]);
     }
 }

@@ -1011,6 +1011,21 @@ impl Drone {
         self.last.is_some_and(|s| s.armed)
     }
 
+    /// What the flight controller says of itself, which is not always what
+    /// the arm switch says: `armed` 1 or 0 as the firmware has it, -1 when
+    /// it does not say (the switch stands for it then); `mode`, its flight
+    /// mode in its own words or empty; `message`, its latest warning, such
+    /// as why it will not arm, or empty.
+    #[func]
+    fn get_fc_status(&self) -> VarDictionary {
+        let status = self.runtime.as_ref().map(|r| r.fc_status()).unwrap_or_default();
+        let mut d = VarDictionary::new();
+        d.set("armed", status.armed.map_or(-1, i64::from));
+        d.set("mode", &GString::from(status.mode.as_str()).to_variant());
+        d.set("message", &GString::from(status.message.as_str()).to_variant());
+        d
+    }
+
     /// Arm switch is on but the quad is waiting for low throttle.
     #[func]
     fn is_arm_pending(&self) -> bool {

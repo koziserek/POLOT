@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{Controls, FcLinkStats, GpsReading, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use polot_core::{Controls, FcLinkStats, FcStatus, GpsReading, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -88,7 +88,13 @@ struct Shared {
     /// Steady wind the sim flies in, world frame, m/s.
     wind: Mutex<Vec3>,
     snapshot: Mutex<Snapshot>,
+    /// What the flight controller last said of itself, refreshed every
+    /// `FC_STATUS_EVERY` steps.
+    fc_status: Mutex<FcStatus>,
 }
+
+/// How often, in steps, the flight controller is asked how it is.
+const FC_STATUS_EVERY: u32 = 50;
 
 /// Owns the thread that steps the sim in real time.
 pub struct Runtime {
@@ -129,6 +135,7 @@ impl Runtime {
                 stats: LoopStats::default(),
                 gps: sim.gps.reading(),
             }),
+            fc_status: Mutex::new(sim.fc.status()),
         });
         let thread = {
             let (shared, hub) = (shared.clone(), hub.clone());
@@ -210,6 +217,14 @@ impl Runtime {
 
     pub fn snapshot(&self) -> Snapshot {
         *self.shared.snapshot.lock().unwrap()
+    }
+
+    /// The flight controller's own word on whether it is armed, its mode
+    /// and its latest warning (`FlightController::status`), at most 50 ms
+    /// old. Where it does not say, `armed` is `None` and the arm switch
+    /// stands for it.
+    pub fn fc_status(&self) -> FcStatus {
+        self.shared.fc_status.lock().unwrap().clone()
     }
 }
 
@@ -311,6 +326,9 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             };
         }
         steps = steps.wrapping_add(1);
+        if steps.is_multiple_of(FC_STATUS_EVERY) {
+            *shared.fc_status.lock().unwrap() = sim.fc.status();
+        }
         if steps.is_multiple_of(20) {
             height = sim
                 .world
@@ -435,6 +453,25 @@ mod tests {
         let ran = c.sim_time - b.sim_time;
         assert!(ran > 0.03 && ran < 0.09, "ran {ran} s after release");
         assert!(c.state.position.y < b.state.position.y);
+    }
+
+    #[test]
+    fn the_flight_controllers_own_arming_is_passed_on() {
+        let hub = Arc::new(InputHub::default());
+        let runtime = Runtime::start(
+            Sim::new(DroneParams::default()),
+            hub.clone(),
+            Vec3::new(0.0, 0.1, 0.0),
+            0.0,
+        );
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(runtime.fc_status().armed, Some(false));
+        hub.set_arm_switch(true);
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(runtime.fc_status().armed, Some(true));
+        hub.set_arm_switch(false);
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(runtime.fc_status().armed, Some(false));
     }
 
     #[test]

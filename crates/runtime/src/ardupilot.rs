@@ -13,7 +13,9 @@
 //! step.
 //!
 //! Its telemetry goes to UDP 127.0.0.1:14550, where QGroundControl and
-//! Mission Planner listen by default.
+//! Mission Planner listen by default. A second MAVLink link, its SERIAL1,
+//! goes to UDP 14570, where we hear whether it has armed, its flight mode
+//! and why it would not arm.
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
@@ -23,7 +25,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FlightController, Layout, Outputs, PerRotor, Range, Surfaces,
+    DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, Layout, Outputs, PerRotor, Range, Surfaces,
     AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
@@ -31,12 +33,18 @@ use polot_core::glam::{EulerRot, Quat};
 use crate::ardupilot_gps::GpsLink;
 
 use crate::betaflight::die_with_parent;
+use crate::mavlink::{Autopilot, Watch};
 use crate::frames::{attitude_ned, ned, HOME_ALTITUDE, HOME_LATITUDE, HOME_LONGITUDE};
 
 /// Where ArduPilot sends its motor outputs (its `--sim-port-out`).
 const PORT: u16 = 9202;
 const SERVO_MAGIC_16: u16 = 18458;
 const SERVO_MAGIC_32: u16 = 29569;
+/// Where its second MAVLink link sends: its heartbeat and warnings are
+/// heard there.
+const STATUS_PORT: u16 = 14570;
+/// The mode and warnings are taken in every so many steps.
+const STATUS_EVERY: u32 = 50;
 
 /// Settings laid over ArduCopter's own defaults for a simulated copter, the
 /// same for every airframe: flown in acro, armed by a switch, with nothing
@@ -249,6 +257,9 @@ pub struct ArduPilotSitl {
     link: FcLinkStats,
     /// The rangefinder's latest reading, sent with every line.
     range: Range,
+    /// What it tells a ground station of itself, if the port was free.
+    watch: Option<Watch>,
+    steps: u32,
 }
 
 impl ArduPilotSitl {
@@ -301,6 +312,9 @@ impl ArduPilotSitl {
         socket.set_nonblocking(true)?;
         // The realistic GPS's parameters go over a link of their own.
         let gps = GpsLink::open(&workdir);
+        let watch = Watch::bind(STATUS_PORT, Autopilot::ArduPilot { plane })
+            .inspect_err(|e| eprintln!("polot: ArduPilot's state will not be shown: UDP {STATUS_PORT}: {e}"))
+            .ok();
 
         let log = File::create(workdir.join("sitl.log"))?;
         let mut command = Command::new(&binary);
@@ -314,6 +328,7 @@ impl ArduPilotSitl {
             // somebody connects.
             .args(["--serial0", "udpclient:127.0.0.1:14550"])
             .args(["--serial2", &GpsLink::serial()])
+            .args(["--serial1", &format!("udpclient:127.0.0.1:{STATUS_PORT}")])
             .arg("--home")
             .arg(format!("{HOME_LATITUDE},{HOME_LONGITUDE},{HOME_ALTITUDE},0"))
             .arg("--defaults")
@@ -338,6 +353,8 @@ impl ArduPilotSitl {
             line: String::with_capacity(512),
             link: FcLinkStats::default(),
             range: Range::TooFar,
+            watch,
+            steps: 0,
         })
     }
 
@@ -446,6 +463,12 @@ impl FlightController for ArduPilotSitl {
         if let Some(gps) = &mut self.gps {
             gps.step(&input.gps, self.time);
         }
+        self.steps = self.steps.wrapping_add(1);
+        if self.steps.is_multiple_of(STATUS_EVERY) {
+            if let Some(watch) = &mut self.watch {
+                watch.poll();
+            }
+        }
         Outputs { motors: self.motors, surfaces: self.surfaces }
     }
 
@@ -463,6 +486,11 @@ impl FlightController for ArduPilotSitl {
 
     fn take_link_stats(&mut self) -> Option<FcLinkStats> {
         Some(std::mem::take(&mut self.link))
+    }
+
+    /// As its heartbeat has it, once a second.
+    fn status(&self) -> FcStatus {
+        self.watch.as_ref().map(|w| w.status().clone()).unwrap_or_default()
     }
 }
 

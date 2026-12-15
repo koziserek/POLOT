@@ -11,6 +11,7 @@ pub mod betaflight;
 pub mod betaflight_inprocess;
 pub mod frames;
 pub mod input;
+pub mod mavlink;
 pub mod px4;
 pub mod realtime;
 pub mod sched;

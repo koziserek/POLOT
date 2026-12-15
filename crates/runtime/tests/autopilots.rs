@@ -3,13 +3,14 @@
 //! and `scripts/build-px4.sh` to have been run, so these are opt-in:
 //! `cargo test -p polot-runtime --test autopilots -- --ignored --nocapture`
 
+use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{Airframe, DroneParams, FlightController, Sim, MAX_ROTORS};
+use polot_core::{Airframe, DroneParams, FcStatus, FlightController, FlightMode, Sim, MAX_ROTORS};
 use polot_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Sitl, Runtime, Snapshot};
 
 /// The firmwares use fixed ports: one at a time.
@@ -916,4 +917,149 @@ fn ardupilot_reads_the_rangefinder() {
     }
     assert!(compared >= 5, "{compared} of ArduPilot's DISTANCE_SENSOR readings agreed with ours; it sent {seen:?}");
     hub.set_arm_switch(false);
+}
+
+/// Wait for the flight controller's own word to come round to `ok`.
+fn wait_for_status(what: &str, timeout: Duration, rt: &Runtime, ok: impl Fn(&FcStatus) -> bool) -> FcStatus {
+    let start = Instant::now();
+    loop {
+        let s = rt.fc_status();
+        if ok(&s) {
+            println!("{what}: after {:.2?} ({s:?})", start.elapsed());
+            return s;
+        }
+        assert!(start.elapsed() < timeout, "timed out waiting for: {what}\n{s:?}");
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// The firmware's own arming, as against the switch: armed after arming,
+/// disarmed after the switch goes off, and its mode named.
+fn reports_its_own_arming(firmware: Firmware, dir: &Workdir) -> (Runtime, Arc<InputHub>) {
+    let params = Airframe::Racer.params();
+    let fc = firmware.launch(&params, dir);
+    let hub = Arc::new(InputHub::default());
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    wait_for_status("disarmed, in acro", Duration::from_secs(60), &rt, |s| {
+        s.armed == Some(false) && s.mode == "ACRO"
+    });
+    arm(&rt, &hub, params.rotors());
+    wait_for_status("armed", Duration::from_secs(3), &rt, |s| s.armed == Some(true));
+    hub.set_arm_switch(false);
+    // PX4's kill switch disarms it in five seconds.
+    wait_for_status("disarmed", Duration::from_secs(10), &rt, |s| s.armed == Some(false));
+    (rt, hub)
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_reports_its_own_arming() {
+    let _one = exclusive();
+    reports_its_own_arming(Firmware::ArduPilot, &Workdir::new("arming"));
+}
+
+/// PX4 as above, then flying a mission given over MAVLink with the pilot's
+/// switch off: armed, says PX4, and flying it.
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_reports_its_own_arming() {
+    use polot_runtime::mavlink::{self, crc_extra, next_frame};
+    let _one = exclusive();
+    let dir = Workdir::new("arming");
+    let (rt, hub) = reports_its_own_arming(Firmware::Px4, &dir);
+
+    // Only watching, the switch off; the kill switch let go after 7 s. What
+    // PX4 said while it was held is not taken for a refusal.
+    rt.set_mode(FlightMode::ViewOnly);
+    hub.set_arm_switch(false);
+    wait_for_status("hold", Duration::from_secs(5), &rt, |s| s.mode == "HOLD");
+    sleep(Duration::from_secs(9));
+    assert_eq!(rt.fc_status().message, "", "the kill switch's doing");
+
+    // A ground station on PX4's offboard link.
+    let gcs = UdpSocket::bind("127.0.0.1:14540").expect("UDP 14540");
+    gcs.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let mut sequence = 0u8;
+    let mut send = |to: SocketAddr, id: u32, payload: &[u8]| {
+        let frame = mavlink::frame(255, 190, sequence, id, crc_extra(id), payload);
+        sequence = sequence.wrapping_add(1);
+        gcs.send_to(&frame, to).unwrap();
+    };
+    let mut buf = [0u8; 2048];
+    // The next of these messages from PX4: where from, which, its payload.
+    let mut receive = |want: &[u32]| -> Option<(SocketAddr, u32, Vec<u8>)> {
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < give_up {
+            let Ok((n, from)) = gcs.recv_from(&mut buf) else { continue };
+            let mut at = 0;
+            while let Some((f, next)) = next_frame(&buf[..n], at) {
+                if f.component == 1 && want.contains(&f.id) {
+                    return Some((from, f.id, f.payload.to_vec()));
+                }
+                at = next;
+            }
+        }
+        None
+    };
+    let (px4, ..) = receive(&[mavlink::HEARTBEAT]).expect("PX4's heartbeat on 14540");
+    // COMMAND_LONG to PX4's autopilot.
+    let command = |command: u16, params: [f32; 7]| {
+        let mut p = Vec::new();
+        for v in params {
+            p.extend_from_slice(&v.to_le_bytes());
+        }
+        p.extend_from_slice(&command.to_le_bytes());
+        p.extend_from_slice(&[1, 1, 0]);
+        p
+    };
+    let (set_mission_mode, arm) = (
+        command(176, [1.0, 4.0, 4.0, 0.0, 0.0, 0.0, 0.0]),
+        command(400, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    );
+
+    // Told to fly a mission it does not have, it refuses, and says why.
+    send(px4, mavlink::COMMAND_LONG, &set_mission_mode);
+    sleep(Duration::from_millis(500));
+    send(px4, mavlink::COMMAND_LONG, &arm);
+    let s = wait_for_status("a refusal", Duration::from_secs(5), &rt, |s| s.message.starts_with("Arming denied"));
+    assert_eq!(s.armed, Some(false));
+
+    // Take off to 5 m where it stands, then fly 15 m north.
+    let (latitude, longitude, _) = polot_runtime::frames::geodetic(rt.snapshot().state.position);
+    let north = latitude + 15.0 / 111_320.0;
+    let items = [(22u16, latitude, 5.0f32), (16, north, 5.0)];
+    send(px4, mavlink::MISSION_COUNT, &[items.len() as u8, 0, 1, 1, 0]);
+    loop {
+        let (_, id, p) = receive(&[mavlink::MISSION_REQUEST_INT, mavlink::MISSION_REQUEST, mavlink::MISSION_ACK])
+            .expect("PX4 asks for the mission");
+        if id == mavlink::MISSION_ACK {
+            assert_eq!(p.get(2).copied().unwrap_or(0), 0, "mission refused");
+            break;
+        }
+        let seq = u16::from_le_bytes([p[0], p.get(1).copied().unwrap_or(0)]);
+        let (command, lat, alt) = items[seq as usize];
+        let mut item = Vec::new();
+        for param in [0.0f32, 0.0, 0.0, f32::NAN] {
+            item.extend_from_slice(&param.to_le_bytes());
+        }
+        item.extend_from_slice(&((lat * 1e7).round() as i32).to_le_bytes());
+        item.extend_from_slice(&((longitude * 1e7).round() as i32).to_le_bytes());
+        item.extend_from_slice(&alt.to_le_bytes());
+        item.extend_from_slice(&seq.to_le_bytes());
+        item.extend_from_slice(&command.to_le_bytes());
+        // PX4, its autopilot, heights over home, not current, go on, a mission.
+        item.extend_from_slice(&[1, 1, 3, 0, 1, 0]);
+        send(px4, mavlink::MISSION_ITEM_INT, &item);
+    }
+    // Auto, mission; then arm.
+    send(px4, mavlink::COMMAND_LONG, &set_mission_mode);
+    wait_for_status("mission mode", Duration::from_secs(5), &rt, |s| s.mode == "MISSION");
+    send(px4, mavlink::COMMAND_LONG, &arm);
+    let s = wait_for_status("armed by the ground station", Duration::from_secs(5), &rt, |s| s.armed == Some(true));
+    assert_eq!(s.mode, "MISSION");
+    assert_eq!(s.message, "", "the refusal is past");
+    let up = wait_for("flying the mission", Duration::from_secs(20), &rt, |s| s.state.position.y > 3.0);
+    assert!(!up.armed && !up.input.arm_switch, "the pilot's switch is off");
+    assert_eq!(rt.fc_status().armed, Some(true));
 }
