@@ -758,6 +758,16 @@ went, its EKF lost its position 7 s later, and found it again 16 s after
 the fix came back. (Its simulated receiver reports a fix as RTK fixed,
 type 6.)
 
+With the realistic GPS the Citadel's mission is no longer flyable as
+planned, which is what a real craft would find. The hexacopter took off in
+the court before the barbican on 15 satellites, flew at 1.7 m instead of
+the 4 m planned (PX4 takes its height from the GPS) and 1.2 m to the side
+on average (2 m at most; 0.01 m with
+the ideal GPS), lost its fix 33 m from the start in the barbican's
+tunnel and was landed there by PX4. Started in the street behind the main
+gate it saw 7 satellites, an accuracy of 5.8 m, and PX4 would not arm (it
+wants 3 m).
+
 ArduPilot keeps a parameter it is sent; a flight with the ideal GPS after a
 realistic one sets these back to ArduPilot's own values.
 
