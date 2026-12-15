@@ -540,7 +540,8 @@ fn gps_under_a_roof(firmware: Firmware) {
         sleep(Duration::from_millis(50));
     }
     println!("on the ground: {:?}, sent {:?} after {:.1?}", telemetry.heard, rt.snapshot().gps.fix, start.elapsed());
-    assert_eq!(telemetry.heard.fix, Some(3));
+    // 3D, or better: ArduPilot's simulated u-blox says RTK fixed (6).
+    assert!(telemetry.heard.fix >= Some(3), "{:?}", telemetry.heard);
     arm(&rt, &hub, params.rotors());
     rt.set_mode(FlightMode::Angle);
 
@@ -587,7 +588,7 @@ fn gps_under_a_roof(firmware: Firmware) {
     let out = Instant::now();
     fly(0.0, &mut |s| {
         let heard = track(s);
-        (heard.fix == Some(3) && heard.position_known == Some(true)) || out.elapsed() > Duration::from_secs(60)
+        (heard.fix >= Some(3) && heard.position_known == Some(true)) || out.elapsed() > Duration::from_secs(60)
     });
     hub.set_arm_switch(false);
     for (time, north, what) in &events {
@@ -602,7 +603,7 @@ fn gps_under_a_roof(firmware: Firmware) {
     // A firmware says "no fix" as 0 (PX4, as u-blox numbers it) or 1
     // (ArduPilot, as MAVLink's "no fix" has it).
     let said_lost = find(true, &|e| matches!(e, FirmwareFix(Some(0 | 1), _))).expect("the firmware never said its fix was lost");
-    let said_back = find(false, &|e| matches!(e, FirmwareFix(Some(3), _))).expect("the firmware never said its fix was back");
+    let said_back = find(false, &|e| matches!(e, FirmwareFix(Some(3..), _))).expect("the firmware never said its fix was back");
     let unknown = find(true, &|e| *e == FirmwarePosition(Some(false))).expect("its estimate never lost its position");
     let known = find(false, &|e| *e == FirmwarePosition(Some(true))).expect("its estimate never found its position again");
     println!(
@@ -615,9 +616,10 @@ fn gps_under_a_roof(firmware: Firmware) {
         unknown.0 - lost.0,
         known.0 - back.0,
     );
-    // The roof is from 30 m to 90 m north.
+    // The roof is from 30 m to 90 m north, 6 m over the craft: a few
+    // metres in, the sky past its edge is still low in view.
     assert!((30.0..45.0).contains(&lost.1), "fix lost at {lost:?}");
-    assert!(back.1 > 90.0 && back.0 - lost.0 > 10.0, "fix back at {back:?}");
+    assert!((80.0..100.0).contains(&back.1) && back.0 - lost.0 > 10.0, "fix back at {back:?}");
     assert!(said_lost.0 >= lost.0 && said_lost.0 - lost.0 < 2.0, "said lost at {said_lost:?}");
     assert!(said_back.0 >= back.0 && said_back.0 - back.0 < 2.0, "said back at {said_back:?}");
     assert!(unknown.0 > lost.0 && known.0 > back.0, "position lost at {unknown:?}, found at {known:?}");

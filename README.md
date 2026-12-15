@@ -732,17 +732,19 @@ is kept with the other settings.
   reports go with what it is doing; the flight readout (U) shows them. The
   same flight gives the same errors every time.
 
-PX4 gets all of it in its `HIL_GPS`, a lost fix as fix type 0: under a
-roof its estimator stops trusting the GPS, flies on its inertial sensors
-for some seconds and then has no position, and has it back some seconds
-after the fix returns (PX4 wants ten seconds of good GPS first).
+PX4 gets all of it in its `HIL_GPS`, a lost fix as fix type 0. Flown at
+4 m/s under a roof 10 m up (the test below), the fix went 4 m in, PX4's
+estimator flew on its inertial sensors for 5 s and then had no position
+across; out again, the fix was back 2 s later and PX4's position 2 s
+after that.
 
 ArduPilot makes its GPS itself from the position it is sent, and its JSON
 interface has no field for a fix or satellites. It gets:
 
 - the wander, the multipath and the worse accuracy across, added to the
   position it is sent (not up: its barometer reads the same height);
-- the fix lost under cover, the satellites and the accuracy, as its
+- the fix lost under cover (a 2D fix counts as none: its simulated
+  receiver has only a fix or none), the satellites and the accuracy, as its
   `SIM_GPS1_ENABLE`, `SIM_GPS1_NUMSATS` and `SIM_GPS1_ACC` set while it
   flies, over a MAVLink link of POLOT's own (its SERIAL2, UDP 14562): its
   simulated u-blox then says "no fix" as a real one would;
@@ -750,6 +752,11 @@ interface has no field for a fix or satellites. It gets:
   ArduPilot's own: a sine wave of 2 m every 12.6 s (`SIM_GPS1_NOISE`),
   not the receiver's wander. Its own latency (100 ms) and rate (5 Hz)
   stay.
+
+Under the same roof ArduPilot said "no fix" half a second after the fix
+went, its EKF lost its position 7 s later, and found it again 16 s after
+the fix came back. (Its simulated receiver reports a fix as RTK fixed,
+type 6.)
 
 ArduPilot keeps a parameter it is sent; a flight with the ideal GPS after a
 realistic one sets these back to ArduPilot's own values.

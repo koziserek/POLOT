@@ -9,7 +9,7 @@
 //!   its barometer reads the height of that same position);
 //! - the rest are parameters set while it flies, over a MAVLink link of
 //!   our own (its SERIAL2, a UDP client to us): `SIM_GPS1_ENABLE` 0 when
-//!   the fix is lost (its simulated u-blox then says "no fix", as a real
+//!   there is no 3D fix (its simulated u-blox then says "no fix", as a real
 //!   one does), `SIM_GPS1_NUMSATS` the satellites in use, `SIM_GPS1_ACC`
 //!   the accuracy; and, once, its own velocity noise (`SIM_GPS1_VERR`) and
 //!   slow height error (`SIM_GPS1_NOISE`, a sine wave).
@@ -110,7 +110,9 @@ impl GpsLink {
                     self.wanted[i] = v;
                 }
             }
-            self.wanted[ENABLE] = if gps.fix == GpsFix::None { 0.0 } else { 1.0 };
+            // Its simulated receiver has a fix or none: a 2D one, of no use to
+            // it for flying, counts as none.
+            self.wanted[ENABLE] = if gps.fix == GpsFix::Fix3d { 1.0 } else { 0.0 };
             if gps.fix != GpsFix::None {
                 self.wanted[NUMSATS] = gps.satellites as f32;
                 let said = self.wanted[ACC];
