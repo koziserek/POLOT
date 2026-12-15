@@ -10,10 +10,15 @@
       pkgs = nixpkgs.legacyPackages.${system};
       lib = pkgs.lib;
 
+      # GStreamer, which encodes the video to QGroundControl (--video).
+      gst = pkgs.gst_all_1;
+      gstPlugins = lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0"
+        [ gst.gstreamer gst.gst-plugins-base gst.gst-plugins-good gst.gst-plugins-bad gst.gst-plugins-ugly ];
+
       # The flight model and its bridge to Godot.
       library = pkgs.rustPlatform.buildRustPackage {
         pname = "polot-godot";
-        version = "0.2.0";
+        version = "0.3.0";
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
@@ -32,7 +37,7 @@
       # written beside them later (the store is read-only).
       game = pkgs.stdenv.mkDerivation {
         pname = "polot";
-        version = "0.2.0";
+        version = "0.3.0";
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [ ./godot ./LICENSE ];
@@ -74,6 +79,9 @@
           #!${pkgs.runtimeShell}
           # Arguments go to the game, as with run.sh in the source tree:
           #   polot --map=res://maps/islands.tscn --drone=whoop
+          # GStreamer for the video to QGroundControl (--video).
+          export PATH=${lib.getBin gst.gstreamer}/bin:\$PATH
+          export GST_PLUGIN_PATH_1_0=${gstPlugins}\''${GST_PLUGIN_PATH_1_0:+:\$GST_PLUGIN_PATH_1_0}
           exec ${pkgs.godot}/bin/godot \''${WAYLAND_DISPLAY:+--display-driver wayland} --path $out/share/polot/godot -- "\$@"
           SH
           chmod +x $out/bin/polot
@@ -142,7 +150,7 @@
         default = game;
         polot = game;
         polot-full = pkgs.symlinkJoin {
-          name = "polot-full-0.2.0";
+          name = "polot-full-0.3.0";
           paths = [ full firmware game ];
           meta = game.meta // { mainProgram = "polot-full"; };
         };

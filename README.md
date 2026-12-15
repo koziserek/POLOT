@@ -888,7 +888,8 @@ Arguments after `--` go to the game, as with `run.sh`:
 the Godot project with everything imported, run by nixpkgs' Godot. It has
 the game's own maps; the Bistro and the scenery packs from Fab are not in
 the repository and so not in it. Music is looked for in `~/Music`, or where
-`POLOT_MUSIC` points.
+`POLOT_MUSIC` points. It brings GStreamer along, so `--video` works
+without setting anything up.
 
 `polot-full` adds two commands. `polot-firmware` builds the firmwares as
 `scripts/build-*.sh` do, into `~/.local/share/polot/third_party`: this is

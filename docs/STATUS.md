@@ -1,19 +1,24 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date the same day, after the commit
-`7840595` (the radio through a flight controller's receiver). The README describes how things work;
+Written 2026-12-13 and last brought up to date on 2026-12-16, for release
+0.3 (autonomy: the PX4 autonomy setup, a rangefinder, a realistic GPS, the
+firmware's own arm state, video to QGroundControl). The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 
 ## In one paragraph
 
 A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
-1 kHz on its own thread, drawn by Godot 4.7. Six airframes, four kinds of
+1 kHz on its own thread, drawn by Godot 4.7. Nine airframes, four kinds of
 flight controller (a built-in one and three real firmwares running in the
 loop), several maps with generated race tracks, four styles of flight
 display. The largest map, the citadel, is a whole city: hollow ramparts,
 cisterns and sewers cut in the rock, smithies, bridges, villages. Sticks
 come from a radio by cable or through a flight controller's receiver.
+For autonomy work PX4 has a setup of its own with stock modes and
+failsafes, an offboard link tested by a program, a downward rangefinder, a
+GPS that can lose its fix under cover, and the on-board camera streamed to
+QGroundControl over a simulated digital video link.
 Developed and run on one Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
 multirotors, the plane) has been verified by automated flights, not by a
 pilot on the sticks.
@@ -23,17 +28,23 @@ pilot on the sticks.
 | Airframe (`--drone=`) | Built-in | Betaflight | ArduPilot | PX4 |
 | --- | --- | --- | --- | --- |
 | `racer`, 5" quad, 0.65 kg | yes | yes | yes | yes |
+| `whoop`, 65 mm, 23 g | yes | yes | not tried | not tried |
+| `three`, 3" quad, 0.22 kg | yes | yes | yes | yes |
+| `longrange`, 7" quad, 0.95 kg | yes | yes | yes | yes |
 | `heavy`, quad on 15" props, 8 kg | yes | no | yes | yes |
 | `hexa`, 10" props, 2.8 kg | yes | no | yes | yes |
 | `x8`, coaxial quad, 14 kg | yes | no | yes | yes |
 | `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes |
 | `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes |
 
-- Betaflight is set up for the racer only. Asked to fly anything else it
-  hands over to the built-in controller and says so on the HUD. `run.sh`
-  defaults to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
-- Every firmware flies by rates (acro). Nothing self-levels, and no failsafe
-  takes the sticks away.
+- Betaflight flies the small quads (racer, whoop, 3", 7") on its stock
+  tune. Asked to fly anything else it hands over to the built-in controller
+  and says so on the HUD; the start screen greys it out. `run.sh` defaults
+  to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
+- Every firmware flies by rates (acro) by default, with angle and horizon on
+  `/`. No failsafe takes the sticks away, except in PX4's autonomy setup
+  (`--fc=px4-autonomy`, multirotors only), which has PX4's stock modes and
+  failsafes.
 - Every airframe's numbers are estimates of typical builds, not measurements.
 
 ## Running it
@@ -47,7 +58,9 @@ POLOT_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
 ```
 
 Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
-`ardupilot-sitl`, `px4-sitl`. F2 cycles them in flight. Other switches:
+`ardupilot-sitl`, `px4-sitl`, `px4-autonomy`. F2 cycles them in flight.
+`--gps=ideal|realistic` (PX4 and ArduPilot), `--video[=udp://host:port]`
+(H.264 to QGroundControl, needs GStreamer). Other switches:
 `--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
 `--aa=off|smaa|2x|4x|8x` (default `2x`), `--hud=0..3` (flight display:
 text, analog, digital, glass cockpit).
@@ -137,6 +150,12 @@ only one firmware runs at a time: their ports are fixed.
   to any other parameter are kept.
 - **To change one of POLOT's for good:** edit `PARAMS` or `settings_for`
   in `crates/runtime/src/px4.rs` and rebuild.
+- **The autonomy setup** keeps its parameters apart, in `px4/<drone>-autonomy/`,
+  and is given `AUTONOMY_PARAMS` (stock modes, failsafes on, height from the
+  barometer, terrain following in position mode) instead of the acro ones.
+- **Version:** PX4 calls itself v1.18.0 since `scripts/build-px4.sh` tags its
+  checkout; builds before that said v0.0.0 and QGroundControl warned of an old
+  firmware. Run the script again to fix an old build.
 
 ### Built-in controller
 
@@ -174,10 +193,11 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (24 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip | pass |
-| Runtime units (15) | Frames, MAVLink framing, sound, loop, CRSF frames and the bind command | pass |
-| `betaflight` (6) | Both Betaflight options fly the racer; attitude estimate; reboot; determinism | pass |
-| `autopilots` (14) | ArduPilot and PX4 each fly all five multirotors and the plane, and fly the plane off the catapult | pass |
+| Core (58 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the video link budget | pass |
+| Runtime units (28, and 1 ignored) | Frames, MAVLink framing and parsing, PX4's setups, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
+| `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
+| `autopilots` (25) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; the rangefinder and terrain following; the GPS lost under a roof and found again; the firmware's own arm state | pass |
+| `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle | pass on a quiet machine |
 
 A firmware flight test arms, climbs, checks each stick turns the aircraft
 the right way, checks it holds still with the sticks centred, checks the sim
@@ -199,6 +219,15 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   controller, on the maps.
 
 ### What has not been checked
+
+- The video in QGroundControl itself (it was received with GStreamer), and
+  the in-game view does not show the link's degradation.
+- PX4's low-battery and ground-station-loss failsafes (its simulated
+  battery never runs below half), and the autonomy setup on any airframe but
+  the hexacopter.
+- ArduPilot following the terrain by the rangefinder, and its loiter
+  tracking the ground (`SURFTRAK_MODE`), in flight.
+- The whoop on ArduPilot or PX4.
 
 - Flying ArduPilot, PX4, the big multirotors or the plane from the sticks.
   How they feel is unknown.
@@ -320,6 +349,23 @@ wants tangents its mesh has not got. Harmless; not silenced.
 - The towers' shadow shapes are in the built map but were never clearly
   confirmed in pictures.
 
+**Autonomy.**
+- With the realistic GPS the Citadel's missions do not fly as planned: the
+  fix goes in the barbican's tunnel and PX4 lands there, and in the street
+  behind the main gate PX4 will not arm on 7 satellites. Real, and what the
+  optical flow still to come is meant for.
+- PX4 1.18 takes no mission waypoint at a height over the terrain; terrain
+  following is position and altitude mode only (`MPC_ALT_MODE` 1).
+- ArduPilot 4.7.3's JSON interface reads its rangefinder only when the line
+  also carries `"attitude"`, which POLOT therefore sends (a bug there).
+- ArduPilot's realistic GPS is partial: no fix field in its JSON interface,
+  so the fix, satellites and accuracy are set as `SIM_GPS1_*` parameters
+  while it flies, and its height error is its own.
+- The offboard test misses its bounds under heavy load (other builds
+  running): run it on a quiet machine.
+- The video costs about 3 ms a frame at 4K and arrives some 70 ms late, twice
+  a real digital link: for watching, not for flying by.
+
 **Input.** The radio over a flight controller's receiver
 (`crsf_input.rs`): on the Flywoo F405S AIO (Betaflight 4.5.1, CRSF on
 UART1, built-in ExpressLRS receiver) it was bound to the Radiomaster Boxer
@@ -351,9 +397,8 @@ the firmware paths and build scripts do not fit.
 - **The radio** (`godot/radio.gd`) is an autoload in `godot/project.godot`.
   It was tested with generated tones and a silent audio device: the keys,
   the order of play and the skipping of a broken file, not how it sounds.
-- **Left out of commits on purpose:** local edits to
-  `godot/addons/godotfab/unreal/install_commandlet.sh` and the untracked
-  top-level `maps/` folder.
+- **Left out of commits on purpose:** `.claude/` (worktrees), the symlinks
+  in them, and import-made `*.uid` files nobody asked for.
 - **The citadel's three scenes share everything.** `citadel`,
   `citadel_fancy` and `citadel_simple` are one script
   (`godot/maps/citadel.gd`) with the switches `fancy` and `simple`; a change
@@ -390,12 +435,20 @@ the firmware paths and build scripts do not fit.
 - **Adding an airframe** means a parameter set in
   `crates/core/src/airframe.rs`, a name in `godot/settings.gd`, and for a
   new rotor layout an entry in `frame()` in `ardupilot.rs`. The gains follow
-  by rule. Add it to the `flies!` list in the tests.
-- **Fixed ports, one firmware at a time:** Betaflight UDP 9002 to 9004 and
-  TCP 5761; ArduPilot UDP 9202; PX4 TCP 4560; ground stations UDP 14550.
+  by rule. Add it to the `flies!` list in the tests, and to the Betaflight
+  lists (`betaflight_cannot_fly` in `crates/godot/src/lib.rs`,
+  `controller_flies` in `settings.gd`) if Betaflight should fly it.
+- **Fixed ports, one firmware at a time:** Betaflight UDP 9002 to 9004, TCP
+  5761 (configurator) and 5762 (its status); ArduPilot UDP 9202, 14570 (its
+  status) and 14562 (the realistic GPS's parameters); PX4 TCP 4560, UDP 13280
+  (its status), offboard programs UDP 14540; ground stations UDP 14550;
+  video UDP 5600.
 
 ## Open
 
+1. Optical flow for PX4 (a sensor computed from the sim, fused with the
+   rangefinder), so that it holds its place where the realistic GPS fails.
+   Next in line.
 1. Fly the new airframes and firmwares by hand and retune.
 2. The freeze: try the stable NVIDIA driver.
 3. Hardware in the loop: put off until SITL was done. Needs a decision on
