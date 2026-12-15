@@ -98,6 +98,8 @@ var hud_race: Label
 var hud_info: Label
 ## Lap timing, or null on a map without a course.
 var race: Node
+## The racing line for the course and the drone flown (F3, racing_line.gd).
+var racing_line: Node3D
 ## A flying lesson, or null: on the maps of the school (lesson.gd).
 var lesson: Node
 var key_throttle := 0.0
@@ -151,6 +153,10 @@ const GIMBAL_PAN_RATE := 70.0
 const GIMBAL_TILT_RATE := 50.0
 const GIMBAL_FOLLOW := 5.0
 
+## How much of the bottom of the screen the settings lines and the lesson
+## take up, px: the flight display keeps above it.
+var _bottom := 0.0
+
 ## Bounced light and sunlit haze, see `_set_rich_light`.
 var rich_light := false
 var look_layer: CanvasLayer
@@ -163,6 +169,13 @@ func _ready() -> void:
 	# The sim never waits on a frame, so frames should never wait on anything
 	# either: don't batch input events up to once per frame.
 	Input.use_accumulated_input = false
+	# The start screen draws its whole window larger; here only the text
+	# over the flight is (`_apply_text_scale`), never the flight display.
+	get_window().content_scale_factor = 1.0
+	if not Settings.from_menu:
+		var saved := ConfigFile.new()
+		if saved.load(Settings.FILE) == OK:
+			Settings.ui_scale = saved.get_value("flight", "ui_scale", Settings.ui_scale)
 	# From the start screen: what was chosen there. Started directly: the
 	# map's own defaults, and the command line (`--map=`, `--time=`,
 	# `--wind=<km/h>,<from, degrees>`, `--fc=`, `--drone=`, `--aa=`).
@@ -336,11 +349,15 @@ func _ready() -> void:
 	if not race.setup(map, record_key):
 		race.queue_free()
 		race = null
+	racing_line = preload("res://racing_line.gd").new()
+	add_child(racing_line)
+	racing_line.setup(drone, race)
 	if map.has_meta("lesson"):
 		lesson = preload("res://lesson.gd").new()
 		add_child(lesson)
 		lesson.setup(self, drone, race, layer, map.get_meta("lesson"))
 		_set_view(int((map.get_meta("lesson") as Dictionary).get("view", view)))
+	_apply_text_scale()
 
 	if controller == "betaflight":
 		_use_fc(FC_BETAFLIGHT)
@@ -402,7 +419,36 @@ func _process(delta: float) -> void:
 	_update_fisheye()
 	_update_camera_look(delta)
 	_update_clouds(delta)
+	_bottom = _lay_out_bottom()
 	_update_hud()
+
+
+## The text written over the flight at `Settings.text_scale`: the race and
+## settings lines, the lesson, the radio's line and the help. The flight
+## display and the flight readout stay as they are.
+func _apply_text_scale() -> void:
+	var scale := Settings.text_scale()
+	for label: Label in [hud_race, hud_info]:
+		label.add_theme_font_size_override("font_size", roundi((22.0 if label == hud_race else 16.0) * scale))
+		label.add_theme_constant_override("outline_size", roundi(6.0 * scale))
+	if lesson:
+		lesson.set_text_scale(scale)
+	Radio.set_text_scale(scale)
+	# The help is made again, at the new size, the next time it is shown.
+	if help_layer and not help_layer.visible:
+		help_layer.queue_free()
+		help_layer = null
+		_leave_note = null
+
+
+## Lay out what is written along the bottom: the settings lines in the
+## corner, the lesson over them. Returns the height taken up.
+func _lay_out_bottom() -> float:
+	var below := hud_info.size.y + 14.0 if hud_info.visible else 0.0
+	if lesson:
+		var taken: float = lesson.place_above(below + 12.0 * Settings.text_scale())
+		below = maxf(below, taken)
+	return below
 
 
 func _readout(layer: CanvasLayer, corner: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
@@ -482,6 +528,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				chase_distance = minf(chase_distance * 1.15, CHASE_DISTANCE_MAX)
 	if event is InputEventKey and event.pressed and not event.echo:
+		if (event.unicode == 40 or event.unicode == 41) and not leaving:
+			# ( and ): the text over the flight smaller and larger.
+			var scale := Settings.change_text_scale(1 if event.unicode == 41 else -1)
+			var shown := help_layer != null and help_layer.visible
+			if shown:
+				_show_help(false)
+			_apply_text_scale()
+			if shown:
+				_show_help(true)
+			Radio.say("text size %d %%  ( and ) )" % roundi(scale * 100.0))
+			return
 		if event.unicode == 63 or event.keycode == KEY_QUESTION:
 			# A question mark, wherever the keyboard has it.
 			if leaving:
@@ -556,6 +613,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				hud_info.visible = not hud_info.visible
 			KEY_F2:
 				_use_fc((current_fc + 1) % FC_COUNT)
+			KEY_F3:
+				racing_line.toggle()
 			KEY_J:
 				_tilt_camera(-CAMERA_TILT_STEP_DEG)
 			KEY_K:
@@ -631,6 +690,7 @@ const HELP := [
 		["1 - 9", "jump to a spawn point"],
 		["T", "catapult the plane into the air"],
 		["F2", "next flight controller"],
+		["F3", "racing line: the fastest line round the course for this drone"],
 		["P", "pause"],
 		["/", "next flight mode: acro, view only (sticks not passed on), angle, horizon"],
 		["Z", "turtle mode: armed, the stick turns that side's motors backwards to flip off its back"],
@@ -649,6 +709,7 @@ const HELP := [
 		["I", "race readout and the pointer to the next gate"],
 		["O", "settings and system lines"],
 		["F1 or ?", "this help"],
+		["( / )", "text smaller / larger (here and on the start screen; not the flight display)"],
 		["Esc", "close this help; else pause and ask before leaving (Q confirms)"],
 	]],
 	[],
@@ -706,12 +767,12 @@ func _ask_to_leave(on: bool) -> void:
 		box.border_color = Color(1.0, 0.85, 0.8)
 		box.set_border_width_all(2)
 		box.set_corner_radius_all(10)
-		box.set_content_margin_all(26)
+		box.set_content_margin_all(26 * Settings.text_scale())
 		_leave_note.add_theme_stylebox_override("panel", box)
 		var text := Label.new()
 		text.text = "CONFIRM EXIT (Q)\nEsc: back to the flight"
 		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		text.add_theme_font_size_override("font_size", 34)
+		text.add_theme_font_size_override("font_size", roundi(34 * Settings.text_scale()))
 		_leave_note.add_child(text)
 		help_layer.add_child(_leave_note)
 		_leave_note.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -722,6 +783,7 @@ func _ask_to_leave(on: bool) -> void:
 
 func _show_help(on: bool) -> void:
 	if help_layer == null:
+		var k := Settings.text_scale()
 		help_layer = CanvasLayer.new()
 		help_layer.layer = 30
 		help_layer.visible = false
@@ -736,7 +798,7 @@ func _show_help(on: bool) -> void:
 		centre.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		help_layer.add_child(centre)
 		var columns := HBoxContainer.new()
-		columns.add_theme_constant_override("separation", 70)
+		columns.add_theme_constant_override("separation", roundi(70 * k))
 		centre.add_child(columns)
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 6)
@@ -750,26 +812,26 @@ func _show_help(on: bool) -> void:
 			var heading := Label.new()
 			heading.text = section[0]
 			heading.modulate = Color(0.62, 0.78, 1.0)
-			heading.add_theme_font_size_override("font_size", 22)
+			heading.add_theme_font_size_override("font_size", roundi(22 * k))
 			column.add_child(heading)
 			var grid := GridContainer.new()
 			grid.columns = 2
-			grid.add_theme_constant_override("h_separation", 24)
+			grid.add_theme_constant_override("h_separation", roundi(24 * k))
 			grid.add_theme_constant_override("v_separation", 3)
 			column.add_child(grid)
 			for line: Array in section[1]:
 				var keys := Label.new()
 				keys.text = line[0]
-				keys.custom_minimum_size.x = 110
+				keys.custom_minimum_size.x = 110 * k
 				keys.modulate = Color(1.0, 0.86, 0.45)
-				keys.add_theme_font_size_override("font_size", 19)
+				keys.add_theme_font_size_override("font_size", roundi(19 * k))
 				grid.add_child(keys)
 				var what := Label.new()
 				what.text = line[1]
-				what.add_theme_font_size_override("font_size", 19)
+				what.add_theme_font_size_override("font_size", roundi(19 * k))
 				grid.add_child(what)
 			var gap := Control.new()
-			gap.custom_minimum_size.y = 14
+			gap.custom_minimum_size.y = 14 * k
 			column.add_child(gap)
 	if on == help_layer.visible:
 		return
@@ -1011,7 +1073,7 @@ func _update_osd(state: String) -> void:
 	var eye := get_viewport().get_camera_3d()
 	osd.attitude = drone.global_transform.basis.orthonormalized()
 	osd.sight = camera.global_transform.basis.orthonormalized() if on_board else osd.attitude
-	osd.bottom = hud_info.size.y + 14.0 if hud_info.visible else 0.0
+	osd.bottom = _bottom
 	osd.target_marked = hud_race.visible
 	osd.lens = eye if on_board and not fisheye else null
 	osd.fov = eye.fov if eye else CAMERA_FOV_DEG

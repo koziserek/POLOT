@@ -9,6 +9,7 @@ pub mod control;
 pub mod dynamics;
 pub mod fc;
 pub mod params;
+pub mod racing_line;
 pub mod sensors;
 pub mod sim;
 pub mod world;

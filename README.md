@@ -396,7 +396,8 @@ Gates, arches and flags for any map are in `maps/course_kit.gd`.
 ### The flying school
 
 Twelve maps, `School 01 Throttle` to `School 12 Pro`, that take someone who
-has never flown to a championship course. Choose one on the start screen
+has never flown to a championship course, and eight of drills to improve
+on after them (below). Choose one on the start screen
 with "The lesson" as its track. The order is the one the best-known
 teaching material agrees on: Joshua Bardwell's lessons "How To Fly An FPV
 Multirotor" (managing altitude in hover, slow forward flight, turning,
@@ -444,6 +445,32 @@ the scripted lessons want that one.
 A lesson is a list of steps in `maps/school.gd`, run by `lesson.gd`: a
 sentence, an optional ball to be inside, a test of the flight, and how
 long it must hold.
+
+#### Improvement drills
+
+Eight more maps, `School 13 Improve Hover` to `School 20 Improve Hang`, for
+pilots who have finished the school: scripted drills in rate mode with no
+help, after Hucubama's two videos "Stop Wasting Time in the Simulator. Do
+THIS Instead." (part 1, a daily routine) and "... The Advanced Routine"
+(part 2). Only the videos' chapter titles were read: what each drill
+asks for here is this sim's reading of the title, not the videos' own
+instructions.
+
+| | Drills | What is checked |
+| --- | --- | --- |
+| 13 | Height and compass | hover 10 s at 2 m, 1 m, 4 m; face each tower in turn without leaving the ball; a full turn on the spot taking 10 s or more, each way |
+| 14 | Lines and brakes | out 60 m faster than 10 m/s and stop in the ball, home nose first the same way; sideways faster than 6 m/s with the nose held north, stopping on the cones |
+| 15 | Orbits and the eight | once round a pole with the nose on it, each way; round it flying forward in under 12 s; figure eights round two poles, then two in under 45 s |
+| 16 | Drops, skims and gaps | throttle off for a 15 m fall, caught between 3 and 8 m, then between 1 and 3 m; 100 m of grass under 1 m high faster than 5 m/s; three 1 m gaps between pillars; home never faster than 5 m/s |
+| 17 | Trippy spin and reverse slalom | up a lane of cones yawing round at least twice, and back spinning the other way; six poles tail first, alternate sides, both ways |
+| 18 | Split-S thread and dive track | through a ring over a bar and back under it within 5 s, three times; three dives through ever smaller rings, each with a gate beyond, then all within 25 s |
+| 19 | Apex wall and wall stop | over a 12 m wall with under 3 m to spare and down under 4 m within 8 m of it, both ways; at the wall faster than 12 m/s and stop within 3 m, then 1.5 m, then from 18 m/s |
+| 20 | Hang time and helix | upside down with the throttle off for 1 s, then 2 s, caught above 3 m; three turns round a 30 m pole climbing from under 3 m to over 20 m, and back down |
+
+A drill that goes wrong (out of the band, too slow, the wrong side of a
+pole) starts again, and the radio line says why. The drills do not shut
+any choice on the start screen except the plane: any multirotor, any
+flight controller, any wind.
 
 ### The islands
 
@@ -512,6 +539,42 @@ spawn point nearest the start. The clock stops while the sim is paused.
 
 A course piece of your own joins in by calling `Kit.mark()` with the place
 and size of its opening.
+
+#### The racing line (F3)
+
+F3 shows the fastest line round the course for the drone being flown: a
+narrow glowing magenta line through every gate. F3 again hides it. The
+first time on a course with a drone it is worked out, which takes up to 40
+seconds while you fly on; after that it is kept (`racing_lines.cfg` in
+Godot's user data folder, per course and drone) and shows at once. The
+radio line gives the lap time the model reckons and the top speed on it.
+
+It is worked out in `crates/core/src/racing_line.rs`, on a thread of its
+own:
+
+- What the drone can do comes from the flight model itself: it is flown at
+  every speed up to 90 m/s with its thrust at every angle to the airflow,
+  motors full and then off, and the force that results is kept. So each
+  airframe gets its own line: the racer (some 10 g of thrust, 48 m/s flat
+  out) cuts the corners hard, the heavy craft go wide and slow (their props
+  stop pushing much beyond 12 m/s), and the turn rate of each caps how
+  tight it can bend at speed.
+- The line is a smooth closed curve through one point in each gate's
+  opening (kept the drone's own size inside its edges) and free points
+  between the gates. Where the straight way from one gate to the next is
+  blocked, a search on a grid finds a clear way first and the free points
+  start along it.
+- A search then moves the points to shorten the lap. A line's lap time is
+  the fastest each bend allows, then as hard as the drone can speed up out
+  of it and brake into the next, with gravity on the climbs and dives;
+  points inside anything solid cost time, so the line keeps clear.
+
+The craft is treated as a point that can turn its thrust any way at once:
+how long it takes to tip from one attitude to another, wind, ground effect
+and the battery sagging are left out, so the lap times are a little faster
+than anyone flies. Where the line could not keep clear of something (a
+tunnel too tight for a big craft), the radio line says so. The plane has
+no racing line.
 
 ### Scenery packs
 
@@ -923,7 +986,7 @@ until it is given another.
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
-F2 switches flight controller, / the flight mode (above), J and K tilt the camera down and up by 5
+F2 switches flight controller, F3 shows the racing line (above), / the flight mode (above), J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
 degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
 of a small camera (blur while turning and while flying fast and low, colour
@@ -934,6 +997,17 @@ view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
 hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off. Esc pauses the flight and shows the list of keys with "confirm exit (Q)" over it: Q leaves (to the start screen, or out), Esc again carries on. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
 (the citadel) the number keys jump between them.
+
+## Text size
+
+`(` and `)` make the start screen, and the text written over the flight,
+smaller and larger in steps of an eighth, from 75 % to 300 %; the size is
+kept for next time. Until it is first changed it follows the screen: 200 %
+on a 4K screen. On the start screen everything grows and the picture in the
+middle gives way; in flight only the race and settings lines, the flying
+school's lessons, the radio's line and the help grow, never the flight
+display. The flying school's lesson is written along the bottom, over the
+settings lines, and the flight display keeps above both.
 
 ## Camera tilt and stick curves
 

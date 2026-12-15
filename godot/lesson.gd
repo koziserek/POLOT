@@ -17,6 +17,10 @@ extends Node
 ##       "at": Vector3, "r": float   a ball to be inside (optional)
 ##       "hold": float       seconds the test must stay true (default 0)
 ##       "tutor": int        the help for this step alone
+##
+## A step's test may keep what it needs between frames in `f["memo"]`,
+## emptied when the step begins; a String it puts in `f["memo"]["note"]`
+## is said once on the radio (a drill gone wrong, and starting again).
 
 const LEVEL := 1
 const LOCK_ROLL := 2
@@ -38,7 +42,13 @@ var _turned := 0.0
 var _heading := 0.0
 var _laps_before := 0
 var _gates_before := 0
+var _memo := {}
+var _prev := Vector3.ZERO
+var _said := ""
+var _said_at := 0
 var _panel: PanelContainer
+var _back: StyleBoxFlat
+var _column: VBoxContainer
 var _head: Label
 var _text: Label
 var _bar: ProgressBar
@@ -55,30 +65,29 @@ func setup(main_: Node, drone_: Node3D, race_: Node, layer: CanvasLayer, lesson_
 	lesson = lesson_
 	steps = lesson.get("steps", [])
 
+	# Along the bottom, over the settings lines (main.gd places it, see
+	# `place_above`): out of the way of the flight display's middle, the
+	# race line and the radio.
 	_panel = PanelContainer.new()
-	var back := StyleBoxFlat.new()
-	back.bg_color = Color(0.03, 0.04, 0.06, 0.72)
-	back.set_corner_radius_all(8)
-	back.set_content_margin_all(14)
-	_panel.add_theme_stylebox_override("panel", back)
+	_back = StyleBoxFlat.new()
+	_back.bg_color = Color(0.03, 0.04, 0.06, 0.72)
+	_back.set_corner_radius_all(8)
+	_panel.add_theme_stylebox_override("panel", _back)
 	layer.add_child(_panel)
-	_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE)
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE)
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_panel.position.y = 132.0
-	var column := VBoxContainer.new()
-	column.custom_minimum_size.x = 760.0
-	_panel.add_child(column)
+	_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_column = VBoxContainer.new()
+	_panel.add_child(_column)
+	var column := _column
 	_head = Label.new()
-	_head.add_theme_font_size_override("font_size", 16)
 	_head.modulate = Color(0.65, 0.85, 1.0)
 	column.add_child(_head)
 	_text = Label.new()
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_text.add_theme_font_size_override("font_size", 22)
 	column.add_child(_text)
 	_bar = ProgressBar.new()
 	_bar.show_percentage = false
-	_bar.custom_minimum_size.y = 8.0
 	_bar.max_value = 1.0
 	column.add_child(_bar)
 
@@ -139,11 +148,30 @@ func set_shown(on: bool) -> void:
 	_panel.visible = on
 
 
+## How large its text is written (`Settings.text_scale`).
+func set_text_scale(scale: float) -> void:
+	_back.set_content_margin_all(14.0 * scale)
+	_column.custom_minimum_size.x = 760.0 * scale
+	_head.add_theme_font_size_override("font_size", roundi(16.0 * scale))
+	_text.add_theme_font_size_override("font_size", roundi(22.0 * scale))
+	_bar.custom_minimum_size.y = 8.0 * scale
+
+
+## Stand the panel with its foot `above` pixels over the bottom of the
+## screen; what is then taken up along the bottom, in pixels.
+func place_above(above: float) -> float:
+	_panel.offset_bottom = -above
+	_panel.offset_top = -above
+	return above + _panel.size.y if _panel.visible else 0.0
+
+
 func _begin(which: int) -> void:
 	index = which
 	_held = 0.0
 	_time = 0.0
 	_turned = 0.0
+	_memo = {}
+	_prev = drone.global_position
 	_laps_before = _laps()
 	_gates_before = race.gates_passed if race else 0
 	if index >= steps.size():
@@ -180,6 +208,11 @@ func _facts() -> Dictionary:
 	var sticks: Vector4 = drone.get_sticks()
 	return {
 		"pos": drone.global_position,
+		# Where it was the frame before: to tell when it went through something.
+		"prev": _prev,
+		# Which way the nose points, and which way is up for the drone.
+		"forward": forward,
+		"up": drone.global_transform.basis.y,
 		"height": drone.get_height(),
 		"vel": velocity,
 		"speed": Vector2(velocity.x, velocity.z).length(),
@@ -195,6 +228,7 @@ func _facts() -> Dictionary:
 		"time": _time,
 		"laps": _laps() - _laps_before,
 		"gates": (race.gates_passed if race else 0) - _gates_before,
+		"memo": _memo,
 	}
 
 
@@ -218,8 +252,20 @@ func advance(delta: float) -> void:
 		var inside := drone.global_position.distance_to(step["at"]) <= float(step.get("r", 1.5))
 		good = inside
 		_skin.albedo_color = Color(0.3, 1.0, 0.4, 0.34) if inside else Color(1.0, 0.8, 0.2, 0.22)
-	if good and step.has("ok"):
-		good = (step["ok"] as Callable).call(facts)
+	# The test runs every frame, in the ball or not: a drill may be keeping
+	# count of something.
+	if step.has("ok"):
+		good = (step["ok"] as Callable).call(facts) and good
+	_prev = drone.global_position
+	if _memo.has("note"):
+		# The same mistake over and over is said once every few seconds.
+		var note := String(_memo["note"])
+		_memo.erase("note")
+		var now := Time.get_ticks_msec()
+		if note != _said or now - _said_at > 3000:
+			Radio.say(note)
+			_said = note
+			_said_at = now
 	var hold: float = step.get("hold", 0.0)
 	_held = _held + delta if good else 0.0
 	_bar.visible = hold > 0.0

@@ -53,15 +53,11 @@ func _ready() -> void:
 	layer.layer = 20
 	add_child(layer)
 	_label = Label.new()
-	_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_label.position += Vector2(-16.0, 12.0)
-	_label.add_theme_font_size_override("font_size", 18)
 	_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_label.add_theme_constant_override("outline_size", 4)
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_label)
+	set_text_scale(1.0)
 
 	_find_stations()
 	var saved := ConfigFile.new()
@@ -128,6 +124,19 @@ func change_prop_volume(by: float) -> void:
 
 
 ## Say something top right for a few seconds, as the radio's own messages are.
+## How large its line is written: the start screen scales its whole window,
+## the flight only the text written over it (`Settings.text_scale`).
+func set_text_scale(scale: float) -> void:
+	_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_label.add_theme_font_size_override("font_size", roundi(18.0 * scale))
+	_label.add_theme_constant_override("outline_size", roundi(4.0 * scale))
+	_label.offset_right = -16.0 * scale
+	_label.offset_left = _label.offset_right
+	_label.offset_top = 12.0 * scale
+	_label.offset_bottom = _label.offset_top
+
+
 func say(text: String) -> void:
 	_say(text)
 

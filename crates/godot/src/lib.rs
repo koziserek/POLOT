@@ -1,10 +1,11 @@
 //! Godot 4 bindings: a `Drone` node that shows a quad simulated on its own
 //! real-time thread.
 
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use polot_core::glam::{Quat, Vec3};
+use polot_core::racing_line::{self, Line, Opening};
 use polot_core::{
     Airframe, AxisRate, BuiltinFc, DroneParams, FlightController, Rates, Sim, World, MAX_ROTORS,
 };
@@ -54,6 +55,9 @@ struct Drone {
     reading_devices: bool,
     manual_clock: bool,
     wind: Vec3,
+    /// A racing line being worked out on a thread of its own, and then the
+    /// line found.
+    racing_line: Option<Arc<Mutex<Option<Line>>>>,
     base: Base<Node3D>,
 }
 
@@ -98,6 +102,7 @@ impl INode3D for Drone {
             reading_devices: false,
             manual_clock: false,
             wind: Vec3::ZERO,
+            racing_line: None,
             base,
         }
     }
@@ -319,6 +324,99 @@ impl Drone {
         let mut hits = Vec::new();
         world.sphere_hits(Vec3::new(center.x, center.y, center.z), radius, &mut hits);
         hits.is_empty()
+    }
+
+    /// Start working out the fastest line through a course for the airframe
+    /// being flown, among everything solid. `openings` holds four vectors
+    /// per gate, in the order flown: the middle of its opening, the way it
+    /// is flown through, half its width and half its height (as vectors).
+    /// Takes up to `seconds`, on a thread of its own; see
+    /// `racing_line_ready`. False for a plane, which it does not suit.
+    #[func]
+    fn plan_racing_line(&mut self, openings: PackedVector3Array, seconds: f32) -> bool {
+        if self.params.is_plane() {
+            return false;
+        }
+        let v = |g: Vector3| Vec3::new(g.x, g.y, g.z);
+        let gates: Vec<Opening> = openings
+            .as_slice()
+            .chunks_exact(4)
+            .map(|c| Opening {
+                center: v(c[0]),
+                normal: v(c[1]),
+                half_u: v(c[2]),
+                half_v: v(c[3]),
+            })
+            .collect();
+        let slot = Arc::new(Mutex::new(None));
+        self.racing_line = Some(slot.clone());
+        let params = self.params.clone();
+        let world = self.world.clone();
+        let budget = Duration::from_secs_f32(seconds.max(0.5));
+        std::thread::spawn(move || {
+            let line = racing_line::plan(&params, &world, &gates, budget);
+            *slot.lock().unwrap() = Some(line);
+        });
+        true
+    }
+
+    /// 0: no racing line asked for, 1: being worked out, 2: ready.
+    #[func]
+    fn racing_line_state(&self) -> i32 {
+        match &self.racing_line {
+            None => 0,
+            Some(slot) => {
+                if slot.lock().unwrap().is_some() {
+                    2
+                } else {
+                    1
+                }
+            }
+        }
+    }
+
+    /// The racing line found: points along it (x, y, z) with the speed
+    /// there (w, m/s). Empty until it is ready.
+    #[func]
+    fn get_racing_line(&self) -> PackedVector4Array {
+        let mut out = PackedVector4Array::new();
+        if let Some(slot) = &self.racing_line {
+            if let Some(line) = slot.lock().unwrap().as_ref() {
+                for (p, speed) in &line.points {
+                    out.push(Vector4::new(p.x, p.y, p.z, *speed));
+                }
+            }
+        }
+        out
+    }
+
+    /// Where the racing line could not keep clear of something solid.
+    #[func]
+    fn get_racing_line_stuck(&self) -> PackedVector3Array {
+        let mut out = PackedVector3Array::new();
+        if let Some(slot) = &self.racing_line {
+            if let Some(line) = slot.lock().unwrap().as_ref() {
+                for p in &line.stuck {
+                    out.push(Vector3::new(p.x, p.y, p.z));
+                }
+            }
+        }
+        out
+    }
+
+    /// The racing line's lap time by the model (s), and how many of its
+    /// points are inside something solid (0 when it is clear), as x and y.
+    #[func]
+    fn get_racing_line_lap(&self) -> Vector2 {
+        self.racing_line
+            .as_ref()
+            .and_then(|slot| {
+                slot.lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|l| Vector2::new(l.lap, l.blocked as f32))
+            })
+            .unwrap_or(Vector2::ZERO)
     }
 
     /// Before the sim starts: how far below `point` the nearest solid

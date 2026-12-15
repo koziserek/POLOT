@@ -49,6 +49,8 @@ var _gate_size: OptionButton
 var _gate_style: OptionButton
 var _list: ItemList
 var _picture: TextureRect
+## Over the start screen while a dialog is open.
+var _dim: ColorRect
 var _about: Label
 var _time: OptionButton
 var _wind: HSlider
@@ -116,6 +118,7 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--fc=") and Settings.CONTROLLERS.has(arg.trim_prefix("--fc=")):
 			Settings.controller = arg.trim_prefix("--fc=")
+	_apply_scale()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var back := ColorRect.new()
@@ -131,10 +134,19 @@ func _ready() -> void:
 	page.add_theme_constant_override("separation", 18)
 	margin.add_child(page)
 
+	var top := HBoxContainer.new()
+	page.add_child(top)
 	var title := Label.new()
 	title.text = "POLOT"
 	title.add_theme_font_size_override("font_size", 40)
-	page.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(title)
+	var sizes := Label.new()
+	sizes.text = "( and ) make all this smaller and larger"
+	sizes.add_theme_font_size_override("font_size", 14)
+	sizes.modulate = Color(1, 1, 1, 0.5)
+	sizes.size_flags_vertical = Control.SIZE_SHRINK_END
+	top.add_child(sizes)
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 28)
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -345,7 +357,9 @@ func _show_map() -> void:
 	_about.text = ABOUT.get(id, "")
 	var school := School.find(id)
 	if school >= 0:
-		_about.text = "Flying school, lesson %d of %d. %s" % [school + 1, School.LESSONS.size(), School.LESSONS[school]["about"]]
+		var part: int = School.LESSONS[school].get("part", 0)
+		_about.text = "Flying school, lesson %d of %d%s. %s" % [school + 1, School.LESSONS.size(),
+				(": improvement, part %d" % part) if part > 0 else "", School.LESSONS[school]["about"]]
 	if _maps[picked[0]].begins_with(FabMap.PACKS_DIR):
 		id = _maps[picked[0]].get_base_dir().get_file()
 		_about.text = "A scenery pack converted from Fab. The first start takes a minute or so while its colliders are worked out; after that it loads in some ten seconds."
@@ -386,7 +400,8 @@ func _show_map() -> void:
 ##     still air.
 ##   - Lessons 1 to 5 level the drone, which only the built-in flight
 ##     controller does.
-##   - The courses, 7 to 12, are laid out for multirotors: no plane.
+##   - The courses, 7 to 12, and the drills, 13 on, are laid out for
+##     multirotors: no plane.
 func _fix_for(school: int) -> void:
 	var scripted := school >= 0 and school < 6
 	var plane := Settings.DRONES.keys().find("plane")
@@ -416,6 +431,8 @@ func _fix_for(school: int) -> void:
 		_fixed_note.text = "This lesson is flown in still air with the 5\" racer and the built-in flight controller, which levels the drone for you."
 	elif scripted:
 		_fixed_note.text = "This lesson is flown in still air with the 5\" racer."
+	elif School.LESSONS[school].has("part"):
+		_fixed_note.text = "Drills for multirotors, in rate mode: any of them, any flight controller, any wind."
 	else:
 		_fixed_note.text = "The school's courses are laid out for multirotors."
 
@@ -490,6 +507,7 @@ func _open_pad() -> void:
 	if _pad_dialog == null:
 		_pad_dialog = PopupPanel.new()
 		add_child(_pad_dialog)
+		_modal(_pad_dialog)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 8)
 		box.custom_minimum_size.x = 640
@@ -753,6 +771,7 @@ func _open_setups() -> void:
 	if _setups_dialog == null:
 		_setups_dialog = PopupPanel.new()
 		add_child(_setups_dialog)
+		_modal(_setups_dialog)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 8)
 		box.custom_minimum_size.x = 520
@@ -847,6 +866,7 @@ func _where_setups() -> void:
 	note.confirmed.connect(note.queue_free)
 	note.canceled.connect(note.queue_free)
 	add_child(note)
+	_modal(note)
 	note.popup_centered()
 
 
@@ -878,6 +898,7 @@ func _open_curves() -> void:
 	if _curves == null:
 		_curves = PopupPanel.new()
 		add_child(_curves)
+		_modal(_curves)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 10)
 		_curves.add_child(box)
@@ -1004,6 +1025,54 @@ func _start() -> void:
 	Settings.track = _tracks[track_picked[0]] if not track_picked.is_empty() else ""
 	Settings.from_menu = true
 	get_tree().change_scene_to_file("res://main.tscn")
+
+
+## The whole start screen drawn at `Settings.text_scale`: its window's
+## content is scaled, so the picture in the middle gives way to the rest.
+func _apply_scale() -> void:
+	get_window().content_scale_factor = Settings.text_scale()
+	Radio.set_text_scale(1.0)
+
+
+## A dialog drawn solid, over the start screen dimmed behind it.
+func _modal(dialog: Window) -> void:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.105, 0.115, 0.14)
+	box.border_color = Color(0.36, 0.42, 0.52)
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(6)
+	box.set_content_margin_all(16)
+	dialog.add_theme_stylebox_override("panel", box)
+	if _dim == null:
+		_dim = ColorRect.new()
+		_dim.color = Color(0.0, 0.0, 0.0, 0.62)
+		_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_dim.visible = false
+		add_child(_dim)
+		_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dialog.visibility_changed.connect(_dim_behind_dialogs)
+
+
+func _dim_behind_dialogs() -> void:
+	var any := false
+	for child in get_children():
+		if child is Window and child.visible:
+			any = true
+	_dim.visible = any
+	move_child(_dim, -1)
+
+
+func _a_dialog_is_open() -> bool:
+	return _dim != null and _dim.visible
+
+
+func _input(event: InputEvent) -> void:
+	# ( and ): before a list takes them for a search.
+	if event is InputEventKey and event.pressed and (event.unicode == 40 or event.unicode == 41) and not _a_dialog_is_open():
+		var scale := Settings.change_text_scale(1 if event.unicode == 41 else -1)
+		_apply_scale()
+		Radio.say("size %d %%  ( and ) )" % roundi(scale * 100.0))
+		get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:

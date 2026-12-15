@@ -86,6 +86,14 @@ static var gate_style := "realistic"
 ## How far the on-board camera is tilted up, degrees; below 0, as the
 ## airframe has it. Multirotors only: a plane's camera looks along its nose.
 static var camera_tilt := -1.0
+## How large the start screen is drawn, and the text written over the flight
+## (the race and settings lines, the lessons, the help; not the flight
+## display): 1 as it was made, for a screen 1080 pixels high. Below zero:
+## worked out from the screen's height. The ( and ) keys change it.
+static var ui_scale := -1.0
+const UI_SCALE_MIN := 0.75
+const UI_SCALE_MAX := 3.0
+const UI_SCALE_STEP := 0.125
 ## The built-in controller's stick curves as the 5-inch racer flies them:
 ## for roll, pitch and yaw in turn the rate of turn per unit of stick round
 ## its centre (deg/s), the rate at full stick (deg/s), and the expo (0 a
@@ -121,6 +129,7 @@ static func load_saved() -> void:
 	gate_size = file.get_value("flight", "gate_size", gate_size)
 	gate_style = file.get_value("flight", "gate_style", gate_style)
 	camera_tilt = file.get_value("flight", "camera_tilt", camera_tilt)
+	ui_scale = file.get_value("flight", "ui_scale", ui_scale)
 	var kept: Variant = file.get_value("flight", "rates", rates)
 	if kept is Array and (kept as Array).size() == STOCK_RATES.size():
 		rates = kept
@@ -145,6 +154,7 @@ static func save() -> void:
 	file.set_value("flight", "gate_size", gate_size)
 	file.set_value("flight", "gate_style", gate_style)
 	file.set_value("flight", "camera_tilt", camera_tilt)
+	file.set_value("flight", "ui_scale", ui_scale)
 	file.set_value("flight", "rates", rates)
 	file.set_value("flight", "input", input)
 	file.save(FILE)
@@ -221,6 +231,21 @@ static func delete_setup(name: String) -> void:
 
 ## Keep one setting without touching the others in the file: for what is
 ## changed in flight, when the rest may be standing in for a lesson.
+## The scale the start screen and the text over the flight are drawn at.
+static func text_scale() -> float:
+	if ui_scale > 0.0:
+		return ui_scale
+	var tall := DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()).y
+	return clampf(snappedf(tall / 1080.0, 0.25), 1.0, UI_SCALE_MAX)
+
+
+## One step larger (`steps` 1) or smaller (-1), kept for next time.
+static func change_text_scale(steps: int) -> float:
+	ui_scale = clampf(snappedf(text_scale() + steps * UI_SCALE_STEP, UI_SCALE_STEP), UI_SCALE_MIN, UI_SCALE_MAX)
+	keep("ui_scale", ui_scale)
+	return ui_scale
+
+
 static func keep(key: String, value: Variant) -> void:
 	var file := ConfigFile.new()
 	file.load(FILE)
