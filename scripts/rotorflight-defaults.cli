@@ -31,6 +31,9 @@ set main_rotor_dir = CW
 # model sends in the FDM packet (motor_erpm[0]). With 2 poles (the SITL
 # default) eRPM reads 1:1 as motor rpm; gear ratio 1:1 makes that the head
 # speed. Throttle stick high spools up to gov_headspeed, low spools down.
+# Without the feature the governor is never set up and throttle passes
+# straight through, whatever gov_mode says.
+feature GOVERNOR
 set gov_mode = ELECTRIC
 set motor_poles = 2
 set main_rotor_gear_ratio = 1,1
