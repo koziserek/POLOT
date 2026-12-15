@@ -999,6 +999,17 @@ impl Drone {
         self.last.map_or(400.0, |s| s.height)
     }
 
+    /// The downward rangefinder's reading, m: 0 when something is too near
+    /// for it to measure, -1 when nothing is within its 40 m.
+    #[func]
+    fn get_rangefinder(&self) -> f32 {
+        self.last.map_or(-1.0, |s| match s.range {
+            polot_core::Range::Measured(d) => d,
+            polot_core::Range::TooNear => 0.0,
+            polot_core::Range::TooFar => -1.0,
+        })
+    }
+
     /// World velocity, m/s.
     #[func]
     fn get_velocity(&self) -> Vector3 {

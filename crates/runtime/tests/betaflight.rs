@@ -222,6 +222,7 @@ fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> Pe
         airspeed: 0.0,
         time: 0.0,
         dt: Sim::DT,
+        range: None,
     })
     .motors
 }

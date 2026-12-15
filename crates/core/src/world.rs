@@ -105,6 +105,27 @@ impl World {
         nearest
     }
 
+    /// Distance from `origin` along the unit vector `direction` to the
+    /// nearest surface, if there is one within `reach`. From inside a solid
+    /// it is 0.
+    pub fn ray_distance(&self, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
+        use parry3d::query::RayCast;
+        let ray = Ray::new(origin, direction);
+        let mut nearest: Option<f32> = None;
+        for solid in &self.solids {
+            let reach = nearest.unwrap_or(reach);
+            if let Some(b) = &solid.bounds {
+                if !b.intersects_local_ray(&ray, reach) {
+                    continue;
+                }
+            }
+            if let Some(d) = solid.shape.cast_ray(&solid.pose, &ray, reach, true) {
+                nearest = Some(nearest.map_or(d, |n| n.min(d)));
+            }
+        }
+        nearest
+    }
+
     /// Every obstacle a sphere overlaps, appended to `hits`.
     pub fn sphere_hits(&self, center: Vec3, radius: f32, hits: &mut Vec<Hit>) {
         let ball = Ball::new(radius);

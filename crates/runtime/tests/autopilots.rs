@@ -457,3 +457,237 @@ fn trace() {
         );
     }
 }
+
+/// MAVLink messages as PX4 sends them to an offboard program (UDP 14540):
+/// each message's id and its payload, zeros cut off the end put back.
+fn mavlink_messages(data: &[u8], out: &mut Vec<(u32, Vec<u8>)>) {
+    let mut at = 0;
+    while at + 8 <= data.len() {
+        let (header, id, signed) = match data[at] {
+            0xFD if at + 12 <= data.len() => {
+                (10, u32::from_le_bytes([data[at + 7], data[at + 8], data[at + 9], 0]), data[at + 2] & 1 != 0)
+            }
+            0xFE => (6, data[at + 5] as u32, false),
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        let length = data[at + 1] as usize;
+        let end = at + header + length;
+        if end + 2 > data.len() {
+            return;
+        }
+        let mut payload = data[at + header..end].to_vec();
+        payload.resize(64, 0);
+        out.push((id, payload));
+        at = end + 2 + if signed { 13 } else { 0 };
+    }
+}
+
+fn f32_at(p: &[u8], at: usize) -> f32 {
+    f32::from_le_bytes([p[at], p[at + 1], p[at + 2], p[at + 3]])
+}
+
+/// The rangefinder and terrain following with PX4: a quad flown in PX4's
+/// position mode across level ground, up a slope of 4 m and over a terrace,
+/// with `RANGEFINDER_TERRAIN_PARAMS` (it keeps its height over the ground).
+/// PX4's own reports of the lidar's distance (`DISTANCE_SENSOR`) and of its
+/// height over the ground (`ALTITUDE.bottom_clearance`) must agree with the
+/// truth, and the height over the ground must hold while the ground rises.
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_follows_the_terrain_by_the_rangefinder() {
+    use polot_core::glam::Quat;
+    use polot_core::{FlightMode, World};
+    use polot_runtime::px4::RANGEFINDER_TERRAIN_PARAMS;
+    use std::net::UdpSocket;
+
+    let _one = exclusive();
+    let params = Airframe::Racer.params();
+    let dir = Workdir::new("terrain");
+    // Position mode on the upper half of the mode switch (our angle mode).
+    let mut set: Vec<String> =
+        RANGEFINDER_TERRAIN_PARAMS.iter().map(|(n, v)| format!("{n}={v}")).collect();
+    set.extend((4..=6).map(|i| format!("COM_FLTMODE{i}=2")));
+    std::env::set_var("POLOT_PX4_SET", set.join(","));
+    let fc = Firmware::Px4.launch(&params, &dir);
+    std::env::remove_var("POLOT_PX4_SET");
+
+    // Level ground, then from 15 m ahead a slope up 4 m over 20 m, and a
+    // terrace 4 m high from 35 m to 80 m ahead (ahead is -z).
+    let mut world = World::flat_ground();
+    let (w, a, b) = (15.0, -15.0, -35.0);
+    let ramp = [
+        Vec3::new(-w, 0.0, a), Vec3::new(w, 0.0, a), Vec3::new(w, 4.0, b),
+        Vec3::new(-w, 0.0, a), Vec3::new(w, 4.0, b), Vec3::new(-w, 4.0, b),
+    ];
+    assert!(world.add_triangles(ramp.to_vec()));
+    world.add_box(Vec3::new(0.0, 2.0, -57.5), Quat::IDENTITY, Vec3::new(2.0 * w, 4.0, 45.0));
+    let mut sim = Sim::with_fc(params.clone(), fc);
+    sim.world = Arc::new(world);
+
+    let offboard = UdpSocket::bind("127.0.0.1:14540").expect("bind 14540");
+    offboard.set_nonblocking(true).unwrap();
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(sim, hub.clone(), Vec3::Y * params.stance(), 0.0);
+    rt.set_mode(FlightMode::Angle);
+    println!("--- {} following the terrain", rt.fc_name());
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    arm(&rt, &hub, params.rotors());
+
+    // PX4's latest lidar distance and height over the ground, m.
+    let mut px4_range = f32::NAN;
+    let mut px4_clearance = f32::NAN;
+    let mut buf = [0u8; 65536];
+    let mut messages = Vec::new();
+    let mut listen = |range: &mut f32, clearance: &mut f32| {
+        while let Ok(n) = offboard.recv(&mut buf) {
+            messages.clear();
+            mavlink_messages(&buf[..n], &mut messages);
+            for (id, p) in &messages {
+                match id {
+                    132 => *range = u16::from_le_bytes([p[8], p[9]]) as f32 / 100.0,
+                    141 => *clearance = f32_at(p, 28),
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    // Up to about 3 m over the ground, then hold.
+    hub.set_sticks(0.8, 0.0, 0.0, 0.0);
+    wait_for("climb to 3 m", Duration::from_secs(20), &rt, |s| s.height > 3.0);
+    hub.set_sticks(0.5, 0.0, 0.0, 0.0);
+    let hover_until = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < hover_until {
+        listen(&mut px4_range, &mut px4_clearance);
+        sleep(Duration::from_millis(20));
+    }
+    let s = rt.snapshot();
+    let start = s.state.position.y;
+    let lidar = s.range.distance().expect("a lidar reading");
+    println!(
+        "hovering: {:.2} m over the ground, lidar {lidar:.2} m; PX4: lidar {px4_range:.2} m, over the ground {px4_clearance:.2} m",
+        s.height
+    );
+    assert!((px4_range - lidar).abs() < 0.2, "PX4's lidar {px4_range} vs ours {lidar}");
+    assert!((px4_clearance - s.height).abs() < 0.5, "PX4's height over the ground {px4_clearance} vs {}", s.height);
+    let hover = s.height;
+
+    // Forward across the slope and the terrace.
+    hub.set_sticks(0.5, 0.0, 0.6, 0.0);
+    let began = Instant::now();
+    let (mut lowest, mut highest) = (f32::MAX, f32::MIN);
+    let mut worst_px4 = 0.0f32;
+    loop {
+        listen(&mut px4_range, &mut px4_clearance);
+        let s = rt.snapshot();
+        let ahead = -s.state.position.z;
+        if (5.0..65.0).contains(&ahead) {
+            lowest = lowest.min(s.height);
+            highest = highest.max(s.height);
+            if px4_clearance.is_finite() {
+                worst_px4 = worst_px4.max((px4_clearance - s.height).abs());
+            }
+        }
+        if began.elapsed().as_millis() % 1000 < 20 {
+            println!(
+                "  {ahead:5.1} m ahead: {:5.2} m up, {:4.2} m over the ground; PX4 lidar {px4_range:5.2}, over the ground {px4_clearance:5.2}",
+                s.state.position.y, s.height,
+            );
+        }
+        if ahead > 65.0 {
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(90), "never got across: {:?}", s.state.position);
+        sleep(Duration::from_millis(20));
+    }
+    hub.set_sticks(0.5, 0.0, 0.0, 0.0);
+    let s = rt.snapshot();
+    println!(
+        "across: climbed {:.2} m with the ground; over the ground {lowest:.2}..{highest:.2} m (hovered at {hover:.2}); PX4's estimate off by up to {worst_px4:.2} m; loop {:?}",
+        s.state.position.y - start,
+        s.stats
+    );
+    assert!(s.state.position.y - start > 3.0, "did not rise with the ground");
+    assert!(lowest > hover - 1.5 && highest < hover + 1.5, "height over the ground {lowest}..{highest}");
+    hub.set_arm_switch(false);
+    wait_for("motors stop", Duration::from_secs(3), &rt, |s| s.motor_commands == [0.0; MAX_ROTORS]);
+}
+
+/// ArduCopter reads the rangefinder (`rng_1`): hovering over level ground,
+/// the distance it reports to a ground station (`DISTANCE_SENSOR`, UDP
+/// 14550) is the lidar's.
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_reads_the_rangefinder() {
+    use std::net::UdpSocket;
+
+    let _one = exclusive();
+    let params = Airframe::Racer.params();
+    let dir = Workdir::new("ardupilot-range");
+    // Our settings, and the stream that carries the rangefinder at 5 Hz.
+    let own = dir.0.join(params.airframe.key());
+    std::fs::create_dir_all(&own).unwrap();
+    let settings = polot_runtime::ardupilot::settings_for(&params) + "MAV1_EXTRA3 5\n";
+    std::fs::write(own.join("polot.parm"), settings).unwrap();
+    let gcs = UdpSocket::bind("127.0.0.1:14550").expect("bind 14550");
+    gcs.set_nonblocking(true).unwrap();
+    let fc = Firmware::ArduPilot.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), Vec3::Y * params.stance(), 0.0);
+    arm(&rt, &hub, params.rotors());
+    hub.set_sticks(Firmware::ArduPilot.throttle(&params, 1.4), 0.0, 0.0, 0.0);
+    wait_for("climb to 2 m", Duration::from_secs(12), &rt, |s| s.height > 2.0);
+    hub.set_sticks(Firmware::ArduPilot.throttle(&params, 1.0), 0.0, 0.0, 0.0);
+
+    let mut buf = [0u8; 65536];
+    let mut messages = Vec::new();
+    let began = Instant::now();
+    let mut compared = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    // A ground station's heartbeat (MAVLink 1, system 255), once a second.
+    let heartbeat = {
+        let body = [9u8, 0, 255, 190, 0, 0, 0, 0, 0, 6, 8, 0, 0, 3];
+        let mut crc = 0xFFFFu16;
+        for &byte in body.iter().chain(&[50u8]) {
+            let mut t = byte ^ (crc & 0xFF) as u8;
+            t ^= t << 4;
+            crc = (crc >> 8) ^ ((t as u16) << 8) ^ ((t as u16) << 3) ^ ((t as u16) >> 4);
+        }
+        let mut frame = vec![0xFE];
+        frame.extend_from_slice(&body);
+        frame.extend_from_slice(&crc.to_le_bytes());
+        frame
+    };
+    let mut beat = Instant::now() - Duration::from_secs(2);
+    while began.elapsed() < Duration::from_secs(6) {
+        while let Ok((n, from)) = gcs.recv_from(&mut buf) {
+            if beat.elapsed() > Duration::from_secs(1) {
+                let _ = gcs.send_to(&heartbeat, from);
+                beat = Instant::now();
+            }
+            messages.clear();
+            mavlink_messages(&buf[..n], &mut messages);
+            for (id, p) in &messages {
+                seen.insert(*id);
+                if *id == 253 {
+                    println!("  ArduPilot says: {}", String::from_utf8_lossy(&p[1..51]).trim_end_matches('\0'));
+                }
+                if *id == 132 {
+                    let theirs = u16::from_le_bytes([p[8], p[9]]) as f32 / 100.0;
+                    let s = rt.snapshot();
+                    let ours = s.range.distance().unwrap_or(f32::NAN);
+                    println!("ArduPilot's rangefinder {theirs:.2} m, ours {ours:.2} m, {:.2} m over the ground", s.height);
+                    if (theirs - ours).abs() < 0.3 {
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        sleep(Duration::from_millis(10));
+    }
+    assert!(compared >= 5, "{compared} of ArduPilot's DISTANCE_SENSOR readings agreed with ours; it sent {seen:?}");
+    hub.set_arm_switch(false);
+}

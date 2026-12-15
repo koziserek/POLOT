@@ -24,6 +24,9 @@ pub struct FcInput<'a> {
     /// angle of bank, not a rate, and centred sticks bring the craft level.
     /// Only the built-in controller heeds it.
     pub level: bool,
+    /// A fresh reading of the downward rangefinder, on the steps it makes
+    /// one (100 times a second); `None` in between.
+    pub range: Option<crate::rangefinder::Range>,
 }
 
 /// In horizon mode, how far out the roll or pitch stick is when levelling

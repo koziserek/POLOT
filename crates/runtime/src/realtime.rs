@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{Controls, FcLinkStats, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use polot_core::{Controls, FcLinkStats, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -39,6 +39,8 @@ pub struct Snapshot {
     /// Height above whatever is straight below, m, as far as `HEIGHT_REACH`.
     /// For show (motion blur), not for flying: refreshed every 20 ms.
     pub height: f32,
+    /// The downward rangefinder's latest reading, noise and all.
+    pub range: Range,
     pub armed: bool,
     /// Frozen by `Runtime::set_paused`: nothing moves until it is released.
     pub paused: bool,
@@ -115,6 +117,7 @@ impl Runtime {
                 surface_commands: [0.0; MAX_SURFACES],
                 on_ground: false,
                 height: HEIGHT_REACH,
+                range: Range::TooFar,
                 armed: false,
                 paused: false,
                 manual: false,
@@ -317,6 +320,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             surface_commands: sim.surface_commands,
             on_ground: sim.on_ground,
             height,
+            range: sim.rangefinder.last,
             armed,
             paused: false,
             manual,

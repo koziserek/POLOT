@@ -10,6 +10,7 @@ pub mod dynamics;
 pub mod fc;
 pub mod params;
 pub mod racing_line;
+pub mod rangefinder;
 pub mod sensors;
 pub mod sim;
 pub mod world;
@@ -22,6 +23,7 @@ pub use params::{
     DroneParams, MotorMount, Panel, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS,
     MAX_SURFACES, RUDDER,
 };
+pub use rangefinder::{Range, Rangefinder};
 pub use sensors::{Reading, SensorNoise};
 pub use sim::Sim;
 pub use world::{Hit, World};

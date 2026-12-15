@@ -3,6 +3,7 @@ use glam::{Quat, Vec3};
 use crate::control::{Controls, FlightMode};
 use crate::dynamics::{State, Surroundings};
 use crate::fc::{BuiltinFc, FcInput, FlightController, Outputs};
+use crate::rangefinder::Rangefinder;
 use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 use crate::sensors::{Disturbances, SensorNoise};
 use crate::world::{Hit, World};
@@ -37,6 +38,9 @@ pub struct Sim {
     pub tutor: u8,
     /// How the sticks are taken: see `FlightMode`.
     pub mode: FlightMode,
+    /// The downward lidar, whose readings go to the flight controller and
+    /// to the pilot's readout.
+    pub rangefinder: Rangefinder,
     /// What the held height has learnt about the throttle it takes.
     hold_trim: f32,
     /// Simulated time since the last reset, s.
@@ -138,6 +142,9 @@ impl Sim {
 
     pub fn with_fc(params: DroneParams, fc: Box<dyn FlightController>) -> Self {
         let disturbances = Self::disturbances_for(&params);
+        // Halfway between the centre of mass and the ground the craft
+        // stands on.
+        let rangefinder = Rangefinder::lidar(0.5 * params.stance());
         Self {
             params,
             fc,
@@ -152,6 +159,7 @@ impl Sim {
             turtle: false,
             tutor: 0,
             mode: FlightMode::Acro,
+            rangefinder,
             hold_trim: 0.0,
             time: 0.0,
             dt: Self::DT,
@@ -171,6 +179,7 @@ impl Sim {
             ..State::default()
         };
         self.fc.reset();
+        self.rangefinder.reset();
         self.disturbances = Self::disturbances_for(&self.params);
         self.launching = None;
         self.motor_commands = [0.0; MAX_ROTORS];
@@ -221,6 +230,7 @@ impl Sim {
         let imu = self
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
+        let range = self.rangefinder.step(&self.world, self.state.position, self.state.rotation, dt);
         let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
         let turtle = self.turtle && !self.params.is_plane();
         // In turtle mode the flight controller sees a disarmed craft and
@@ -235,6 +245,7 @@ impl Sim {
             time: self.time,
             dt,
             level: self.tutor & Self::TUTOR_LEVEL != 0,
+            range,
         });
 
         if turtle {

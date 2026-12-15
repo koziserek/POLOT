@@ -3,7 +3,8 @@
 //!
 //! PX4 connects to its simulator over TCP (port 4560) and speaks MAVLink:
 //! we send it `HIL_SENSOR` (gyro, accelerometer, compass, barometer),
-//! `HIL_GPS` and the pilot's sticks as `RC_CHANNELS`; it answers with
+//! `HIL_GPS`, the downward rangefinder as `DISTANCE_SENSOR` and the pilot's
+//! sticks as `RC_CHANNELS`; it answers with
 //! `HIL_ACTUATOR_CONTROLS`, the motor outputs. PX4 takes its clock from the
 //! time stamped on the sensor messages ("lockstep"), so it runs exactly as
 //! fast as the sim does. See `src/modules/simulation/simulator_mavlink` in
@@ -21,7 +22,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FlightController, Outputs, PerRotor, Surfaces, AILERON,
+    DroneParams, FcInput, FcLinkStats, FlightController, Outputs, PerRotor, Range, Surfaces, AILERON,
     ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
@@ -35,6 +36,7 @@ const HIL_SENSOR: u32 = 107;
 const HIL_GPS: u32 = 113;
 const RC_CHANNELS: u32 = 65;
 const HIL_ACTUATOR_CONTROLS: u32 = 93;
+const DISTANCE_SENSOR: u32 = 132;
 
 /// Compass and barometer readings go with every so many of the 1 kHz steps,
 /// the sticks and the GPS likewise.
@@ -88,6 +90,17 @@ const PARAMS: &[(&str, &str)] = &[
     ("GF_ACTION", "0"),
 ];
 
+/// For flying by the rangefinder, not for acro, and so not in `PARAMS`: in
+/// PX4's altitude and position modes the height the craft keeps is its
+/// height above the ground under it, read by the rangefinder, so that it
+/// rises over a hill and sinks into a dip (PX4's own default, 2, does so
+/// only while it hovers in place). PX4 takes no mission waypoint at a
+/// height above the terrain (`MAV_FRAME_GLOBAL_TERRAIN_ALT` is refused), so
+/// this is how it follows the ground. For the autonomy settings.
+pub const RANGEFINDER_TERRAIN_PARAMS: &[(&str, &str)] = &[
+    ("MPC_ALT_MODE", "1"),
+];
+
 /// PX4's stock tune is for a mid-sized camera quad. These are the rate
 /// loop's overall gain and integral gain found to fly the 5-inch racer
 /// cleanly; every other airframe's are worked out from them, see
@@ -104,6 +117,19 @@ pub fn settings_for(p: &DroneParams) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> =
         PARAMS.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
     let mut set = |name: String, value: f32| out.push((name, value.to_string()));
+    // The rangefinder (see `polot_core::Rangefinder`), halfway down from the
+    // centre of mass to the ground: the estimator learns from it how high
+    // the ground below is. Its own height it takes from the rangefinder
+    // only within a metre of the ground and all but still (PX4 does so up
+    // to 5 m and 1 m/s), so that hovering at a mission's waypoint over a
+    // slope it does not take the ground's rise for its own sinking: a
+    // plan's heights are over the take-off point. Acro uses none of it.
+    let below = 0.5 * p.stance();
+    set("EKF2_RNG_CTRL".into(), 1.0);
+    set("EKF2_RNG_A_HMAX".into(), 1.0);
+    set("EKF2_RNG_A_VMAX".into(), 0.1);
+    set("EKF2_RNG_POS_Z".into(), below);
+    set("EKF2_MIN_RNG".into(), (p.stance() - below).max(0.01));
     if p.is_plane() {
         // A plane, on top of PX4's own simulated one: the motor on output
         // 1, then one servo each for ailerons, elevator and rudder, a
@@ -472,6 +498,10 @@ impl Px4Sitl {
         p.push(0);
         self.send(HIL_SENSOR, 108, &p);
 
+        if let Some(range) = input.range {
+            self.send(DISTANCE_SENSOR, 85, &distance_sensor(time_us, range));
+        }
+
         if self.steps.is_multiple_of(GPS_EVERY) {
             let v = ned(s.velocity);
             let cm = |x: f32| (x * 100.0).round().clamp(-32000.0, 32000.0) as i16;
@@ -591,6 +621,33 @@ impl Drop for Px4Sitl {
     }
 }
 
+/// The rangefinder's reading as `DISTANCE_SENSOR`: a lidar of 0.1 to 40 m
+/// looking down (`MAV_SENSOR_ROTATION_PITCH_270`). Out of its reach it
+/// sends a distance outside those limits and no signal, as a real one does.
+fn distance_sensor(time_us: u64, range: Range) -> Vec<u8> {
+    const MIN_CM: u16 = 10;
+    const MAX_CM: u16 = 4000;
+    let (cm, quality) = match range {
+        Range::Measured(d) => (((d * 100.0).round() as u16).clamp(MIN_CM, MAX_CM), 100u8),
+        Range::TooNear => (0, 1),
+        Range::TooFar => (MAX_CM + 100, 1),
+    };
+    let mut p = Vec::with_capacity(39);
+    p.extend_from_slice(&((time_us / 1000) as u32).to_le_bytes());
+    for value in [MIN_CM, MAX_CM, cm] {
+        p.extend_from_slice(&value.to_le_bytes());
+    }
+    // A laser, the first, looking down, and its variance in cm² (3 cm).
+    p.extend_from_slice(&[0, 0, 25, 9]);
+    // A beam two degrees wide, no quaternion (the orientation says it all).
+    let beam = 2f32.to_radians();
+    for value in [beam, beam, 0.0, 0.0, 0.0, 0.0] {
+        p.extend_from_slice(&value.to_le_bytes());
+    }
+    p.push(quality);
+    p
+}
+
 /// RC channels in microseconds: roll, pitch, throttle, yaw, the arm switch,
 /// and a mode switch left in the middle.
 fn rc_channels(input: &FcInput) -> [u16; 8] {
@@ -681,6 +738,18 @@ mod tests {
         assert_eq!(next, stream.len());
         // Half a frame is left for later.
         assert!(next_frame(&stream[..stream.len() - 3], 0).is_none());
+    }
+
+    #[test]
+    fn the_rangefinder_reads_in_centimetres() {
+        let p = distance_sensor(2_500_000, Range::Measured(3.456));
+        assert_eq!(p.len(), 39);
+        assert_eq!(u32::from_le_bytes([p[0], p[1], p[2], p[3]]), 2500);
+        assert_eq!(u16::from_le_bytes([p[8], p[9]]), 346);
+        assert_eq!(p[12], 25);
+        assert_eq!(p[38], 100);
+        let far = distance_sensor(0, Range::TooFar);
+        assert!(u16::from_le_bytes([far[8], far[9]]) > 4000 && far[38] == 1);
     }
 
     #[test]

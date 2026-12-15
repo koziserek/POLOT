@@ -1146,11 +1146,15 @@ func _update_hud() -> void:
 	if spawns.size() > 1:
 		device += "  |  spawn %d of %d: %s (number keys)" % [current_spawn + 1, spawns.size(), String(spawns[current_spawn].name).trim_prefix("Spawn_").replace("_", " ")]
 	var battery := drone.get_battery()
-	hud.text = paused + "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used" % [
+	# The downward lidar: 0 too near to measure, -1 nothing within reach.
+	var rng := drone.get_rangefinder()
+	var range_text := "%5.2f m" % rng if rng > 0.0 else ("too near" if rng == 0.0 else "nothing within 40 m")
+	hud.text = paused + "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nrangefinder %s\nbattery %4.1f V  %3.0f A  %4.0f mAh used" % [
 		state,
 		roundi(drone.get_sticks().x * 100.0),
 		drone.get_velocity().length() * 3.6,
 		drone.position.y,
+		range_text,
 		battery.x,
 		battery.y,
 		battery.z,

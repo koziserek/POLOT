@@ -686,7 +686,39 @@ POLOT plays the simulator to them: ArduPilot through its JSON interface
 for outside simulators, PX4 through its MAVLink simulator link. Both take
 their clock from the sim, so they run exactly in step with it. They get a
 gyro, accelerometer, compass, barometer and GPS (the map's origin is put near
-Zurich), and the sticks as an ordinary radio's channels.
+Zurich), a rangefinder, and the sticks as an ordinary radio's channels.
+
+The rangefinder is a lidar looking straight down out of the craft's belly,
+of the TF-Luna or LightWare kind: 0.1 to 40 m, 100 readings a second, 2 cm
+of noise and half a percent of the range, measured against the map's own
+solids (`crates/core/src/rangefinder.rs`). Fixed to the frame, banked it
+reads the slant range; too near, or nothing within 40 m, it says so rather
+than give a number. The flight readout (U) shows it. PX4 gets it as
+`DISTANCE_SENSOR` and learns from it how high the ground is (its own height
+it takes from it only within a metre of the ground); ArduPilot gets it as
+`rng_1`, its simulated rangefinder (`RNGFND1_TYPE 100`, added to an older
+`polot.parm` on the next start), which ArduCopter's altitude hold, loiter
+and position hold use to keep their height over the ground (its surface
+tracking; loiter is view only here, so ArduCopter left to hover there now
+follows the ground under it). ArduPilot 4.7 reads
+`rng_1` only from a line that also has the attitude as angles, so that is
+sent beside the quaternion. Acro uses none of it.
+
+**Terrain following with PX4.** In PX4's altitude and position modes, with
+`MPC_ALT_MODE=1`, the height it keeps is the height over the ground under
+it: it rises up a slope and sinks into a dip. PX4 1.18 takes no mission
+waypoint at a height over the terrain (`MAV_FRAME_GLOBAL_TERRAIN_ALT` is
+refused), so in a mission the heights stay over the take-off point, as in
+the plans below; terrain following is for position mode (stick or offboard
+velocity). The setting is `RANGEFINDER_TERRAIN_PARAMS` in
+`crates/runtime/src/px4.rs`, not given in the acro set; for a try,
+`POLOT_PX4_SET=MPC_ALT_MODE=1,COM_FLTMODE4=2,COM_FLTMODE5=2,COM_FLTMODE6=2`
+puts position mode on `/` (angle). The test
+`px4_follows_the_terrain_by_the_rangefinder` flies the racer that way at
+3.15 m over level ground, up a slope of 4 m in 20 m and over a terrace:
+it climbs 3.94 m with the ground and stays 2.35 to 3.14 m over it (lowest
+at the foot of the slope), and PX4's own height over the ground is never
+more than 0.26 m from the truth.
 
 Both are set up to be flown from the sticks: acro mode, armed by the arm
 switch, no failsafes that take the sticks away, the frame type that matches

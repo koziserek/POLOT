@@ -4,7 +4,8 @@
 //! ArduPilot is started with `--model JSON`, its interface for outside
 //! simulators (`libraries/SITL/SIM_JSON.cpp` in its tree): it sends its
 //! motor outputs as a small binary packet over UDP and waits for a line of
-//! JSON with the sensors' readings, the pilot's sticks and the time. Its
+//! JSON with the sensors' readings (the downward rangefinder's as `rng_1`),
+//! the pilot's sticks and the time. Its
 //! clock is the time we send, so it runs exactly as fast as the sim does.
 //!
 //! As with Betaflight, a step does not wait for the answer: it uses the
@@ -22,9 +23,11 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FlightController, Layout, Outputs, PerRotor, Surfaces,
+    DroneParams, FcInput, FcLinkStats, FlightController, Layout, Outputs, PerRotor, Range, Surfaces,
     AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
+
+use polot_core::glam::{EulerRot, Quat};
 
 use crate::betaflight::die_with_parent;
 use crate::frames::{attitude_ned, ned, HOME_ALTITUDE, HOME_LATITUDE, HOME_LONGITUDE};
@@ -105,9 +108,24 @@ THR_MIN 0
 THR_SLEWRATE 0
 ";
 
+/// The rangefinder (see `polot_core::Rangefinder`): a lidar of 0.1 to 40 m
+/// looking down, halfway from the centre of mass to the ground, read from
+/// the `rng_1` we send (ArduPilot's simulated type 100). Copter's altitude
+/// hold, loiter and position hold keep their height above the ground with it
+/// (its `SURFTRAK_MODE`); acro has no use for it.
+fn rangefinder_settings(p: &DroneParams) -> String {
+    let below = 0.5 * p.stance();
+    format!(
+        "# The downward lidar.\nRNGFND1_TYPE 100\nRNGFND1_ORIENT 25\nRNGFND1_MIN 0.1\n\
+         RNGFND1_MAX 40\nRNGFND1_POS_Z {below}\nRNGFND1_GNDCLR {}\n",
+        (p.stance() - below).clamp(0.05, 1.5),
+    )
+}
+
 /// The parameters for a plane: its rates and the speeds it flies at.
 fn plane_settings(p: &DroneParams) -> String {
     let mut s = String::from(PLANE_DEFAULTS);
+    s.push_str(&rangefinder_settings(p));
     let mut set = |name: &str, value: f32| {
         let _ = writeln!(s, "{name} {value}");
     };
@@ -158,6 +176,7 @@ pub fn settings_for(p: &DroneParams) -> String {
     let (rp_p, rp_i, rp_d) = RACER_ROLL_PITCH;
     let (yaw_p, yaw_i) = RACER_YAW;
     let mut s = String::from(DEFAULTS);
+    s.push_str(&rangefinder_settings(p));
     let mut set = |name: &str, value: f32| {
         let _ = writeln!(s, "{name} {value}");
     };
@@ -225,6 +244,8 @@ pub struct ArduPilotSitl {
     time: f64,
     line: String,
     link: FcLinkStats,
+    /// The rangefinder's latest reading, sent with every line.
+    range: Range,
 }
 
 impl ArduPilotSitl {
@@ -265,6 +286,11 @@ impl ArduPilotSitl {
                 fs::write(&ours, had.replace(old, new))?;
             }
         }
+        // A file from before the rangefinder: give it one.
+        let had = fs::read_to_string(&ours)?;
+        if !had.contains("RNGFND1_TYPE") {
+            fs::write(&ours, had + "\n" + &rangefinder_settings(&config.params))?;
+        }
         let (_, outputs) = frame(config.params.airframe.layout());
 
         // Bind before starting the firmware: a second instance fails here.
@@ -304,6 +330,7 @@ impl ArduPilotSitl {
             time: 0.0,
             line: String::with_capacity(512),
             link: FcLinkStats::default(),
+            range: Range::TooFar,
         })
     }
 
@@ -347,20 +374,35 @@ impl ArduPilotSitl {
         let velocity = ned(s.velocity);
         let q = attitude_ned(s.rotation);
         let rc = rc_channels(input);
+        // Out of its reach the lidar reads beyond its limits.
+        let rng = match self.range {
+            Range::Measured(d) => d,
+            Range::TooNear => 0.0,
+            Range::TooFar => 41.0,
+        };
+        // The same attitude as angles (roll, pitch, yaw), which ArduPilot
+        // passes over for the quaternion. It is sent for the rangefinder's
+        // sake: ArduPilot 4.7 takes its first rangefinder's reading
+        // (`rng_1`) only from a line that has "attitude" in it, counting the
+        // keys from before it was given latitude, longitude and altitude.
+        let (yaw, pitch, roll) =
+            Quat::from_xyzw(q[1], q[2], q[3], q[0]).to_euler(EulerRot::ZYX);
         self.line.clear();
         let _ = write!(
             self.line,
             "\n{{\"timestamp\":{:.6},\"imu\":{{\"gyro\":[{},{},{}],\"accel_body\":[{},{},{}]}},\
-             \"position\":[{},{},{}],\"quaternion\":[{},{},{},{}],\"velocity\":[{},{},{}],\
-             \"battery\":{{\"voltage\":{},\"current\":{}}},\"airspeed\":{},\"rc\":{{",
+             \"position\":[{},{},{}],\"quaternion\":[{},{},{},{}],\"attitude\":[{},{},{}],\"velocity\":[{},{},{}],\
+             \"battery\":{{\"voltage\":{},\"current\":{}}},\"airspeed\":{},\"rng_1\":{:.3},\"rc\":{{",
             self.time,
             gyro[0], gyro[1], gyro[2],
             accel[0], accel[1], accel[2],
             position[0], position[1], position[2],
             q[0], q[1], q[2], q[3],
+            roll, pitch, yaw,
             velocity[0], velocity[1], velocity[2],
             s.battery_voltage, s.battery_current,
             input.airspeed.max(0.0),
+            rng,
         );
         for (i, channel) in rc.iter().enumerate() {
             let comma = if i == 0 { "" } else { "," };
@@ -386,6 +428,9 @@ impl FlightController for ArduPilotSitl {
             if self.since_outputs > if self.plane { 10 } else { 1 } {
                 self.link.missed += 1;
             }
+        }
+        if let Some(range) = input.range {
+            self.range = range;
         }
         self.send_state(input);
         Outputs { motors: self.motors, surfaces: self.surfaces }
