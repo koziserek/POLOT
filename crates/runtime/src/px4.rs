@@ -19,6 +19,8 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use polot_core::{
     DroneParams, FcInput, FcLinkStats, FlightController, Outputs, PerRotor, Surfaces, AILERON,
@@ -88,6 +90,112 @@ const PARAMS: &[(&str, &str)] = &[
     ("GF_ACTION", "0"),
 ];
 
+/// Which of two ways PX4 is set up. The pilot picks one on the start screen
+/// (or `--fc=px4-sitl` / `--fc=px4-autonomy`); each keeps its saved
+/// parameters in a folder of its own, so that nothing of one lingers in the
+/// other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Px4Setup {
+    /// Flown from the sticks in acro, as an FPV quad: `PARAMS`.
+    #[default]
+    Fpv,
+    /// Flown by a program or a ground station, PX4 much as it comes:
+    /// `AUTONOMY_PARAMS`.
+    Autonomy,
+}
+
+impl Px4Setup {
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "fpv" => Some(Self::Fpv),
+            "autonomy" => Some(Self::Autonomy),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Fpv => "fpv",
+            Self::Autonomy => "autonomy",
+        }
+    }
+}
+
+/// The autonomy setup, laid over PX4's own settings instead of `PARAMS`:
+/// what someone writing an offboard program or flying missions expects of
+/// stock PX4, with failsafes on. Every name checked against PX4's own
+/// parameter list (`the_autonomy_setup_names_only_parameters_px4_has`).
+const AUTONOMY_PARAMS: &[(&str, &str)] = &[
+    // The same radio as the FPV setup: sticks on 1 to 4, the arm switch on
+    // 5, the mode switch on 6, the kill switch on 7.
+    ("COM_RC_IN_MODE", "0"),
+    ("RC_CHAN_CNT", "8"),
+    ("RC_MAP_ROLL", "1"),
+    ("RC_MAP_PITCH", "2"),
+    ("RC_MAP_THROTTLE", "3"),
+    ("RC_MAP_YAW", "4"),
+    ("RC_MAP_ARM_SW", "5"),
+    ("RC_MAP_FLTMODE", "6"),
+    ("RC_MAP_KILL_SW", "7"),
+    ("MAN_ARM_GESTURE", "0"),
+    // A six-way mode switch laid out as on a stock setup. The '/' key sends
+    // positions 1, 2, 4 and 6 (see `rc_channels`), all of them safe to pass
+    // through; mission (3) and offboard (5) are for a real six-way switch,
+    // and are otherwise entered from a ground station or the program, which
+    // stands as long as the switch does not move.
+    ("COM_FLTMODE1", "2"), // position: '/' on acro, the safety pilot's
+    ("COM_FLTMODE2", "4"), // hold: view only
+    ("COM_FLTMODE3", "3"), // mission
+    ("COM_FLTMODE4", "1"), // altitude: angle
+    ("COM_FLTMODE5", "7"), // offboard
+    ("COM_FLTMODE6", "8"), // stabilized: horizon
+    // Sticks moved quickly in an automatic mode or offboard hand the craft
+    // to the pilot in position mode (PX4's own threshold).
+    ("MAN_OVERRIDE_SPD", "1"),
+    // PX4's own: no airmode, the throttle stick round the hover.
+    ("MC_AIRMODE", "0"),
+    ("MPC_THR_CURVE", "0"),
+    // The rate loop at the sim's own rate, as in the FPV setup.
+    ("IMU_GYRO_RATEMAX", "1000"),
+    // It disarms by itself two seconds after landing, and ten seconds
+    // after arming if it has not taken off.
+    ("COM_DISARM_LAND", "2"),
+    ("COM_DISARM_PRFLT", "10"),
+    // A failsafe first holds for this long (the pilot may take over), then
+    // acts. Offboard loss does not wait.
+    ("COM_FAIL_ACT_T", "5"),
+    // The radio lost for half a second, in any mode: return.
+    ("COM_RC_LOSS_T", "0.5"),
+    ("NAV_RCL_ACT", "2"),
+    ("COM_RCL_EXCEPT", "0"),
+    // Offboard setpoints missing for a second: hold where it is.
+    ("COM_OF_LOSS_T", "1"),
+    ("COM_OBL_RC_ACT", "5"),
+    // A ground station (anything that sends heartbeats as one, an offboard
+    // program too) once heard and then silent for ten seconds, armed: return.
+    ("COM_DL_LOSS_T", "10"),
+    ("NAV_DLL_ACT", "2"),
+    ("COM_DLL_EXCEPT", "0"),
+    // Battery critical: return; emergency: land. (PX4's simulated battery.)
+    ("COM_LOW_BAT_ACT", "5"),
+    // Return straight home at 30 m over it, or higher if it already is,
+    // within a cone of 45 degrees over home lower; descend to 10 m and land.
+    ("RTL_TYPE", "0"),
+    ("RTL_RETURN_ALT", "30"),
+    ("RTL_DESCEND_ALT", "10"),
+    ("RTL_CONE_ANG", "45"),
+    ("RTL_LAND_DELAY", "0"),
+    // No fence: a breach would only be warned of, and none is set.
+    ("GF_ACTION", "1"),
+    ("GF_MAX_HOR_DIST", "0"),
+    ("GF_MAX_VER_DIST", "0"),
+];
+
+/// Terrain following for the autonomy setup, once the sim gives PX4 a
+/// rangefinder: its parameters go here (`EKF2_RNG_*`, `MPC_ALT_MODE`, ...),
+/// laid over `AUTONOMY_PARAMS`. None yet.
+const AUTONOMY_TERRAIN_PARAMS: &[(&str, &str)] = &[];
+
 /// PX4's stock tune is for a mid-sized camera quad. These are the rate
 /// loop's overall gain and integral gain found to fly the 5-inch racer
 /// cleanly; every other airframe's are worked out from them, see
@@ -101,8 +209,19 @@ const MOST_GAIN: f32 = 1.6;
 /// turn, its rates, and the racer's gains scaled by how much less hard its
 /// rotors can turn it and how much more slowly they answer.
 pub fn settings_for(p: &DroneParams) -> Vec<(String, String)> {
+    settings_for_setup(p, Px4Setup::Fpv)
+}
+
+/// The parameters for one airframe in either setup: `settings_for` with
+/// `AUTONOMY_PARAMS` (and `AUTONOMY_TERRAIN_PARAMS`) in place of `PARAMS`
+/// for the autonomy setup. What is worked out for the airframe is the same.
+pub fn settings_for_setup(p: &DroneParams, setup: Px4Setup) -> Vec<(String, String)> {
+    let base: Vec<&(&str, &str)> = match setup {
+        Px4Setup::Fpv => PARAMS.iter().collect(),
+        Px4Setup::Autonomy => AUTONOMY_PARAMS.iter().chain(AUTONOMY_TERRAIN_PARAMS).collect(),
+    };
     let mut out: Vec<(String, String)> =
-        PARAMS.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        base.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
     let mut set = |name: String, value: f32| out.push((name, value.to_string()));
     if p.is_plane() {
         // A plane, on top of PX4's own simulated one: the motor on output
@@ -208,6 +327,8 @@ pub struct Px4Config {
     pub workdir: PathBuf,
     /// The airframe it is to fly.
     pub params: DroneParams,
+    /// Flown from the sticks, or by a program or a ground station.
+    pub setup: Px4Setup,
 }
 
 pub struct Px4Sitl {
@@ -247,6 +368,11 @@ pub struct Px4Sitl {
     /// Steps left for which the arm switch is still sent low after the
     /// kill switch was let go, see `REARM_STEPS`.
     hold_arm: u32,
+    setup: Px4Setup,
+    /// Whether the radio's channels reach PX4 (`radio_link`).
+    radio: Arc<AtomicBool>,
+    /// Steps for which the motors have all stood still.
+    still_for: u32,
 }
 
 /// Stopping PX4's motors for certain. Its arm switch going low only asks: in
@@ -268,6 +394,13 @@ const KILL_STEPS: u32 = 7000;
 /// same instant, it refuses. So the pilot's arm switch reaches it this many
 /// steps after the kill switch is let go.
 const REARM_STEPS: u32 = 500;
+/// In the autonomy setup PX4 disarms by itself after a landing, and an
+/// offboard program arms it again over MAVLink, the pilot's switch staying
+/// on. So there the motors standing still this long means PX4 has
+/// disarmed, and the pilot's switch going off after that has nothing to
+/// stop: the kill switch is not held, which would only refuse the
+/// program's next arming for `KILL_STEPS`.
+const DISARMED_AFTER_STILL: u32 = 1000;
 
 /// PX4 reads its inertial sensors 250 times a second and takes each reading
 /// to stand for the whole 4 ms since the last; we step, and send, 1000 times
@@ -296,7 +429,18 @@ impl Px4Sitl {
                 format!("PX4 SITL not found at {} (run scripts/build-px4.sh)", binary.display()),
             ));
         }
-        let workdir = config.workdir.join(config.params.airframe.key());
+        if config.setup == Px4Setup::Autonomy && config.params.is_plane() {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "PX4's autonomy setup is for multirotors: fly the plane with the FPV setup",
+            ));
+        }
+        // Each setup keeps its own saved parameters.
+        let folder = match config.setup {
+            Px4Setup::Fpv => config.params.airframe.key().to_string(),
+            Px4Setup::Autonomy => format!("{}-autonomy", config.params.airframe.key()),
+        };
+        let workdir = config.workdir.join(folder);
         fs::create_dir_all(&workdir)?;
 
         // Listen before starting the firmware, which connects to us: a
@@ -318,7 +462,7 @@ impl Px4Sitl {
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
-        for (name, value) in settings_for(&config.params) {
+        for (name, value) in settings_for_setup(&config.params, config.setup) {
             command.env(format!("PX4_PARAM_{name}"), value);
         }
         die_with_parent(&mut command);
@@ -346,7 +490,17 @@ impl Px4Sitl {
             kill: 0,
             ran: false,
             hold_arm: 0,
+            setup: config.setup,
+            radio: Arc::new(AtomicBool::new(true)),
+            still_for: 0,
         })
+    }
+
+    /// Whether the radio's channels reach PX4, shared: set it false and
+    /// they stop, as when a real radio's link is lost (PX4 goes to its
+    /// radio-loss failsafe); true again and they come back.
+    pub fn radio_link(&self) -> Arc<AtomicBool> {
+        self.radio.clone()
     }
 
     fn connect(&mut self) {
@@ -496,10 +650,10 @@ impl Px4Sitl {
             self.send(HIL_GPS, 124, &p);
         }
 
-        if self.steps.is_multiple_of(RC_EVERY) {
+        if self.steps.is_multiple_of(RC_EVERY) && self.radio.load(Ordering::Relaxed) {
             let mut p = Vec::with_capacity(42);
             p.extend_from_slice(&((time_us / 1000) as u32).to_le_bytes());
-            let mut channels = rc_channels(input);
+            let mut channels = rc_channels(input, self.setup);
             if self.kill > 0 {
                 channels[6] = 2000;
             }
@@ -540,6 +694,12 @@ impl FlightController for Px4Sitl {
         let armed = input.controls.armed;
         let turning = self.motors.iter().any(|m| *m > 0.0);
         self.ran |= armed && turning;
+        if self.setup == Px4Setup::Autonomy {
+            self.still_for = if turning { 0 } else { self.still_for.saturating_add(1) };
+            if self.still_for >= DISARMED_AFTER_STILL {
+                self.ran = false;
+            }
+        }
         if self.was_armed && !armed {
             // Only if PX4 had armed: switched off while it still boots and
             // refuses to arm, there is nothing to stop, and a kill switch
@@ -554,7 +714,9 @@ impl FlightController for Px4Sitl {
             (self.kill, self.hold_arm) = (0, REARM_STEPS);
         }
         self.was_armed = armed;
-        let watched = input.controls.mode == polot_core::FlightMode::ViewOnly;
+        // In the autonomy setup PX4 disarms after a landing by itself
+        // (`COM_DISARM_LAND`).
+        let watched = input.controls.mode == polot_core::FlightMode::ViewOnly && self.setup == Px4Setup::Fpv;
         if !watched {
             (self.flown, self.down_for) = (false, 0);
         } else if !input.on_ground {
@@ -593,7 +755,7 @@ impl Drop for Px4Sitl {
 
 /// RC channels in microseconds: roll, pitch, throttle, yaw, the arm switch,
 /// and a mode switch left in the middle.
-fn rc_channels(input: &FcInput) -> [u16; 8] {
+fn rc_channels(input: &FcInput, setup: Px4Setup) -> [u16; 8] {
     let c = input.controls;
     let stick = |v: f32| (1500.0 + 500.0 * v.clamp(-1.0, 1.0)).round() as u16;
     let mut channels = [1500u16; 8];
@@ -605,12 +767,21 @@ fn rc_channels(input: &FcInput) -> [u16; 8] {
     // The mode switch: its first position of six, its second or its fourth.
     // PX4 takes a mode from the switch only when the switch moves, so a
     // mode set from a ground station while the pilot only watches stands.
-    channels[5] = match c.mode {
-        polot_core::FlightMode::Acro => 1083,
-        polot_core::FlightMode::ViewOnly => 1250,
-        polot_core::FlightMode::Angle | polot_core::FlightMode::Horizon => 1583,
-    };
+    channels[5] = mode_switch(c.mode, setup);
     channels
+}
+
+/// The mode switch's channel: positions 1, 2 and 4 of six; in the autonomy
+/// setup horizon has the sixth (position, hold, altitude, stabilized, see
+/// `AUTONOMY_PARAMS`).
+fn mode_switch(mode: polot_core::FlightMode, setup: Px4Setup) -> u16 {
+    use polot_core::FlightMode::*;
+    match (setup, mode) {
+        (_, Acro) => 1083,
+        (_, ViewOnly) => 1250,
+        (_, Angle) | (Px4Setup::Fpv, Horizon) => 1583,
+        (Px4Setup::Autonomy, Horizon) => 1917,
+    }
 }
 
 /// MAVLink's checksum (CRC-16/MCRF4XX), carried on from `crc`.
@@ -692,5 +863,70 @@ mod tests {
         let body = [9u8, 0, 1, 1, 0, 0, 0, 0, 0, 2, 3, 81, 4, 3];
         let crc = checksum(&[50], checksum(&body, 0xFFFF));
         assert_eq!(crc.to_le_bytes(), [0x7D, 0xDD]);
+    }
+
+    fn value(settings: &[(String, String)], name: &str) -> String {
+        settings.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_fpv_setup_is_as_it_was() {
+        let p = polot_core::Airframe::Racer.params();
+        let fpv = settings_for(&p);
+        assert_eq!(fpv, settings_for_setup(&p, Px4Setup::Fpv));
+        for (name, v) in PARAMS {
+            assert_eq!(&value(&fpv, name), v, "{name}");
+        }
+        for mode in polot_core::FlightMode::ALL {
+            let slot = (mode_switch(mode, Px4Setup::Fpv) - 1000) / 167 + 1;
+            // Acro, hold, or stabilized from the middle up.
+            assert_eq!(value(&fpv, &format!("COM_FLTMODE{slot}")), ["6", "4", "8", "8"][mode.index() as usize]);
+        }
+    }
+
+    #[test]
+    fn the_autonomy_setup_has_its_modes_and_failsafes() {
+        let p = polot_core::Airframe::Hexa.params();
+        let s = settings_for_setup(&p, Px4Setup::Autonomy);
+        // The '/' key: position, hold, altitude, stabilized; mission and
+        // offboard on the switch's other two positions.
+        let slots: Vec<String> = (1..=6).map(|i| value(&s, &format!("COM_FLTMODE{i}"))).collect();
+        assert_eq!(slots, ["2", "4", "3", "1", "7", "8"]);
+        for (mode, wanted) in polot_core::FlightMode::ALL.into_iter().zip(["2", "4", "1", "8"]) {
+            let slot = (mode_switch(mode, Px4Setup::Autonomy) - 1000) / 167 + 1;
+            assert_eq!(value(&s, &format!("COM_FLTMODE{slot}")), wanted, "{mode:?}");
+        }
+        for (name, wanted) in [
+            ("COM_DISARM_LAND", "2"),
+            ("NAV_RCL_ACT", "2"),
+            ("NAV_DLL_ACT", "2"),
+            ("COM_OF_LOSS_T", "1"),
+            ("COM_OBL_RC_ACT", "5"),
+            ("COM_LOW_BAT_ACT", "5"),
+            ("MC_AIRMODE", "0"),
+        ] {
+            assert_eq!(value(&s, name), wanted, "{name}");
+        }
+        // Still the airframe's own geometry and hover.
+        assert_eq!(value(&s, "CA_ROTOR_COUNT"), "6");
+        assert_eq!(value(&s, "MPC_THR_HOVER"), value(&settings_for(&p), "MPC_THR_HOVER"));
+    }
+
+    /// PX4 renames parameters between versions, and one it does not know is
+    /// only complained of in its log. Checked against the list of the build
+    /// in `third_party` when there is one.
+    #[test]
+    fn the_autonomy_setup_names_only_parameters_px4_has() {
+        let list = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../third_party/px4/build/px4_sitl_default/parameters.xml");
+        let Ok(xml) = fs::read_to_string(&list) else {
+            println!("no {}: not checked", list.display());
+            return;
+        };
+        for airframe in polot_core::Airframe::ALL.into_iter().filter(|a| !a.params().is_plane()) {
+            for (name, _) in settings_for_setup(&airframe.params(), Px4Setup::Autonomy) {
+                assert!(xml.contains(&format!("<parameter name=\"{name}\"")), "PX4 has no parameter {name}");
+            }
+        }
     }
 }

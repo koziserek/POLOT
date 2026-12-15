@@ -19,13 +19,14 @@ const DRONES := {
 	"x12": "Coaxial hexa (6x2), 15\" props, 24 kg",
 	"plane": "Plane, 1.5 m trainer, 1.8 kg",
 }
-const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl"]
+const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy"]
 const CONTROLLER_NAMES := {
 	"builtin": "Built-in (simple, no setup)",
 	"betaflight": "Betaflight, in-process",
 	"betaflight-sitl": "Betaflight SITL (separate process)",
 	"ardupilot-sitl": "ArduPilot SITL (ArduCopter, acro)",
 	"px4-sitl": "PX4 SITL (acro)",
+	"px4-autonomy": "PX4 SITL, autonomy setup (offboard, missions, failsafes)",
 }
 
 static var from_menu := false
@@ -56,6 +57,9 @@ static func px4_dir() -> String:
 static func controller_flies(id: String, drone_id: String) -> bool:
 	if id == "betaflight" or id == "betaflight-sitl":
 		return drone_id in ["racer", "whoop", "three", "longrange"]
+	if id == "px4-autonomy":
+		# Its modes and failsafes are set up for multirotors.
+		return drone_id != "plane"
 	return true
 
 
@@ -69,7 +73,7 @@ static func controller_available(id: String) -> bool:
 			return FileAccess.file_exists(firmware_dir().path_join("betaflight_SITL.elf"))
 		"ardupilot-sitl":
 			return FileAccess.file_exists(firmware_dir().path_join("arducopter"))
-		"px4-sitl":
+		"px4-sitl", "px4-autonomy":
 			return DirAccess.dir_exists_absolute(px4_dir())
 	return true
 static var map := "res://maps/valley.tscn"

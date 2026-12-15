@@ -11,7 +11,7 @@ use polot_core::{
 };
 use polot_runtime::{
     spawn_device_reader, stick_device_names, ArmControl, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
-    BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Sitl, Runtime,
+    BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Setup, Px4Sitl, Runtime,
     Snapshot,
 };
 use godot::classes::{
@@ -621,11 +621,23 @@ impl Drone {
     /// saved parameters and logs. Returns as `use_betaflight` does.
     #[func]
     fn use_px4_sitl(&mut self, build: GString, workdir: GString) -> GString {
+        self.use_px4_sitl_setup(build, workdir, "fpv".into())
+    }
+
+    /// As `use_px4_sitl`, with PX4 set up one of two ways: `setup` is
+    /// "fpv" (acro from the sticks, as `use_px4_sitl`) or "autonomy" (stock
+    /// modes and failsafes, for offboard programs and missions).
+    #[func]
+    fn use_px4_sitl_setup(&mut self, build: GString, workdir: GString, setup: GString) -> GString {
+        let Some(setup) = Px4Setup::from_key(&setup.to_string()) else {
+            return GString::from(format!("no PX4 setup \"{setup}\": fpv or autonomy").as_str());
+        };
         self.runtime = None;
         let fc = Px4Sitl::launch(&Px4Config {
             build: build.to_string().into(),
             workdir: workdir.to_string().into(),
             params: self.params.clone(),
+            setup,
         });
         self.start_or_fall_back(fc)
     }

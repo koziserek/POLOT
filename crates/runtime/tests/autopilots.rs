@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
 use polot_core::{Airframe, DroneParams, FlightController, Sim, MAX_ROTORS};
-use polot_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Sitl, Runtime, Snapshot};
+use polot_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Setup, Px4Sitl, Runtime, Snapshot};
 
 /// The firmwares use fixed ports: one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -96,6 +96,7 @@ impl Firmware {
                     build: third_party().join("px4/build/px4_sitl_default"),
                     workdir: dir.0.clone(),
                     params: params.clone(),
+                    setup: Px4Setup::Fpv,
                 })
                 .expect("launch PX4"),
             ),
