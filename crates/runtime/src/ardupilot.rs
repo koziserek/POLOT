@@ -26,6 +26,7 @@ use polot_core::{
     AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
+use crate::ardupilot_gps::GpsLink;
 use crate::betaflight::die_with_parent;
 use crate::frames::{attitude_ned, ned, HOME_ALTITUDE, HOME_LATITUDE, HOME_LONGITUDE};
 
@@ -210,6 +211,8 @@ pub struct ArduPilotConfig {
 pub struct ArduPilotSitl {
     child: Child,
     socket: UdpSocket,
+    /// For the realistic GPS, see `ardupilot_gps`.
+    gps: Option<GpsLink>,
     /// Where the firmware's packets come from: where the sensors go.
     firmware: Option<SocketAddr>,
     /// Last motor signals received, 0..1, in our order.
@@ -270,6 +273,8 @@ impl ArduPilotSitl {
         // Bind before starting the firmware: a second instance fails here.
         let socket = UdpSocket::bind(("127.0.0.1", PORT))?;
         socket.set_nonblocking(true)?;
+        // The realistic GPS's parameters go over a link of their own.
+        let gps = GpsLink::open(&workdir);
 
         let log = File::create(workdir.join("sitl.log"))?;
         let mut command = Command::new(&binary);
@@ -282,6 +287,7 @@ impl ArduPilotSitl {
             // port; the default, a TCP port, holds the firmware until
             // somebody connects.
             .args(["--serial0", "udpclient:127.0.0.1:14550"])
+            .args(["--serial2", &GpsLink::serial()])
             .arg("--home")
             .arg(format!("{HOME_LATITUDE},{HOME_LONGITUDE},{HOME_ALTITUDE},0"))
             .arg("--defaults")
@@ -295,6 +301,7 @@ impl ArduPilotSitl {
         Ok(Self {
             child,
             socket,
+            gps,
             firmware: None,
             motors: [0.0; MAX_ROTORS],
             outputs,
@@ -343,7 +350,10 @@ impl ArduPilotSitl {
         let s = input.state;
         let gyro = ned(input.imu.gyro);
         let accel = ned(input.imu.accel);
-        let position = ned(s.position);
+        // ArduPilot makes its GPS from this position: the realistic one's
+        // error across goes into it (not up, which its barometer would read).
+        let gps = &input.gps;
+        let position = ned(if gps.realistic { s.position + gps.error.with_y(0.0) } else { s.position });
         let velocity = ned(s.velocity);
         let q = attitude_ned(s.rotation);
         let rc = rc_channels(input);
@@ -388,6 +398,9 @@ impl FlightController for ArduPilotSitl {
             }
         }
         self.send_state(input);
+        if let Some(gps) = &mut self.gps {
+            gps.step(&input.gps, self.time);
+        }
         Outputs { motors: self.motors, surfaces: self.surfaces }
     }
 

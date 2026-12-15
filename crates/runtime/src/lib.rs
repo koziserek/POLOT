@@ -6,6 +6,7 @@
 //! ```
 
 pub mod ardupilot;
+mod ardupilot_gps;
 pub mod betaflight;
 pub mod betaflight_inprocess;
 pub mod frames;

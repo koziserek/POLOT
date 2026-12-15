@@ -38,6 +38,7 @@ extends Node3D
 ## scripts/build-betaflight.sh to have been run, see the README. ArduPilot
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
+## Their GPS: `--gps=ideal` (the default) or `--gps=realistic`.
 ##
 ## Airframes: `-- --drone=racer` (the default), `whoop`, `three`,
 ## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
@@ -186,6 +187,7 @@ func _ready() -> void:
 	var wind := Vector3.ZERO
 	var controller := "builtin"
 	var airframe := "racer"
+	var gps := "ideal"
 	# The race track: null leaves the map as it is built, "" is none,
 	# "classic" the map's own course, else a variant of maps/tracks.gd.
 	var track: Variant = null
@@ -200,6 +202,7 @@ func _ready() -> void:
 		wind = Settings.wind_velocity()
 		controller = Settings.controller
 		airframe = Settings.drone
+		gps = Settings.gps
 	else:
 		for arg in args:
 			if arg.begins_with("--map="):
@@ -215,6 +218,8 @@ func _ready() -> void:
 				controller = arg.trim_prefix("--fc=")
 			elif arg.begins_with("--drone="):
 				airframe = arg.trim_prefix("--drone=")
+			elif arg.begins_with("--gps="):
+				gps = arg.trim_prefix("--gps=")
 			elif arg.begins_with("--track="):
 				track = arg.trim_prefix("--track=")
 			elif arg.begins_with("--gates="):
@@ -288,6 +293,8 @@ func _ready() -> void:
 		drone.set_rates(PackedFloat32Array(Settings.rates))
 	if not drone.set_airframe(airframe):
 		push_warning("No airframe '%s': flying the racer (there are %s)" % [airframe, ", ".join(Settings.DRONES.keys())])
+	if not drone.set_gps(gps):
+		push_warning("No GPS '%s': the ideal one (there are %s)" % [gps, ", ".join(Settings.GPS_KINDS.keys())])
 	add_child(drone)
 	_apply_prop_volume(Radio.prop_volume)
 	Radio.prop_volume_changed.connect(_apply_prop_volume)
@@ -1146,6 +1153,11 @@ func _update_hud() -> void:
 	if spawns.size() > 1:
 		device += "  |  spawn %d of %d: %s (number keys)" % [current_spawn + 1, spawns.size(), String(spawns[current_spawn].name).trim_prefix("Spawn_").replace("_", " ")]
 	var battery := drone.get_battery()
+	# The realistic GPS's fix, satellites and accuracy, for PX4 and ArduPilot.
+	var gps := ""
+	if drone.is_gps_realistic():
+		var g := drone.get_gps()
+		gps = "\nGPS no fix, %d satellites" % roundi(g.y) if g.x < 2.0 else "\nGPS %dD fix, %d satellites, %.1f m" % [roundi(g.x), roundi(g.y), g.z]
 	hud.text = paused + "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nbattery %4.1f V  %3.0f A  %4.0f mAh used" % [
 		state,
 		roundi(drone.get_sticks().x * 100.0),
@@ -1154,7 +1166,7 @@ func _update_hud() -> void:
 		battery.x,
 		battery.y,
 		battery.z,
-	]
+	] + gps
 	hud_race.text = race.readout() if race else ""
 	_update_osd(state)
 	var air := drone.get_wind()

@@ -411,6 +411,230 @@ fn px4_flies_the_plane() {
     fly_plane(Firmware::Px4);
 }
 
+/// What a firmware says of its GPS and its estimate on its telemetry: the
+/// fix type and satellites of its `GPS_RAW_INT`, and whether its estimate
+/// has an absolute position across (PX4's `ESTIMATOR_STATUS`, ArduPilot's
+/// `EKF_STATUS_REPORT`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Heard {
+    fix: Option<u8>,
+    satellites: u8,
+    position_known: Option<bool>,
+}
+
+/// The firmware's telemetry, on PX4's offboard link (UDP 14540) or
+/// ArduPilot's ground station link (UDP 14550).
+struct Telemetry {
+    socket: std::net::UdpSocket,
+    pending: Vec<u8>,
+    heard: Heard,
+    asked: bool,
+}
+
+impl Telemetry {
+    fn open(firmware: Firmware) -> Self {
+        let port = if firmware == Firmware::Px4 { 14540 } else { 14550 };
+        let socket = std::net::UdpSocket::bind(("127.0.0.1", port)).expect("the firmware's telemetry port");
+        socket.set_nonblocking(true).unwrap();
+        // PX4 streams by itself; ArduPilot is asked to.
+        Self { socket, pending: Vec::new(), heard: Heard::default(), asked: firmware == Firmware::Px4 }
+    }
+
+    fn listen(&mut self) -> Heard {
+        let mut buf = [0u8; 4096];
+        while let Ok((n, from)) = self.socket.recv_from(&mut buf) {
+            self.pending.extend_from_slice(&buf[..n]);
+            if !self.asked {
+                // REQUEST_DATA_STREAM: all of them, four times a second.
+                let mut frame = vec![0xFD, 6, 0, 0, 0, 255, 190, 66, 0, 0, 4, 0, 1, 1, 0, 1];
+                let crc = mavlink_crc(&[148], mavlink_crc(&frame[1..], 0xFFFF));
+                frame.extend_from_slice(&crc.to_le_bytes());
+                let _ = self.socket.send_to(&frame, from);
+                self.asked = true;
+            }
+        }
+        let p = &mut self.pending;
+        let mut at = 0;
+        while at + 8 <= p.len() {
+            // MAVLink 2 and 1; a byte that starts neither is skipped.
+            let (header, id, signed) = match p[at] {
+                0xFD if at + 10 <= p.len() => (10, u32::from_le_bytes([p[at + 7], p[at + 8], p[at + 9], 0]), p[at + 2] & 1 != 0),
+                0xFE => (6, p[at + 5] as u32, false),
+                0xFD => break,
+                _ => {
+                    at += 1;
+                    continue;
+                }
+            };
+            let length = p[at + 1] as usize;
+            let whole = header + length + 2 + if signed { 13 } else { 0 };
+            if at + whole > p.len() {
+                break;
+            }
+            // MAVLink 2 leaves trailing zeros off: put them back.
+            let mut payload = [0u8; 64];
+            let n = length.min(64);
+            payload[..n].copy_from_slice(&p[at + header..at + header + n]);
+            let flags = |offset: usize| u16::from_le_bytes([payload[offset], payload[offset + 1]]);
+            match id {
+                24 => {
+                    self.heard.fix = Some(payload[28]);
+                    self.heard.satellites = payload[29];
+                }
+                // ESTIMATOR_POS_HORIZ_ABS in either.
+                230 => self.heard.position_known = Some(flags(40) & 16 != 0),
+                193 => self.heard.position_known = Some(flags(20) & 16 != 0),
+                _ => {}
+            }
+            at += whole;
+        }
+        p.drain(..at);
+        self.heard
+    }
+}
+
+/// MAVLink's checksum (CRC-16/MCRF4XX), carried on from `crc`.
+fn mavlink_crc(data: &[u8], mut crc: u16) -> u16 {
+    for &byte in data {
+        let mut tmp = byte ^ (crc & 0xFF) as u8;
+        tmp ^= tmp << 4;
+        crc = (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4);
+    }
+    crc
+}
+
+/// A change in what the GPS sends or what the firmware says.
+#[derive(Debug, PartialEq)]
+enum GpsEvent {
+    Sent(polot_core::GpsFix, u8),
+    FirmwareFix(Option<u8>, u8),
+    FirmwarePosition(Option<bool>),
+}
+
+/// The firmware with the realistic GPS, flown in its angle mode north
+/// under a roof and out again: the fix it is sent goes to none under the
+/// roof and comes back after, the firmware says so on its telemetry, and
+/// its estimate of where it is is lost and found again.
+fn gps_under_a_roof(firmware: Firmware) {
+    use polot_core::{FlightMode, Gps, GpsFix, GpsMode, World};
+    use GpsEvent::*;
+    let _one = exclusive();
+    let params = Airframe::LongRange.params();
+    let dir = Workdir::new("gps-roof");
+    let fc = firmware.launch(&params, &dir);
+    // A roof 10 m up, from 30 m to 90 m north of the start and 100 m wide.
+    let mut world = World::flat_ground();
+    world.add_box(Vec3::new(0.0, 10.0, -60.0), polot_core::glam::Quat::IDENTITY, Vec3::new(100.0, 0.5, 60.0));
+    let mut sim = Sim::with_fc(params.clone(), fc);
+    sim.world = Arc::new(world);
+    sim.gps = Gps::new(GpsMode::Realistic);
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(sim, hub.clone(), Vec3::Y * params.stance(), 0.0);
+    let mut telemetry = Telemetry::open(firmware);
+    println!("--- {} with the realistic GPS, under a roof", rt.fc_name());
+
+    // Its estimate needs a good GPS for a while before it trusts it.
+    let start = Instant::now();
+    while telemetry.listen().position_known != Some(true) {
+        assert!(start.elapsed() < Duration::from_secs(90), "never had a position: {:?}", telemetry.heard);
+        sleep(Duration::from_millis(50));
+    }
+    println!("on the ground: {:?}, sent {:?} after {:.1?}", telemetry.heard, rt.snapshot().gps.fix, start.elapsed());
+    assert_eq!(telemetry.heard.fix, Some(3));
+    arm(&rt, &hub, params.rotors());
+    rt.set_mode(FlightMode::Angle);
+
+    // A pilot holding 4 m up and flying north at `speed`, straight.
+    let hover = firmware.throttle(&params, 1.0);
+    let fly = |speed: f32, until: &mut dyn FnMut(&Snapshot) -> bool| loop {
+        let s = rt.snapshot();
+        if until(&s) {
+            return s;
+        }
+        let v = s.state.velocity;
+        let climb = (0.25 * (4.0 - s.state.position.y) - 0.5 * v.y).clamp(-0.5, 0.5);
+        let throttle = (hover * (1.0 + climb)).clamp(0.0, 1.0);
+        let pitch = (0.06 * (speed + v.z)).clamp(-0.25, 0.25);
+        let roll = (-0.06 * v.x - 0.01 * s.state.position.x).clamp(-0.2, 0.2);
+        hub.set_sticks(throttle, roll, pitch, 0.0);
+        sleep(Duration::from_millis(20));
+    };
+    // Every change: (sim time, how far north, what).
+    let mut events: Vec<(f64, f32, GpsEvent)> = Vec::new();
+    let mut was = (rt.snapshot().gps.fix, telemetry.heard);
+    let mut track = |s: &Snapshot| {
+        let heard = telemetry.listen();
+        let at = (s.sim_time, -s.state.position.z);
+        if s.gps.fix != was.0 {
+            events.push((at.0, at.1, Sent(s.gps.fix, s.gps.satellites)));
+        }
+        if heard.fix != was.1.fix {
+            events.push((at.0, at.1, FirmwareFix(heard.fix, heard.satellites)));
+        }
+        if heard.position_known != was.1.position_known {
+            events.push((at.0, at.1, FirmwarePosition(heard.position_known)));
+        }
+        was = (s.gps.fix, heard);
+        heard
+    };
+    // North under the roof and out the far side, then hold still until
+    // the firmware has its position again.
+    let s = fly(4.0, &mut |s| {
+        track(s);
+        s.state.position.z < -110.0
+    });
+    assert!(s.state.position.y > 1.5, "came down: {:?}", s.state.position);
+    let out = Instant::now();
+    fly(0.0, &mut |s| {
+        let heard = track(s);
+        (heard.fix == Some(3) && heard.position_known == Some(true)) || out.elapsed() > Duration::from_secs(60)
+    });
+    hub.set_arm_switch(false);
+    for (time, north, what) in &events {
+        println!("  {time:6.1} s, {north:5.1} m north: {what:?}");
+    }
+    let find = |first: bool, what: &dyn Fn(&GpsEvent) -> bool| {
+        let mut all = events.iter().filter(|e| what(&e.2)).map(|e| (e.0, e.1));
+        if first { all.next() } else { all.last() }
+    };
+    let lost = find(true, &|e| matches!(e, Sent(GpsFix::None, _))).expect("the fix was never lost");
+    let back = find(false, &|e| matches!(e, Sent(GpsFix::Fix3d, _))).expect("the fix never came back");
+    // A firmware says "no fix" as 0 (PX4, as u-blox numbers it) or 1
+    // (ArduPilot, as MAVLink's "no fix" has it).
+    let said_lost = find(true, &|e| matches!(e, FirmwareFix(Some(0 | 1), _))).expect("the firmware never said its fix was lost");
+    let said_back = find(false, &|e| matches!(e, FirmwareFix(Some(3), _))).expect("the firmware never said its fix was back");
+    let unknown = find(true, &|e| *e == FirmwarePosition(Some(false))).expect("its estimate never lost its position");
+    let known = find(false, &|e| *e == FirmwarePosition(Some(true))).expect("its estimate never found its position again");
+    println!(
+        "fix lost {:.1} m under the roof and back {:.1} m past it; the firmware said so {:.1} s and {:.1} s later; \
+         its estimate lost its position {:.1} s after the fix went and found it {:.1} s after it came back",
+        lost.1 - 30.0,
+        back.1 - 90.0,
+        said_lost.0 - lost.0,
+        said_back.0 - back.0,
+        unknown.0 - lost.0,
+        known.0 - back.0,
+    );
+    // The roof is from 30 m to 90 m north.
+    assert!((30.0..45.0).contains(&lost.1), "fix lost at {lost:?}");
+    assert!(back.1 > 90.0 && back.0 - lost.0 > 10.0, "fix back at {back:?}");
+    assert!(said_lost.0 >= lost.0 && said_lost.0 - lost.0 < 2.0, "said lost at {said_lost:?}");
+    assert!(said_back.0 >= back.0 && said_back.0 - back.0 < 2.0, "said back at {said_back:?}");
+    assert!(unknown.0 > lost.0 && known.0 > back.0, "position lost at {unknown:?}, found at {known:?}");
+}
+
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_loses_its_gps_under_a_roof_and_finds_it_again() {
+    gps_under_a_roof(Firmware::Px4);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_loses_its_gps_under_a_roof_and_finds_it_again() {
+    gps_under_a_roof(Firmware::ArduPilot);
+}
+
 /// Not a check: prints what the aircraft does on a gentle take-off, for
 /// tuning. `TRACE_FC` is `ardupilot` or `px4`, `TRACE_FRAME` an airframe,
 /// `TRACE_LEVEL` the thrust as a multiple of the hover's, `TRACE_STICK`

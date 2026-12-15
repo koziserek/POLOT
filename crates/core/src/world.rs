@@ -5,7 +5,7 @@
 use glam::{Quat, Vec3};
 use parry3d::bounding_volume::Aabb;
 use parry3d::math::Pose;
-use parry3d::query::{self, Ray};
+use parry3d::query::{self, Ray, RayCast};
 use parry3d::shape::{Ball, Cuboid, HalfSpace, Shape, TriMesh};
 
 /// Where a sphere touches the world.
@@ -103,6 +103,21 @@ impl World {
             }
         }
         nearest
+    }
+
+    /// Whether anything solid lies along the ray from `origin` in the unit
+    /// direction `direction`, within `reach`: what stands between a GPS
+    /// antenna and a satellite.
+    pub fn ray_blocked(&self, origin: Vec3, direction: Vec3, reach: f32) -> bool {
+        let ray = Ray::new(origin, direction);
+        self.solids.iter().any(|solid| {
+            if let Some(b) = &solid.bounds {
+                if !b.intersects_local_ray(&ray, reach) {
+                    return false;
+                }
+            }
+            solid.shape.intersects_ray(&solid.pose, &ray, reach)
+        })
     }
 
     /// Every obstacle a sphere overlaps, appended to `hits`.

@@ -28,6 +28,14 @@ const CONTROLLER_NAMES := {
 	"px4-sitl": "PX4 SITL (acro)",
 }
 
+## The GPS a flight controller that navigates by it (PX4, ArduPilot) is
+## given: the truth, or a receiver as real ones are, which wanders by a
+## metre or two and loses its fix under a roof (`Drone.set_gps`).
+const GPS_KINDS := {
+	"ideal": "Ideal (the true position, always)",
+	"realistic": "Realistic (wanders 1-2 m, lost under cover)",
+}
+
 static var from_menu := false
 
 
@@ -80,6 +88,8 @@ static var wind_kmh := 0.0
 static var wind_from := 270.0
 static var drone := "racer"
 static var controller := "builtin"
+## One of `GPS_KINDS`.
+static var gps := "ideal"
 ## The race track: "" for none, "classic" for the course a map was built
 ## with, or the id of one of the variants in maps/tracks.gd. And its gates.
 static var track := "classic"
@@ -127,6 +137,9 @@ static func load_saved() -> void:
 	wind_from = file.get_value("flight", "wind_from", wind_from)
 	drone = file.get_value("flight", "drone", drone)
 	controller = file.get_value("flight", "controller", controller)
+	gps = file.get_value("flight", "gps", gps)
+	if not GPS_KINDS.has(gps):
+		gps = "ideal"
 	track = file.get_value("flight", "track", track)
 	gate_size = file.get_value("flight", "gate_size", gate_size)
 	gate_style = file.get_value("flight", "gate_style", gate_style)
@@ -152,6 +165,7 @@ static func save() -> void:
 	file.set_value("flight", "wind_from", wind_from)
 	file.set_value("flight", "drone", drone)
 	file.set_value("flight", "controller", controller)
+	file.set_value("flight", "gps", gps)
 	file.set_value("flight", "track", track)
 	file.set_value("flight", "gate_size", gate_size)
 	file.set_value("flight", "gate_style", gate_style)

@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{Controls, FcLinkStats, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use polot_core::{Controls, FcLinkStats, GpsReading, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -50,6 +50,8 @@ pub struct Snapshot {
     /// Wall-clock instant `state` is valid for.
     pub valid_at: Instant,
     pub stats: LoopStats,
+    /// What the GPS receiver last reported.
+    pub gps: GpsReading,
 }
 
 impl Snapshot {
@@ -122,6 +124,7 @@ impl Runtime {
                 sim_time: 0.0,
                 valid_at: Instant::now(),
                 stats: LoopStats::default(),
+                gps: sim.gps.reading(),
             }),
         });
         let thread = {
@@ -326,6 +329,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             // extrapolation stays smooth.
             valid_at: deadline,
             stats,
+            gps: sim.gps.reading(),
         };
         if manual {
             shared.owed.fetch_sub(1, Ordering::Relaxed);

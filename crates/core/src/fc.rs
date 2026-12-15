@@ -3,6 +3,7 @@
 use crate::control::{mix, Controls, FlightMode, RateController, Rates};
 use crate::dynamics::State;
 use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER};
+use crate::gps::GpsReading;
 use crate::sensors::Reading;
 
 /// Everything a flight controller gets to see on one step.
@@ -24,6 +25,9 @@ pub struct FcInput<'a> {
     /// angle of bank, not a rate, and centred sticks bring the craft level.
     /// Only the built-in controller heeds it.
     pub level: bool,
+    /// What the GPS receiver reports (see `Sim::gps`), for the flight
+    /// controllers that navigate by it.
+    pub gps: GpsReading,
 }
 
 /// In horizon mode, how far out the roll or pitch stick is when levelling
