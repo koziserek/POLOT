@@ -216,7 +216,8 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   passages through a wall tower and a gate tower, and a tower's top, and
   came to rest where it should. The keys `Y`, `U`, `Z` and `X` were pressed
   by script and did what they should; the three drawn displays were looked
-  at in screenshots.
+  at in screenshots. The optical flow line of the readout on the valley,
+  hovering 2 m up: quality 255 at noon, 53 at dusk.
 - **By a pilot with the radio:** the racer on Betaflight and the built-in
   controller, on the maps.
 
