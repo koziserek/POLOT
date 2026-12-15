@@ -94,27 +94,35 @@ process, `POLOT_SCHED=default` the loop as well, for comparing.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are six, and a plane (`crates/core/src/airframe.rs`),
+motors and battery. There are eight, and a plane (`crates/core/src/airframe.rs`),
 picked on the start screen or with `-- --drone=<name>`:
 
 | Name | What | Weight | Thrust to weight |
 | --- | --- | --- | --- |
 | `racer` | 5" FPV quad on 6S (the default) | 0.65 kg | 15 |
 | `whoop` | tiny whoop, 65 mm, ducted 31 mm props, 1S | 23 g | 3.3 |
+| `three` | 3" freestyle quad, 1404 motors, 4S | 0.22 kg | 15 |
+| `longrange` | 7" long-range quad with a camera, 6S | 0.95 kg | 11 |
 | `heavy` | heavy-lift quad, 15" props | 8 kg | 2.9 |
 | `hexa` | hexacopter, 10" props, 4S | 2.8 kg | 2.6 |
 | `x8` | coaxial quad, eight 15" rotors on four arms | 14 kg | 3.0 |
 | `x12` | coaxial hexa ("6x2"), twelve 15" rotors on six arms | 24 kg | 2.7 |
 | `plane` | 1.5 m high-wing trainer on three wheels, 10" prop, 3S | 1.8 kg | 0.9 |
 
-All are estimates of typical builds, as the racer is. The built-in controller,
+All are estimates of typical builds, as the racer is. Flat out and level
+the 15" craft make 16 to 18 m/s and the hexa 14: a prop's thrust is taken
+to run out where the air comes through it at its pitch speed, and the
+flat, low-pitch props of the big craft and the 7" are given where real ones
+of their kind run out, 1.3 to 1.5 times their written pitch, not the pitch
+itself (which held them all to 12 m/s). The built-in controller,
 ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
 by how much less hard an airframe's rotors can turn it and how much more
 slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
-flies the racer and the tiny whoop, each with its own settings folder
-(`betaflight/` and `betaflight-whoop/` in the user-data folder), on its
-stock tune: the whoop's rotors turn it as hard for its inertia as the
-racer's do. The whoop hovers a little under a third of the way up the
+flies the small quads, the racer, the 3", the 7" and the tiny whoop, each
+with its own settings folder (`betaflight/`, `betaflight-three/` and so on in
+the user-data folder), on its stock tune: the whoop's and the 3"'s rotors
+turn them as hard for their inertia as the racer's do, the 7"'s half as
+hard, and the stock tune flies it as a real 7" flies on it, a little soft. The whoop hovers a little under a third of the way up the
 throttle stick with the built-in controller and a little over half with
 Betaflight, which takes the stick as the motors' signal; it bounces off
 what it touches, and is watched in the chase view from an arm's length.
@@ -556,9 +564,10 @@ own:
   every speed up to 90 m/s with its thrust at every angle to the airflow,
   motors full and then off, and the force that results is kept. So each
   airframe gets its own line: the racer (some 10 g of thrust, 48 m/s flat
-  out) cuts the corners hard, the heavy craft go wide and slow (their props
-  stop pushing much beyond 12 m/s), and the turn rate of each caps how
-  tight it can bend at speed.
+  out) cuts the corners hard, the 3" (42 m/s) and the 7" (34 m/s) a little
+  less, the whoop and the heavy craft go wide and slow (12 m/s for the
+  whoop, 14 for the hexa, 16 to 18 for the 15" craft), and the turn rate of
+  each caps how tight it can bend at speed.
 - The line is a smooth closed curve through one point in each gate's
   opening (kept the drone's own size inside its edges) and free points
   between the gates. Where the straight way from one gate to the next is
@@ -887,7 +896,7 @@ channel: Betaflight on AUX2 (angle and horizon are added to its saved
 configuration on the next start, over whatever is there), ArduPilot on
 channel 5 and PX4 on channel 6. Planes have acro and view only. On the start screen a
 flight controller that does not fly the drone chosen is greyed out
-(Betaflight flies the racer and the whoop only). Not in the
+(Betaflight flies the small quads only: racer, 3", 7" and whoop). Not in the
 flying school, which sets its own help.
 
 ### Missions with QGroundControl

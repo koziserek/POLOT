@@ -816,6 +816,6 @@ mod tests {
             assert!(line.lap.is_finite() && line.lap > 0.0 && line.blocked == 0, "{a:?}");
             laps.push(line.lap);
         }
-        assert_eq!(laps.len(), 6);
+        assert_eq!(laps.len(), Airframe::ALL.len() - 1);
     }
 }

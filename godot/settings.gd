@@ -11,6 +11,8 @@ const FILE := "user://settings.cfg"
 const DRONES := {
 	"racer": "5\" racer, 6S, 0.65 kg",
 	"whoop": "Tiny whoop, 65 mm, 1S, 23 g",
+	"three": "3\" quad, 4S, 0.22 kg",
+	"longrange": "7\" long range, 6S, 0.95 kg",
 	"heavy": "Heavy quad, 15\" props, 8 kg",
 	"hexa": "Hexacopter, 10\" props, 2.8 kg",
 	"x8": "Coaxial quad (4x2), 15\" props, 14 kg",
@@ -48,12 +50,12 @@ static func px4_dir() -> String:
 
 
 ## Whether the flight controller `id` flies the airframe `drone` (a key of
-## `DRONES`). Betaflight, with its stock tune, flies the two small quads
+## `DRONES`). Betaflight, with its stock tune, flies the small quads
 ## only (`Drone.use_betaflight` says so too, and falls back to the built-in
 ## controller).
 static func controller_flies(id: String, drone_id: String) -> bool:
 	if id == "betaflight" or id == "betaflight-sitl":
-		return drone_id == "racer" or drone_id == "whoop"
+		return drone_id in ["racer", "whoop", "three", "longrange"]
 	return true
 
 

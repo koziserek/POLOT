@@ -7,7 +7,7 @@ extends Node3D
 
 const CACHE := "user://racing_lines.cfg"
 ## Bump when the planner changes, to forget lines worked out before.
-const VERSION := 4
+const VERSION := 5
 ## Longest the planner may take, s.
 const BUDGET := 40.0
 const COLOR := Color(1.0, 0.12, 0.85)

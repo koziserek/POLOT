@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use polot_core::glam::{Quat, Vec3};
-use polot_core::{PerRotor, Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
+use polot_core::{Airframe, PerRotor, Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
 use polot_runtime::{
     BetaflightConfig, BetaflightInProcess, BetaflightInProcessConfig, BetaflightSitl, InputHub,
     Runtime, Snapshot,
@@ -94,9 +94,14 @@ fn mean_rates(rt: &Runtime) -> Vec3 {
 
 /// Arm, take off, and check every stick turns the quad the right way.
 fn fly(fc: Box<dyn FlightController>) {
+    fly_airframe(fc, DroneParams::default());
+}
+
+/// The same with another of the quads Betaflight flies, on its stock tune.
+fn fly_airframe(fc: Box<dyn FlightController>, params: DroneParams) {
     let hub = Arc::new(InputHub::default());
     let rt = Runtime::start(
-        Sim::with_fc(DroneParams::default(), fc),
+        Sim::with_fc(params, fc),
         hub.clone(),
         Vec3::ZERO,
         0.0,
@@ -273,6 +278,22 @@ fn in_process_flies_the_quad() {
     let _guard = exclusive();
     let dir = Workdir::new("inproc-fly");
     fly(in_process(&dir));
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn in_process_flies_the_3_inch() {
+    let _guard = exclusive();
+    let dir = Workdir::new("inproc-three");
+    fly_airframe(in_process(&dir), Airframe::Three.params());
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn in_process_flies_the_7_inch() {
+    let _guard = exclusive();
+    let dir = Workdir::new("inproc-longrange");
+    fly_airframe(in_process(&dir), Airframe::LongRange.params());
 }
 
 #[test]

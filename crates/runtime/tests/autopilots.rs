@@ -212,11 +212,15 @@ macro_rules! flies {
 
 flies! {
     ardupilot_flies_the_racer: ArduPilot, Racer;
+    ardupilot_flies_the_3_inch: ArduPilot, Three;
+    ardupilot_flies_the_7_inch: ArduPilot, LongRange;
     ardupilot_flies_the_heavy_quad: ArduPilot, Heavy;
     ardupilot_flies_the_hexa: ArduPilot, Hexa;
     ardupilot_flies_the_x8: ArduPilot, X8;
     ardupilot_flies_the_x12: ArduPilot, X12;
     px4_flies_the_racer: Px4, Racer;
+    px4_flies_the_3_inch: Px4, Three;
+    px4_flies_the_7_inch: Px4, LongRange;
     px4_flies_the_heavy_quad: Px4, Heavy;
     px4_flies_the_hexa: Px4, Hexa;
     px4_flies_the_x8: Px4, X8;

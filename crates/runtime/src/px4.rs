@@ -241,6 +241,12 @@ pub struct Px4Sitl {
     /// for which PX4's kill switch is held.
     was_armed: bool,
     kill: u32,
+    /// Have the motors turned since the pilot armed: only then is there
+    /// anything for the kill switch to stop.
+    ran: bool,
+    /// Steps left for which the arm switch is still sent low after the
+    /// kill switch was let go, see `REARM_STEPS`.
+    hold_arm: u32,
 }
 
 /// Stopping PX4's motors for certain. Its arm switch going low only asks: in
@@ -250,13 +256,18 @@ pub struct Px4Sitl {
 /// switch (channel 7) stops the motors whatever it thinks, and held for five
 /// seconds disarms. It is held for `KILL_STEPS`:
 /// - when the pilot's arm switch goes off, as on every other controller
-///   here, in any mode and in the air too;
+///   here, in any mode and in the air too, until it goes on again;
 /// - with the pilot only watching, `DISARM_LANDED_AFTER` steps after the
 ///   craft has come to rest on the ground from a flight: PX4 as it comes
 ///   disarms two seconds after a landing, which we have off so that a pilot
 ///   resting on the ground is not disarmed under their thumbs.
 const DISARM_LANDED_AFTER: u32 = 2000;
 const KILL_STEPS: u32 = 7000;
+/// While the kill switch is held PX4 fails its checks before arming ("Kill
+/// switch engaged"), and it takes a moment to see it let go: armed in the
+/// same instant, it refuses. So the pilot's arm switch reaches it this many
+/// steps after the kill switch is let go.
+const REARM_STEPS: u32 = 500;
 
 /// PX4 reads its inertial sensors 250 times a second and takes each reading
 /// to stand for the whole 4 ms since the last; we step, and send, 1000 times
@@ -333,6 +344,8 @@ impl Px4Sitl {
             down_for: 0,
             was_armed: false,
             kill: 0,
+            ran: false,
+            hold_arm: 0,
         })
     }
 
@@ -490,6 +503,9 @@ impl Px4Sitl {
             if self.kill > 0 {
                 channels[6] = 2000;
             }
+            if self.kill > 0 || self.hold_arm > 0 {
+                channels[4] = 1000;
+            }
             for i in 0..18 {
                 let value = channels.get(i).copied().unwrap_or(u16::MAX);
                 p.extend_from_slice(&value.to_le_bytes());
@@ -520,13 +536,25 @@ impl FlightController for Px4Sitl {
         }
         self.send_sensors(input);
         self.kill = self.kill.saturating_sub(1);
+        self.hold_arm = self.hold_arm.saturating_sub(1);
         let armed = input.controls.armed;
+        let turning = self.motors.iter().any(|m| *m > 0.0);
+        self.ran |= armed && turning;
         if self.was_armed && !armed {
-            self.kill = KILL_STEPS;
+            // Only if PX4 had armed: switched off while it still boots and
+            // refuses to arm, there is nothing to stop, and a kill switch
+            // held would only make it refuse the next try too.
+            if self.ran {
+                self.kill = KILL_STEPS;
+            }
+            self.ran = false;
+        } else if armed && !self.was_armed && self.kill > 0 {
+            // The pilot arms again: let go of the kill switch, and arm a
+            // moment later, once PX4 has seen it go.
+            (self.kill, self.hold_arm) = (0, REARM_STEPS);
         }
         self.was_armed = armed;
         let watched = input.controls.mode == polot_core::FlightMode::ViewOnly;
-        let turning = self.motors.iter().any(|m| *m > 0.0);
         if !watched {
             (self.flown, self.down_for) = (false, 0);
         } else if !input.on_ground {

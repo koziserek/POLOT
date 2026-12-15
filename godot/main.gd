@@ -39,8 +39,9 @@ extends Node3D
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 ##
-## Airframes: `-- --drone=racer` (the default), `heavy`, `hexa`, `x8`, `x12`
-## or `plane`, see the README. Betaflight flies the racer only.
+## Airframes: `-- --drone=racer` (the default), `whoop`, `three`,
+## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
+## Betaflight flies the small quads only.
 
 const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")

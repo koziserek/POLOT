@@ -12,6 +12,12 @@ const LOWER_ROTOR: f32 = 0.85;
 pub enum Airframe {
     /// A 5" FPV quad on 6S: 0.65 kg, about fifteen times its weight in thrust.
     Racer,
+    /// A 3" freestyle quad on 4S: 0.22 kg, about nine times its weight in
+    /// thrust. Between the whoop and the racer.
+    Three,
+    /// A 7" long-range quad on 6S carrying a camera: 0.95 kg, about six
+    /// times its weight in thrust. Between the racer and the hexa.
+    LongRange,
     /// A tiny whoop: 65 mm across with ducts round its 31 mm props, on one
     /// cell, 23 g with its battery. For flying indoors and between things.
     Whoop,
@@ -41,9 +47,11 @@ pub enum Layout {
 }
 
 impl Airframe {
-    pub const ALL: [Airframe; 7] = [
+    pub const ALL: [Airframe; 9] = [
         Airframe::Racer,
         Airframe::Whoop,
+        Airframe::Three,
+        Airframe::LongRange,
         Airframe::Heavy,
         Airframe::Hexa,
         Airframe::X8,
@@ -56,6 +64,8 @@ impl Airframe {
         match self {
             Airframe::Racer => "racer",
             Airframe::Whoop => "whoop",
+            Airframe::Three => "three",
+            Airframe::LongRange => "longrange",
             Airframe::Heavy => "heavy",
             Airframe::Hexa => "hexa",
             Airframe::X8 => "x8",
@@ -70,7 +80,11 @@ impl Airframe {
 
     pub fn layout(self) -> Layout {
         match self {
-            Airframe::Racer | Airframe::Whoop | Airframe::Heavy => Layout::QuadX,
+            Airframe::Racer
+            | Airframe::Whoop
+            | Airframe::Three
+            | Airframe::LongRange
+            | Airframe::Heavy => Layout::QuadX,
             Airframe::Hexa => Layout::HexaX,
             Airframe::X8 => Layout::OctoQuadX,
             Airframe::X12 => Layout::DodecaHexaX,
@@ -82,6 +96,8 @@ impl Airframe {
         match self {
             Airframe::Racer => DroneParams::default(),
             Airframe::Whoop => whoop(),
+            Airframe::Three => three(),
+            Airframe::LongRange => long_range(),
             Airframe::Heavy => heavy(),
             Airframe::Hexa => hexa(),
             Airframe::X8 => x8(),
@@ -119,12 +135,18 @@ fn contacts(motors: &[MotorMount], feet_below: f32, feet_in: f32) -> Vec<Vec3> {
 
 /// The 15" power unit the three big airframes share: a 380 KV motor on 6S
 /// turning a 15x5 propeller, a little under 6 kg of thrust flat out.
+///
+/// `pitch_per_radian` is where thrust runs out, not the pitch written on
+/// the propeller. A cambered blade set as flat as this one (a third of its
+/// diameter) still lifts at its geometric pitch; published tests of such
+/// multirotor props put the end about 1.5 times further on. (The racer's
+/// steep 5" blade is near enough its written pitch.)
 fn with_15_inch_rotors(p: DroneParams) -> DroneParams {
     DroneParams {
         prop_radius: 0.19,
         thrust_coeff: 1.15e-4,
         torque_coeff: 0.036,
-        pitch_per_radian: 0.0202,
+        pitch_per_radian: 0.030,
         rotor_drag_coeff: 2.06e-3,
         rotor_inertia: 4.5e-4,
         motor_kv: 380.0 * std::f32::consts::TAU / 60.0,
@@ -193,6 +215,92 @@ fn whoop() -> DroneParams {
     }
 }
 
+/// Four motors on a true X `a` either side of the middle, `h` above the
+/// centre of mass, in Betaflight's order as on the racer; feet under the
+/// motors and a point on top of the body, as the racer has.
+fn small_quad(a: f32, h: f32) -> (Vec<MotorMount>, Vec<Vec3>) {
+    let radius = a * std::f32::consts::SQRT_2;
+    let motors = vec![
+        mount(135.0, radius, h, true, 1.0),
+        mount(45.0, radius, h, false, 1.0),
+        mount(-135.0, radius, h, false, 1.0),
+        mount(-45.0, radius, h, true, 1.0),
+    ];
+    let mut contact_points: Vec<Vec3> = motors
+        .iter()
+        .map(|m| Vec3::new(m.position.x, -0.01, m.position.z))
+        .collect();
+    contact_points.push(Vec3::new(0.0, 0.01, 0.0));
+    (motors, contact_points)
+}
+
+fn three() -> DroneParams {
+    // 140 mm between opposite motors.
+    let (motors, contact_points) = small_quad(0.0495, 0.012);
+    DroneParams {
+        airframe: Airframe::Three,
+        mass: 0.22,
+        inertia: Vec3::new(4.1e-4, 6.8e-4, 3.4e-4),
+        motors,
+        contact_points,
+        drag_area: Vec3::new(0.005, 0.008, 0.004),
+        angular_drag: 1.0e-4,
+        // A 1404 motor of 4600 KV on 4S turning a three-bladed 3x3
+        // propeller: about half a kilo of thrust flat out.
+        prop_radius: 0.0381,
+        thrust_coeff: 1.95e-7,
+        torque_coeff: 0.0072,
+        pitch_per_radian: 0.0121,
+        rotor_drag_coeff: 1.66e-5,
+        rotor_inertia: 9.0e-7,
+        motor_kv: 4600.0 * std::f32::consts::TAU / 60.0,
+        motor_resistance: 0.11,
+        max_current: 25.0,
+        brake_current: 12.0,
+        rotor_friction: 1.5e-6,
+        cells: 4,
+        capacity_ah: 0.65,
+        battery_resistance: 0.045,
+        max_rate: 720.0,
+        collision_radius: 0.04,
+        ..DroneParams::default()
+    }
+}
+
+fn long_range() -> DroneParams {
+    // 315 mm between opposite motors, a GoPro on top.
+    let (motors, contact_points) = small_quad(0.111, 0.02);
+    DroneParams {
+        airframe: Airframe::LongRange,
+        mass: 0.95,
+        inertia: Vec3::new(8.9e-3, 1.48e-2, 7.4e-3),
+        motors,
+        contact_points,
+        drag_area: Vec3::new(0.016, 0.026, 0.013),
+        angular_drag: 1.0e-3,
+        // A 2806.5 motor of 1300 KV on 6S turning a two-bladed 7x3.5
+        // propeller: about 1.6 kg of thrust flat out. Its thrust runs out
+        // about 1.3 times its pitch on (see `with_15_inch_rotors`).
+        prop_radius: 0.0889,
+        thrust_coeff: 3.1e-6,
+        torque_coeff: 0.0169,
+        pitch_per_radian: 0.0184,
+        rotor_drag_coeff: 2.11e-4,
+        rotor_inertia: 1.9e-5,
+        motor_kv: 1300.0 * std::f32::consts::TAU / 60.0,
+        motor_resistance: 0.07,
+        max_current: 45.0,
+        brake_current: 25.0,
+        rotor_friction: 8.0e-6,
+        cells: 6,
+        capacity_ah: 2.2,
+        battery_resistance: 0.035,
+        max_rate: 600.0,
+        collision_radius: 0.06,
+        ..DroneParams::default()
+    }
+}
+
 fn heavy() -> DroneParams {
     // 850 mm wheelbase. Betaflight's order, as on the racer.
     let (a, h) = (0.30, 0.05);
@@ -237,11 +345,12 @@ fn hexa() -> DroneParams {
         motors,
         drag_area: Vec3::new(0.03, 0.06, 0.03),
         angular_drag: 0.004,
-        // A 480 KV motor on 4S turning a 10x4.5 propeller.
+        // A 480 KV motor on 4S turning a 10x4.5 propeller, whose thrust
+        // runs out about 1.35 times its pitch on (see `with_15_inch_rotors`).
         prop_radius: 0.127,
         thrust_coeff: 2.27e-5,
         torque_coeff: 0.024,
-        pitch_per_radian: 0.0182,
+        pitch_per_radian: 0.0246,
         rotor_drag_coeff: 6.1e-4,
         rotor_inertia: 7.0e-5,
         motor_kv: 480.0 * std::f32::consts::TAU / 60.0,
