@@ -26,10 +26,16 @@ if [ ! -d "$SRC/.git" ]; then
     git init -q "$SRC"
     git -C "$SRC" remote add origin https://github.com/PX4/PX4-Autopilot.git
 fi
-if [ "$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null)" != "$REV" ]; then
+# REV is the release's tag: compare the commit it points to.
+WANT=$(git -C "$SRC" rev-parse -q --verify "$REV^{commit}" 2>/dev/null || true)
+if [ -z "$WANT" ] || [ "$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null)" != "$WANT" ]; then
     git -C "$SRC" fetch -q --depth 1 origin "$REV"
     git -C "$SRC" checkout -q -f FETCH_HEAD
 fi
+# A shallow fetch brings no tags, and PX4 takes its version from `git
+# describe`: without one it calls itself v0.0.0, and QGroundControl warns
+# of an old, unsupported firmware. Name the release here.
+git -C "$SRC" tag -f v1.18.0 HEAD >/dev/null
 echo "== Fetching PX4's submodules"
 git -C "$SRC" submodule update -q --init --recursive --depth 1
 
@@ -44,7 +50,12 @@ fi
 mkdir -p "$OUT"
 cd "$SRC"
 echo "== Building PX4 SITL"
-# The release is named for the build by hand: the shallow fetch has no tags.
+# PX4 settles its version when the build is configured: a build configured
+# before the tag above was there calls itself v0.0.0 until configured again.
+HEADER=build/px4_sitl_default/src/lib/version/build_git_version.h
+if [ -f "$HEADER" ] && grep -q '"v0.0.0"' "$HEADER"; then
+    rm -f build/px4_sitl_default/CMakeCache.txt
+fi
 PATH="$VENV/bin:$PATH" PX4_VERSION_OVERRIDE=1 make px4_sitl_default >"$OUT/build-px4.log" 2>&1 \
     || { tail -40 "$OUT/build-px4.log"; exit 1; }
 test -x build/px4_sitl_default/bin/px4
