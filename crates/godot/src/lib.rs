@@ -21,6 +21,8 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+mod video;
+
 struct PolotExtension;
 
 #[gdextension]

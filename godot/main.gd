@@ -114,6 +114,8 @@ var race: Node
 var racing_line: Node3D
 ## A flying lesson, or null: on the maps of the school (lesson.gd).
 var lesson: Node
+## Video to QGroundControl, when on (video_feed.gd).
+var video: Node
 var key_throttle := 0.0
 ## Something else is flying (a film script): the keyboard's sticks are not
 ## written every frame.
@@ -389,6 +391,12 @@ func _ready() -> void:
 	elif controller == "px4-sitl" or controller == "px4-autonomy":
 		px4_setup = "autonomy" if controller == "px4-autonomy" else "fpv"
 		_use_fc(FC_PX4_SITL)
+
+	var video_to: String = preload("res://video_feed.gd").target_for(args, Settings.from_menu)
+	if not video_to.is_empty():
+		video = preload("res://video_feed.gd").new()
+		add_child(video)
+		video.setup(self, video_to)
 
 
 func _use_fc(which: int) -> void:
@@ -1230,6 +1238,8 @@ func _update_hud() -> void:
 		battery.y,
 		battery.z,
 	] + gps
+	if video:
+		hud.text += "\n" + video.status_line()
 	hud_race.text = race.readout() if race else ""
 	# Turtle mode turns the motors itself, past the flight controller.
 	var switch_stands := int(fc_status["armed"]) < 0 or drone.is_turtle()

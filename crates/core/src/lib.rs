@@ -14,6 +14,7 @@ pub mod racing_line;
 pub mod rangefinder;
 pub mod sensors;
 pub mod sim;
+pub mod video_link;
 pub mod world;
 
 pub use airframe::{Airframe, Layout};
