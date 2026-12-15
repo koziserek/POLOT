@@ -977,6 +977,78 @@ as reached within 3 m (`settings_for`); `POLOT_PX4_SET=NAME=value,...`
 gives it anything else for a try. PX4 keeps a parameter it was once given
 until it is given another.
 
+### Video to QGroundControl
+
+POLOT can send the on-board camera's picture to a ground station the way a
+digital FPV system (DJI O3, Walksnail and the like) sends it to goggles:
+1280x720 at 30 frames a second, H.264 in RTP over UDP to 127.0.0.1:5600,
+what QGroundControl and PX4's Gazebo simulations use. Turn it on on the
+start screen ("Video to QGroundControl"), or start with
+`--video=udp://host:port` (`--video` alone is 127.0.0.1:5600,
+`--video=off` none). It is off unless asked for.
+
+In QGroundControl: Application Settings, General, Video: Source "UDP h.264
+Video Stream", UDP port 5600. The Fly view then shows it. Without a ground
+station:
+
+```sh
+gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96" \
+  ! rtpjitterbuffer latency=50 ! rtph264depay ! avdec_h264 ! videoconvert ! autovideosink sync=false
+```
+
+or `ffplay -fflags nobuffer -protocol_whitelist file,udp,rtp stream.sdp`
+with an SDP file saying `m=video 5600 RTP/AVP 96`, `a=rtpmap:96 H264/90000`
+and `c=IN IP4 127.0.0.1`.
+
+The picture comes from a camera of its own that follows the on-board one
+(its tilt, field of view and gimbal), whatever the window shows, and is
+read back from the graphics card without waiting for it. Each frame's RTP
+timestamp is the sim time it shows. The encoding is GStreamer's
+(`gst-launch-1.0` with its base and good plugins, and x264enc from
+gst-plugins-ugly or else openh264enc from gst-plugins-bad), run as a
+separate program, so the game
+does not need it unless the video is on; if it is not found the flight
+readout (U) says so and the flight goes on. On NixOS:
+
+```sh
+nix shell nixpkgs#gst_all_1.gstreamer nixpkgs#gst_all_1.gst-plugins-base nixpkgs#gst_all_1.gst-plugins-good \
+  nixpkgs#gst_all_1.gst-plugins-bad nixpkgs#gst_all_1.gst-plugins-ugly nixpkgs#gst_all_1.gst-libav
+# nix shell sets no plugin path: give GStreamer its plugins, e.g.
+export GST_PLUGIN_PATH_1_0=$(for p in base good bad ugly; do printf %s: "$(nix build --no-link --print-out-paths nixpkgs#gst_all_1.gst-plugins-$p)/lib/gstreamer-1.0"; done)
+```
+
+The link between the craft and the home point (the spawn point, where the
+pilot stands with the goggles' antenna 1.5 m up) is worked out 20 times a
+second (`crates/core/src/video_link.rs`): 27 dBm into 2 dBi antennas at
+5.8 GHz, free-space loss, the ground's reflection cancelling the direct ray
+once the craft is low and far, 12 dB for every solid surface the line of
+sight passes through (a wall about 24 dB; what the quad collides with is
+what blocks it), and 2 dB of slow fading. What the signal leaves over the
+receiver's sensitivity (-95 dBm) sets:
+
+- the encoder's bitrate, 25, 15, 8, 4, 2 or 1 Mbit/s (down at once, up one
+  step after 2 s with 2 dB to spare), so a poor link is really blocky;
+- lost packets, none above 8 dB, then rising to 30 % in runs: the ground
+  station's decoder smears and greys out what it misses until the next
+  keyframe (one a second);
+- below the sensitivity nothing is sent and the picture freezes; with 2 dB
+  back for 0.8 s the receiver locks on again and the picture restarts from
+  a keyframe;
+- 5 ms of latency over the air on a clean link, up to 45 ms at the edge.
+
+In the open at 50 m up that is 25 Mbit/s to about 800 m, a few Mbit/s at
+2 to 4 km, and lost at about 6.5 km; behind a wall the bitrate drops, behind
+a building or in a tunnel the picture is gone. The flight readout (U) says
+how it goes, e.g. `video 720p30 8 Mbit/s, signal -84 dBm, 2.1% lost`.
+
+What it costs: drawing the world a second time at 720p, 30 times a
+second. In a 4K window on the Citadel that took the game from 18.8 to
+21.6 ms a frame (53 to 46 fps). A picture is back from the graphics card
+two or three frames after it was drawn (about 50 ms at 46 fps), and
+encoded and sent about 17 ms after that on a clean link (5 of them the
+air's), 45 to 55 ms at the edge of the range: it is a preview to watch,
+not to fly by.
+
 ## Controls
 
 | | Gamepad (mode 2) | Radio over USB | Keyboard (no stick device) |

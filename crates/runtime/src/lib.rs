@@ -14,6 +14,7 @@ pub mod px4;
 pub mod realtime;
 pub mod sched;
 pub mod sound;
+pub mod video;
 
 #[cfg(target_os = "linux")]
 mod crsf_input;

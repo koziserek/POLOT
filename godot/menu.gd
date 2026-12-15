@@ -296,6 +296,15 @@ func _ready() -> void:
 	_fixed_note.modulate = Color(1.0, 0.92, 0.6)
 	right.add_child(_fixed_note)
 
+	# The on-board camera's picture to a ground station (video_feed.gd).
+	right.add_child(_heading("Video to QGroundControl"))
+	var video := OptionButton.new()
+	video.add_item("Off")
+	video.add_item("On: H.264 over UDP to 127.0.0.1:5600")
+	video.select(1 if preload("res://video_feed.gd").saved_on() else 0)
+	video.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_on(i == 1))
+	right.add_child(video)
+
 	var fly := Button.new()
 	fly.text = "Fly  (Enter)"
 	fly.custom_minimum_size.y = 56

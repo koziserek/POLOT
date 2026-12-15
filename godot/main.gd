@@ -103,6 +103,8 @@ var race: Node
 var racing_line: Node3D
 ## A flying lesson, or null: on the maps of the school (lesson.gd).
 var lesson: Node
+## Video to QGroundControl, when on (video_feed.gd).
+var video: Node
 var key_throttle := 0.0
 ## Something else is flying (a film script): the keyboard's sticks are not
 ## written every frame.
@@ -368,6 +370,12 @@ func _ready() -> void:
 		_use_fc(FC_ARDUPILOT_SITL)
 	elif controller == "px4-sitl":
 		_use_fc(FC_PX4_SITL)
+
+	var video_to: String = preload("res://video_feed.gd").target_for(args, Settings.from_menu)
+	if not video_to.is_empty():
+		video = preload("res://video_feed.gd").new()
+		add_child(video)
+		video.setup(self, video_to)
 
 
 func _use_fc(which: int) -> void:
@@ -1155,6 +1163,8 @@ func _update_hud() -> void:
 		battery.y,
 		battery.z,
 	]
+	if video:
+		hud.text += "\n" + video.status_line()
 	hud_race.text = race.readout() if race else ""
 	_update_osd(state)
 	var air := drone.get_wind()

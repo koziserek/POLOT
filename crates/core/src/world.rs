@@ -105,6 +105,43 @@ impl World {
         nearest
     }
 
+    /// How many solid surfaces the straight line from `a` to `b` passes
+    /// through, counting at most `max`: entering and leaving a box are two,
+    /// a single-sided wall of triangles is one. For radio links, which lose
+    /// so much at each.
+    pub fn surfaces_between(&self, a: Vec3, b: Vec3, max: u32) -> u32 {
+        let length = a.distance(b);
+        if length < 1e-3 {
+            return 0;
+        }
+        let dir = (b - a) / length;
+        let (lo, hi) = (a.min(b), a.max(b));
+        let mut count = 0;
+        for solid in &self.solids {
+            if let Some(bb) = &solid.bounds {
+                if lo.cmpgt(bb.maxs).any() || hi.cmplt(bb.mins).any() {
+                    continue;
+                }
+            }
+            // Walk along the line from one surface of this solid to the next.
+            let mut travelled = 0.0;
+            while count < max {
+                let ray = Ray::new(a + dir * travelled, dir);
+                match solid.shape.cast_ray(&solid.pose, &ray, length - travelled, false) {
+                    Some(d) => {
+                        count += 1;
+                        travelled += d + 0.01;
+                        if travelled >= length {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+        }
+        count
+    }
+
     /// Every obstacle a sphere overlaps, appended to `hits`.
     pub fn sphere_hits(&self, center: Vec3, radius: f32, hits: &mut Vec<Hit>) {
         let ball = Ball::new(radius);
