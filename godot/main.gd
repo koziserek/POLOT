@@ -1067,7 +1067,7 @@ func _show_flight(on: bool) -> void:
 
 
 ## Hand the drawn displays what they show.
-func _update_osd(state: String) -> void:
+func _update_osd(state: String, armed: bool) -> void:
 	if not osd.visible:
 		return
 	var on_board := view == VIEW_ON_BOARD
@@ -1078,7 +1078,8 @@ func _update_osd(state: String) -> void:
 	osd.target_marked = hud_race.visible
 	osd.lens = eye if on_board and not fisheye else null
 	osd.fov = eye.fov if eye else CAMERA_FOV_DEG
-	osd.armed = drone.is_armed()
+	# As the flight controller has it, where it says.
+	osd.armed = armed
 	osd.state = state
 	osd.paused = drone.is_paused()
 	osd.flag = ("TURTLE" if drone.is_turtle() else "") + (" NOCLIP" if drone.is_noclip() else "")
@@ -1108,10 +1109,44 @@ func _update_osd(state: String) -> void:
 	osd.advance(0.0 if drone.is_paused() else get_process_delta_time())
 
 
+## Armed or not as the flight controller itself has it, beside the pilot's
+## arm switch: a firmware may refuse to arm, or be armed by a ground
+## station with the switch off. Empty when the controller does not say.
+func _fc_arm_state(fc: Dictionary) -> String:
+	var says: int = fc["armed"]
+	if says < 0:
+		return ""
+	var who := String(drone.get_flight_controller()).get_slice(" ", 0)
+	if who == "built-in":
+		who = "the flight controller"
+	var why: String = fc["message"]
+	var state := ""
+	if says == 1 and drone.is_armed():
+		state = "ARMED"
+	elif says == 1:
+		state = "ARMED by %s (switch off)" % who
+		if why != "":
+			state += ": " + why
+	elif drone.is_armed():
+		# The switch is on and the firmware would not have it.
+		state = "DISARMED (switch on), %s says: %s" % [who, why] if why != "" else "DISARMED (switch on): %s has not armed, cycle the switch" % who
+	elif drone.is_arm_pending():
+		state = "LOWER THROTTLE TO ARM"
+	else:
+		state = "DISARMED"
+	if String(fc["mode"]) != "":
+		state += "  |  %s %s" % [who, fc["mode"]]
+	return state
+
+
 func _update_hud() -> void:
 	var state := "DISARMED"
 	var paused := "PAUSED (P)\n" if drone.is_paused() else ""
-	if drone.is_armed():
+	var fc_status := drone.get_fc_status()
+	var fc_state := _fc_arm_state(fc_status)
+	if fc_state != "":
+		state = fc_state
+	elif drone.is_armed():
 		state = "ARMED"
 		var idle := true
 		for m in drone.get_motor_commands():
@@ -1156,7 +1191,9 @@ func _update_hud() -> void:
 		battery.z,
 	]
 	hud_race.text = race.readout() if race else ""
-	_update_osd(state)
+	# Turtle mode turns the motors itself, past the flight controller.
+	var switch_stands := int(fc_status["armed"]) < 0 or drone.is_turtle()
+	_update_osd(state, drone.is_armed() if switch_stands else int(fc_status["armed"]) == 1)
 	var air := drone.get_wind()
 	if track_name != "":
 		device += "  |  track: " + track_name

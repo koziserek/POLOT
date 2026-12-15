@@ -17,10 +17,10 @@ use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use polot_core::{FcInput, FlightController, Outputs, MAX_ROTORS};
+use polot_core::{FcInput, FcStatus, FlightController, Outputs, MAX_ROTORS};
 use libloading::Library;
 
-use crate::betaflight::{provision, rc_channels, state_packet};
+use crate::betaflight::{needs_provision, provision, rc_channels, state_packet, MspWatch};
 
 const BFSIM_OK: c_int = 0;
 const BFSIM_REBOOT: c_int = 1;
@@ -121,6 +121,8 @@ pub struct BetaflightInProcess {
     firmware: Option<Firmware>,
     time: f64,
     steps: u64,
+    /// Asks the firmware over MSP whether it has armed.
+    msp: MspWatch,
 }
 
 impl BetaflightInProcess {
@@ -141,7 +143,7 @@ impl BetaflightInProcess {
         }
         let boot = || {
             fs::create_dir_all(&config.workdir)?;
-            if !config.workdir.join("eeprom.bin").exists() {
+            if needs_provision(&config.workdir) {
                 provision(&config.sitl_binary, &config.workdir)?;
             }
             Firmware::boot(&config)
@@ -152,6 +154,7 @@ impl BetaflightInProcess {
                 firmware: Some(firmware),
                 time: 0.0,
                 steps: 0,
+                msp: MspWatch::spawn(),
             }),
             Err(e) => {
                 IN_USE.store(false, Ordering::SeqCst);
@@ -211,6 +214,13 @@ impl FlightController for BetaflightInProcess {
 
     fn name(&self) -> &str {
         "Betaflight (in-process)"
+    }
+
+    fn status(&self) -> FcStatus {
+        if self.firmware.is_none() {
+            return FcStatus { armed: Some(false), message: "the firmware has stopped".into(), ..FcStatus::default() };
+        }
+        self.msp.status()
     }
 }
 

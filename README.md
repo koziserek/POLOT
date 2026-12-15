@@ -667,8 +667,9 @@ takes effect in the in-process build.
 Betaflight keeps its settings in `eeprom.bin` under Godot's user data folder
 (`betaflight/`). While either Betaflight option is running, Betaflight
 Configurator can connect to `tcp://127.0.0.1:5761` to change rates, PIDs and
-modes. On first run POLOT sets up arming on AUX1 and nothing else, so you
-fly Betaflight's defaults.
+modes. On first run POLOT sets up arming on AUX1 and MSP on the second
+serial port (TCP 5762, to read whether it has armed) and nothing else, so
+you fly Betaflight's defaults.
 
 Betaflight needs about six seconds after starting before it will arm.
 
@@ -706,6 +707,31 @@ on every start (`settings_for` in `crates/runtime/src/px4.rs`).
   either by itself on UDP 14550.
 - A reset carries the quad back to the start with the firmware still running;
   its position estimate takes a moment to catch up, which acro does not use.
+
+### Armed, as the firmware has it
+
+The readout's first line says whether the flight controller itself has
+armed, not where your arm switch is: a firmware may refuse to arm, and a
+ground station may arm it with the switch off. Where the two agree it reads
+`ARMED` or `DISARMED`; where they do not, `DISARMED (switch on), PX4 says:
+Arming denied: ...` or `ARMED by PX4 (switch off)`. After it comes the
+firmware's own flight mode (`PX4 MISSION`, `ArduPilot LOITER`,
+`Betaflight ANGLE`). The drawn flight displays show armed the same way.
+
+- PX4 says whether it is armed with every motor output; its mode and its
+  warnings come from the MAVLink link it keeps for a gimbal, which sends to
+  UDP 13280. Ports 14550 and 14540 stay free for QGroundControl and offboard
+  programs.
+- ArduPilot gets a second MAVLink link (its SERIAL1) to UDP 14570, on which
+  it is heard once a second: armed and the mode may lag by that much.
+- Betaflight is asked ten times a second over MSP on its second serial port,
+  TCP 5762 (set up on the next start; 5761 stays the configurator's). When
+  it will not arm, its arming disable flags are named: `THROTTLE`,
+  `BOOTGRACE`, `ARM_SWITCH` and so on.
+- The built-in controller arms whenever the switch does.
+
+Until a firmware has said anything (PX4 while it starts), the switch stands
+for it. The flying school's steps still go by the switch.
 
 ## Layout
 
