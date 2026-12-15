@@ -822,7 +822,9 @@ firmware takes a mode from the radio only when its switch moves). It is how
 a mission is watched, see below. The firmwares are told the mode on a radio
 channel: Betaflight on AUX2 (angle and horizon are added to its saved
 configuration on the next start, over whatever is there), ArduPilot on
-channel 5 and PX4 on channel 6. Planes have acro and view only. Not in the
+channel 5 and PX4 on channel 6. Planes have acro and view only. On the start screen a
+flight controller that does not fly the drone chosen is greyed out
+(Betaflight flies the racer and the whoop only). Not in the
 flying school, which sets its own help.
 
 ### Missions with QGroundControl
@@ -857,9 +859,15 @@ tunnel that is the seventh gate, to land in the court of the fountain. It
 keeps 4 m over the ground all the way (heights in the plan are over the
 take-off point, so they rise with the city to 217 m), at 4 m/s, in 392
 items over 2.7 km. Open it in the Plan view, upload, and start it from the
-Fly view; the hexacopter (`--drone=hexa`) has the battery for it. Two
-seconds after a landing in view only POLOT disarms PX4, as PX4 would itself
-if that were not switched off for flying by hand.
+Fly view; the hexacopter (`--drone=hexa`) has the battery for it.
+
+PX4 only asks to be disarmed, and in a mission refuses until it has found
+for itself that it has landed; left armed on the ground it winds itself up
+and drags the craft away. So POLOT uses its kill switch (channel 7), which
+stops the motors whatever PX4 thinks and disarms after five seconds: when
+your arm switch goes off, in any mode and in the air too, and in view only
+two seconds after the craft has come to rest from a flight. After that,
+with your switch still on, switch it off and on to arm again.
 
 `missions/citadel-gates-fast.plan` is the same way at 10 m/s, in 149
 items: under nine minutes from take-off to landing. Its waypoints lie far

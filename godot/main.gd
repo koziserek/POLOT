@@ -377,6 +377,8 @@ func _use_fc(which: int) -> void:
 	current_fc = which if fc_error.is_empty() else FC_BUILTIN
 	if not fc_error.is_empty():
 		push_warning(fc_error)
+		# Said where it is seen: the craft is on the built-in controller.
+		Radio.say("built-in controller instead: " + fc_error)
 
 
 func _process(delta: float) -> void:

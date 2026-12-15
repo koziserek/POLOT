@@ -60,6 +60,9 @@ const PARAMS: &[(&str, &str)] = &[
     ("RC_MAP_YAW", "4"),
     ("RC_MAP_ARM_SW", "5"),
     ("RC_MAP_FLTMODE", "6"),
+    // Channel 7 stops the motors whatever PX4 thinks, and disarms after 5 s.
+    ("RC_MAP_KILL_SW", "7"),
+    ("COM_KILL_DISARM", "5"),
     ("COM_FLTMODE1", "6"),
     // Its second position: hold, where the craft keeps its place by itself
     // (the pilot only watching) until a ground station gives it a mission.
@@ -230,23 +233,30 @@ pub struct Px4Sitl {
     noise: u64,
     /// The accelerometer's and the gyro's last readings, newest last.
     recent: [(Vec3, Vec3); IMU_SPAN],
-    /// With the pilot only watching: has it flown, how many steps it has
-    /// since stood still on the ground, and the steps left of the arm
-    /// switch's blip that disarms it there.
+    /// With the pilot only watching: has it flown, and how many steps it
+    /// has since stood still on the ground.
     flown: bool,
     down_for: u32,
-    blip: u32,
+    /// Was the pilot's arm switch on at the last step, and the steps left
+    /// for which PX4's kill switch is held.
+    was_armed: bool,
+    kill: u32,
 }
 
-/// PX4 as it comes disarms two seconds after a landing. We have that off, so
-/// that a pilot resting on the ground is not disarmed under their thumbs:
-/// but a mission that has landed then stands armed, its controller winding
-/// itself up against the ground until it drags the craft away. So with the
-/// pilot only watching we do it: after this many steps at rest on the ground
-/// the arm switch, which is low, goes high for a moment and low again, and
-/// low is disarmed.
+/// Stopping PX4's motors for certain. Its arm switch going low only asks: in
+/// a mission PX4 refuses until it has found for itself that it has landed
+/// ("Disarming denied: not landed"), and standing armed on the ground it
+/// winds itself up, goes to a failsafe and drags the craft away. Its kill
+/// switch (channel 7) stops the motors whatever it thinks, and held for five
+/// seconds disarms. It is held for `KILL_STEPS`:
+/// - when the pilot's arm switch goes off, as on every other controller
+///   here, in any mode and in the air too;
+/// - with the pilot only watching, `DISARM_LANDED_AFTER` steps after the
+///   craft has come to rest on the ground from a flight: PX4 as it comes
+///   disarms two seconds after a landing, which we have off so that a pilot
+///   resting on the ground is not disarmed under their thumbs.
 const DISARM_LANDED_AFTER: u32 = 2000;
-const BLIP_STEPS: u32 = 300;
+const KILL_STEPS: u32 = 7000;
 
 /// PX4 reads its inertial sensors 250 times a second and takes each reading
 /// to stand for the whole 4 ms since the last; we step, and send, 1000 times
@@ -321,7 +331,8 @@ impl Px4Sitl {
             recent: [(Vec3::ZERO, Vec3::ZERO); IMU_SPAN],
             flown: false,
             down_for: 0,
-            blip: 0,
+            was_armed: false,
+            kill: 0,
         })
     }
 
@@ -476,8 +487,8 @@ impl Px4Sitl {
             let mut p = Vec::with_capacity(42);
             p.extend_from_slice(&((time_us / 1000) as u32).to_le_bytes());
             let mut channels = rc_channels(input);
-            if self.blip > BLIP_STEPS / 2 {
-                channels[4] = 2000;
+            if self.kill > 0 {
+                channels[6] = 2000;
             }
             for i in 0..18 {
                 let value = channels.get(i).copied().unwrap_or(u16::MAX);
@@ -508,22 +519,22 @@ impl FlightController for Px4Sitl {
             }
         }
         self.send_sensors(input);
-        self.blip = self.blip.saturating_sub(1);
-        let watched = input.controls.mode == polot_core::FlightMode::ViewOnly && !input.controls.armed;
+        self.kill = self.kill.saturating_sub(1);
+        let armed = input.controls.armed;
+        if self.was_armed && !armed {
+            self.kill = KILL_STEPS;
+        }
+        self.was_armed = armed;
+        let watched = input.controls.mode == polot_core::FlightMode::ViewOnly;
         let turning = self.motors.iter().any(|m| *m > 0.0);
         if !watched {
             (self.flown, self.down_for) = (false, 0);
         } else if !input.on_ground {
             (self.flown, self.down_for) = (true, 0);
-        } else if self.flown && !turning {
-            (self.flown, self.down_for) = (false, 0);
-        } else if self.flown && input.state.velocity.length() < 0.1 {
+        } else if self.flown && turning && self.kill == 0 && input.state.velocity.length() < 0.1 {
             self.down_for += 1;
             if self.down_for >= DISARM_LANDED_AFTER {
-                // And again after as long, for as long as the motors turn:
-                // PX4 refuses until it has found for itself that it has
-                // landed, which can take it some seconds more.
-                (self.down_for, self.blip) = (0, BLIP_STEPS);
+                (self.flown, self.down_for, self.kill) = (false, 0, KILL_STEPS);
             }
         } else {
             self.down_for = 0;

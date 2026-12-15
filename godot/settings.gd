@@ -47,6 +47,16 @@ static func px4_dir() -> String:
 	return named if not named.is_empty() else firmware_dir().path_join("../px4/build/px4_sitl_default").simplify_path()
 
 
+## Whether the flight controller `id` flies the airframe `drone` (a key of
+## `DRONES`). Betaflight, with its stock tune, flies the two small quads
+## only (`Drone.use_betaflight` says so too, and falls back to the built-in
+## controller).
+static func controller_flies(id: String, drone_id: String) -> bool:
+	if id == "betaflight" or id == "betaflight-sitl":
+		return drone_id == "racer" or drone_id == "whoop"
+	return true
+
+
 ## Whether the flight controller `id` (one of `CONTROLLERS`) can be flown
 ## with here: the built-in one always, a firmware if it has been built.
 static func controller_available(id: String) -> bool:

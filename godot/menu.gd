@@ -246,16 +246,12 @@ func _ready() -> void:
 	_controller = OptionButton.new()
 	for id in Settings.CONTROLLERS:
 		_controller.add_item(Settings.CONTROLLER_NAMES[id])
-	# A firmware that has not been built here is shown, but cannot be chosen.
-	for k in Settings.CONTROLLERS.size():
-		if not Settings.controller_available(Settings.CONTROLLERS[k]):
-			_controller.set_item_disabled(k, true)
-			_controller.set_item_text(k, Settings.CONTROLLER_NAMES[Settings.CONTROLLERS[k]] + "  (not installed)")
 	if not Settings.controller_available(Settings.controller):
 		Settings.controller = "builtin"
 	_controller.select(maxi(Settings.CONTROLLERS.find(Settings.controller), 0))
 	right.add_child(_controller)
 	_controller.item_selected.connect(func(_i: int) -> void: _show_curves_button())
+	_drone.item_selected.connect(func(_i: int) -> void: _suit_controllers())
 	_curves_button = Button.new()
 	_curves_button.pressed.connect(_open_curves)
 	right.add_child(_curves_button)
@@ -400,6 +396,7 @@ func _fix_for(school: int) -> void:
 	if school >= 0 and not scripted and _drone.selected == plane:
 		_own["drone"] = plane
 		_drone.select(Settings.DRONES.keys().find("racer"))
+	_suit_controllers()
 	if scripted and not _own.has("wind"):
 		_own["wind"] = _wind.value
 		_wind.value = 0.0
@@ -425,6 +422,27 @@ func _fix_for(school: int) -> void:
 
 ## Shut `button` on its item `forced`, or with -1 open it again on what the
 ## pilot had chosen.
+## A flight controller that has not been built here, or that does not fly
+## the drone chosen, is shown but cannot be chosen; if it was the one
+## chosen, the built-in one is.
+func _suit_controllers() -> void:
+	var drone_id: String = Settings.DRONES.keys()[_drone.selected]
+	for k in Settings.CONTROLLERS.size():
+		var id: String = Settings.CONTROLLERS[k]
+		var why := ""
+		if not Settings.controller_available(id):
+			why = "  (not installed)"
+		elif not Settings.controller_flies(id, drone_id):
+			why = "  (not for this drone)"
+		_controller.set_item_disabled(k, why != "")
+		_controller.set_item_text(k, Settings.CONTROLLER_NAMES[id] + why)
+	if _controller.is_item_disabled(_controller.selected):
+		_controller.select(Settings.CONTROLLERS.find("builtin"))
+		_own.erase("controller")
+		if _curves_button:
+			_show_curves_button()
+
+
 func _fix(button: OptionButton, key: String, forced: int) -> void:
 	if forced >= 0:
 		if not _own.has(key):
