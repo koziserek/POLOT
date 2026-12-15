@@ -675,6 +675,25 @@ you fly Betaflight's defaults.
 
 Betaflight needs about six seconds after starting before it will arm.
 
+### Rotorflight (build only, not yet flyable)
+
+[Rotorflight](https://github.com/rotorflight/rotorflight-firmware), the
+Betaflight fork for RC helicopters, builds as a SITL too, but POLOT cannot fly
+it yet: that waits for the helicopter flight model.
+
+```sh
+scripts/build-rotorflight.sh    # -> third_party/rotorflight/build/rotorflight_SITL.elf
+```
+
+It is pinned to a master commit (4.7.0-dev), not a release: the SITL target
+does not build in 4.6.0 and was only brought back to life upstream after it.
+The SITL takes sensor data on UDP 9003 as Betaflight's does, but in its own
+layout (no RC packet: sticks come as `MSP_SET_RAW_RC` on its MSP port), and
+answers on UDP 9002 with 4 motors (0..1), 8 servos (µs) and the 5 stabilized
+mixer inputs. `scripts/rotorflight-defaults.cli` holds the settings POLOT
+will apply: arming on AUX1, 120° swash on S1-S3, tail servo on S4, main
+motor on M1 and the electric governor.
+
 ### ArduPilot and PX4
 
 Each needs its own one-off build, which downloads about 1 GB and takes some
