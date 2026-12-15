@@ -4,6 +4,7 @@ use crate::control::{Controls, FlightMode};
 use crate::dynamics::{State, Surroundings};
 use crate::fc::{BuiltinFc, FcInput, FlightController, Outputs};
 use crate::rangefinder::Rangefinder;
+use crate::gps::Gps;
 use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 use crate::sensors::{Disturbances, SensorNoise};
 use crate::world::{Hit, World};
@@ -20,6 +21,9 @@ pub struct Sim {
     /// Steady wind, world frame, m/s.
     pub wind: Vec3,
     pub sensor_noise: SensorNoise,
+    /// The GPS receiver, for flight controllers that navigate by it: ideal
+    /// unless replaced.
+    pub gps: Gps,
     /// ESC signals from the most recent step, 0..1.
     pub motor_commands: PerRotor,
     /// Control surface positions from the most recent step, -1..1.
@@ -152,6 +156,7 @@ impl Sim {
             world: Arc::new(World::flat_ground()),
             wind: Vec3::ZERO,
             sensor_noise: SensorNoise::default(),
+            gps: Gps::default(),
             motor_commands: [0.0; MAX_ROTORS],
             surface_commands: [0.0; MAX_SURFACES],
             on_ground: false,
@@ -181,6 +186,7 @@ impl Sim {
         self.fc.reset();
         self.rangefinder.reset();
         self.disturbances = Self::disturbances_for(&self.params);
+        self.gps.reset();
         self.launching = None;
         self.motor_commands = [0.0; MAX_ROTORS];
         self.surface_commands = [0.0; MAX_SURFACES];
@@ -232,6 +238,7 @@ impl Sim {
             .sample(&self.state, &self.sensor_noise, dt);
         let range = self.rangefinder.step(&self.world, self.state.position, self.state.rotation, dt);
         let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
+        let gps = self.gps.update(&self.state, &self.world, self.time);
         let turtle = self.turtle && !self.params.is_plane();
         // In turtle mode the flight controller sees a disarmed craft and
         // keeps out of it.
@@ -246,6 +253,7 @@ impl Sim {
             dt,
             level: self.tutor & Self::TUTOR_LEVEL != 0,
             range,
+            gps,
         });
 
         if turtle {

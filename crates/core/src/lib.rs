@@ -8,6 +8,7 @@ pub mod airframe;
 pub mod control;
 pub mod dynamics;
 pub mod fc;
+pub mod gps;
 pub mod params;
 pub mod racing_line;
 pub mod rangefinder;
@@ -19,6 +20,7 @@ pub use airframe::{Airframe, Layout};
 pub use control::{AxisGains, AxisRate, Controls, FlightMode, RateController, Rates};
 pub use dynamics::{State, Surroundings};
 pub use fc::{BuiltinFc, FcInput, FcLinkStats, FlightController, Outputs};
+pub use gps::{Gps, GpsFix, GpsMode, GpsReading};
 pub use params::{
     DroneParams, MotorMount, Panel, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS,
     MAX_SURFACES, RUDDER,

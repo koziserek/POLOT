@@ -3,6 +3,7 @@
 use crate::control::{mix, Controls, FlightMode, RateController, Rates};
 use crate::dynamics::State;
 use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER};
+use crate::gps::GpsReading;
 use crate::sensors::Reading;
 
 /// Everything a flight controller gets to see on one step.
@@ -27,6 +28,9 @@ pub struct FcInput<'a> {
     /// A fresh reading of the downward rangefinder, on the steps it makes
     /// one (100 times a second); `None` in between.
     pub range: Option<crate::rangefinder::Range>,
+    /// What the GPS receiver reports (see `Sim::gps`), for the flight
+    /// controllers that navigate by it.
+    pub gps: GpsReading,
 }
 
 /// In horizon mode, how far out the roll or pitch stick is when levelling

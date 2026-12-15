@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FlightController, Outputs, PerRotor, Range, Surfaces, AILERON,
+    DroneParams, FcInput, FcLinkStats, FlightController, GpsReading, Outputs, PerRotor, Range, Surfaces, AILERON,
     ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
@@ -455,7 +455,7 @@ impl Px4Sitl {
     fn send_sensors(&mut self, input: &FcInput) {
         let s = input.state;
         let time_us = (self.time * 1e6) as u64;
-        let (latitude, longitude, altitude) = geodetic(s.position);
+        let altitude = geodetic(s.position).2;
 
         let slow = self.steps.is_multiple_of(SLOW_SENSORS_EVERY);
         let mut p = Vec::with_capacity(65);
@@ -502,28 +502,11 @@ impl Px4Sitl {
             self.send(DISTANCE_SENSOR, 85, &distance_sensor(time_us, range));
         }
 
-        if self.steps.is_multiple_of(GPS_EVERY) {
-            let v = ned(s.velocity);
-            let cm = |x: f32| (x * 100.0).round().clamp(-32000.0, 32000.0) as i16;
-            let ground = (v[0] * v[0] + v[1] * v[1]).sqrt();
-            let course = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0);
-            let mut p = Vec::with_capacity(39);
-            p.extend_from_slice(&time_us.to_le_bytes());
-            p.extend_from_slice(&((latitude * 1e7).round() as i32).to_le_bytes());
-            p.extend_from_slice(&((longitude * 1e7).round() as i32).to_le_bytes());
-            p.extend_from_slice(&((altitude * 1e3).round() as i32).to_le_bytes());
-            // Accuracy across and up, cm.
-            p.extend_from_slice(&30u16.to_le_bytes());
-            p.extend_from_slice(&40u16.to_le_bytes());
-            p.extend_from_slice(&((ground * 100.0).round().min(65000.0) as u16).to_le_bytes());
-            for value in v {
-                p.extend_from_slice(&cm(value).to_le_bytes());
-            }
-            p.extend_from_slice(&((course * 100.0).round() as u16).to_le_bytes());
-            // A 3D fix on 12 satellites.
-            p.extend_from_slice(&[3, 12, 0]);
-            p.extend_from_slice(&0u16.to_le_bytes());
-            self.send(HIL_GPS, 124, &p);
+        // The GPS: the ideal one at our own rate, the realistic one as its
+        // fixes arrive (see `polot_core::gps`), a lost fix said as none.
+        let gps = input.gps;
+        if if gps.realistic { gps.fresh } else { self.steps.is_multiple_of(GPS_EVERY) } {
+            self.send(HIL_GPS, 124, &hil_gps(time_us, &gps));
         }
 
         if self.steps.is_multiple_of(RC_EVERY) {
@@ -648,6 +631,33 @@ fn distance_sensor(time_us: u64, range: Range) -> Vec<u8> {
     p
 }
 
+/// A `HIL_GPS` message's payload: what the receiver reports at `time_us`.
+fn hil_gps(time_us: u64, gps: &GpsReading) -> Vec<u8> {
+    let (latitude, longitude, altitude) = geodetic(gps.position);
+    let v = ned(gps.velocity);
+    let cm = |x: f32| (x * 100.0).round().clamp(-32000.0, 32000.0) as i16;
+    let ground = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    let course = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0);
+    let mut p = Vec::with_capacity(39);
+    p.extend_from_slice(&time_us.to_le_bytes());
+    p.extend_from_slice(&((latitude * 1e7).round() as i32).to_le_bytes());
+    p.extend_from_slice(&((longitude * 1e7).round() as i32).to_le_bytes());
+    p.extend_from_slice(&((altitude * 1e3).round() as i32).to_le_bytes());
+    // Accuracy across and up, cm.
+    let accuracy = |m: f32| (m * 100.0).round().clamp(0.0, 9999.0) as u16;
+    p.extend_from_slice(&accuracy(gps.eph).to_le_bytes());
+    p.extend_from_slice(&accuracy(gps.epv).to_le_bytes());
+    p.extend_from_slice(&((ground * 100.0).round().min(65000.0) as u16).to_le_bytes());
+    for value in v {
+        p.extend_from_slice(&cm(value).to_le_bytes());
+    }
+    p.extend_from_slice(&((course * 100.0).round() as u16).to_le_bytes());
+    // The fix (3D, 2D or none) and the satellites it is on.
+    p.extend_from_slice(&[gps.fix.number(), gps.satellites, 0]);
+    p.extend_from_slice(&0u16.to_le_bytes());
+    p
+}
+
 /// RC channels in microseconds: roll, pitch, throttle, yaw, the arm switch,
 /// and a mode switch left in the middle.
 fn rc_channels(input: &FcInput) -> [u16; 8] {
@@ -671,7 +681,7 @@ fn rc_channels(input: &FcInput) -> [u16; 8] {
 }
 
 /// MAVLink's checksum (CRC-16/MCRF4XX), carried on from `crc`.
-fn checksum(data: &[u8], mut crc: u16) -> u16 {
+pub(crate) fn checksum(data: &[u8], mut crc: u16) -> u16 {
     for &byte in data {
         let mut tmp = byte ^ (crc & 0xFF) as u8;
         tmp ^= tmp << 4;
@@ -694,7 +704,7 @@ fn frame(sequence: u8, id: u32, extra: u8, payload: &[u8]) -> Vec<u8> {
 /// The next whole MAVLink frame (of either version) in `data` from `at`:
 /// its message, its payload, and where the one after it starts. `None` when
 /// what is left is not a whole frame yet.
-fn next_frame(data: &[u8], mut at: usize) -> Option<(u32, &[u8], usize)> {
+pub(crate) fn next_frame(data: &[u8], mut at: usize) -> Option<(u32, &[u8], usize)> {
     loop {
         // Anything that is not the start of a frame is skipped.
         while at < data.len() && data[at] != 0xFD && data[at] != 0xFE {
@@ -738,6 +748,48 @@ mod tests {
         assert_eq!(next, stream.len());
         // Half a frame is left for later.
         assert!(next_frame(&stream[..stream.len() - 3], 0).is_none());
+    }
+
+    /// The ideal GPS is sent exactly as it was before there was a choice:
+    /// the payload built here as it then was.
+    #[test]
+    fn the_ideal_gps_is_sent_as_it_always_was() {
+        let state = polot_core::State {
+            position: Vec3::new(12.5, 31.25, -250.75),
+            velocity: Vec3::new(-3.5, 1.25, 7.0),
+            ..polot_core::State::default()
+        };
+        let time_us = 123_456_789u64;
+        let (latitude, longitude, altitude) = geodetic(state.position);
+        let v = ned(state.velocity);
+        let cm = |x: f32| (x * 100.0).round().clamp(-32000.0, 32000.0) as i16;
+        let ground = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        let course = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0);
+        let mut p = Vec::with_capacity(39);
+        p.extend_from_slice(&time_us.to_le_bytes());
+        p.extend_from_slice(&((latitude * 1e7).round() as i32).to_le_bytes());
+        p.extend_from_slice(&((longitude * 1e7).round() as i32).to_le_bytes());
+        p.extend_from_slice(&((altitude * 1e3).round() as i32).to_le_bytes());
+        p.extend_from_slice(&30u16.to_le_bytes());
+        p.extend_from_slice(&40u16.to_le_bytes());
+        p.extend_from_slice(&((ground * 100.0).round().min(65000.0) as u16).to_le_bytes());
+        for value in v {
+            p.extend_from_slice(&cm(value).to_le_bytes());
+        }
+        p.extend_from_slice(&((course * 100.0).round() as u16).to_le_bytes());
+        p.extend_from_slice(&[3, 12, 0]);
+        p.extend_from_slice(&0u16.to_le_bytes());
+        assert_eq!(hil_gps(time_us, &GpsReading::ideal(&state)), p);
+    }
+
+    #[test]
+    fn a_lost_fix_is_sent_as_none() {
+        let lost = GpsReading { eph: 99.99, epv: 99.99, satellites: 2, realistic: true, ..GpsReading::default() };
+        let p = hil_gps(0, &lost);
+        // Fix type, satellites; accuracy across and up, cm.
+        assert_eq!(&p[34..36], &[0, 2]);
+        assert_eq!(u16::from_le_bytes([p[20], p[21]]), 9999);
+        assert_eq!(u16::from_le_bytes([p[22], p[23]]), 9999);
     }
 
     #[test]

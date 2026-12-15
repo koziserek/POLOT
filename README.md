@@ -739,6 +739,70 @@ on every start (`settings_for` in `crates/runtime/src/px4.rs`).
 - A reset carries the quad back to the start with the firmware still running;
   its position estimate takes a moment to catch up, which acro does not use.
 
+### GPS: ideal or realistic
+
+The GPS the firmware gets is a choice on the start screen (under the flight
+controller), or `--gps=ideal` / `--gps=realistic` on the command line, and
+is kept with the other settings.
+
+- **Ideal** (the default) is the true position and velocity ten times a
+  second, a 3D fix on 12 satellites said to be good to 30 cm. It is what
+  POLOT always gave; a mission flown with it tracks better than any real
+  craft would.
+- **Realistic** is a receiver of the u-blox M8/M9/M10 kind drones carry
+  (`crates/core/src/gps.rs`, which gives its sources): in open sky its
+  position wanders slowly by about 1.4 m (CEP, 50 %) across and 2 m up,
+  its velocity is off by 5 cm/s, and each fix arrives 120 ms late, ten a
+  second. It sees 18 satellites spread over the sky, and a ray is cast to
+  each of them through the map's solids: under a roof, in a tunnel or
+  between tall walls it loses them, its accuracy worsens with the geometry
+  of those left (the dilution of precision), with fewer than four or five
+  the fix drops to 2D and then to none, and out in the open again it uses
+  a satellite after a second and has its fix back a second after that, at
+  first three times less accurate. Near walls an extra multipath error of
+  up to 3 m comes and goes. The fix, the satellites and the accuracy it
+  reports go with what it is doing; the flight readout (U) shows them. The
+  same flight gives the same errors every time.
+
+PX4 gets all of it in its `HIL_GPS`, a lost fix as fix type 0. Flown at
+4 m/s under a roof 10 m up (the test below), the fix went 4 m in, PX4's
+estimator flew on its inertial sensors for 5 s and then had no position
+across; out again, the fix was back 2 s later and PX4's position 2 s
+after that.
+
+ArduPilot makes its GPS itself from the position it is sent, and its JSON
+interface has no field for a fix or satellites. It gets:
+
+- the wander, the multipath and the worse accuracy across, added to the
+  position it is sent (not up: its barometer reads the same height);
+- the fix lost under cover (a 2D fix counts as none: its simulated
+  receiver has only a fix or none), the satellites and the accuracy, as its
+  `SIM_GPS1_ENABLE`, `SIM_GPS1_NUMSATS` and `SIM_GPS1_ACC` set while it
+  flies, over a MAVLink link of POLOT's own (its SERIAL2, UDP 14562): its
+  simulated u-blox then says "no fix" as a real one would;
+- velocity noise (`SIM_GPS1_VERR`) and a slow height error, which is
+  ArduPilot's own: a sine wave of 2 m every 12.6 s (`SIM_GPS1_NOISE`),
+  not the receiver's wander. Its own latency (100 ms) and rate (5 Hz)
+  stay.
+
+Under the same roof ArduPilot said "no fix" half a second after the fix
+went, its EKF lost its position 7 s later, and found it again 16 s after
+the fix came back. (Its simulated receiver reports a fix as RTK fixed,
+type 6.)
+
+With the realistic GPS the Citadel's mission is no longer flyable as
+planned, which is what a real craft would find. The hexacopter took off in
+the court before the barbican on 15 satellites, flew at 1.7 m instead of
+the 4 m planned (PX4 takes its height from the GPS) and 1.2 m to the side
+on average (2 m at most; 0.01 m with
+the ideal GPS), lost its fix 33 m from the start in the barbican's
+tunnel and was landed there by PX4. Started in the street behind the main
+gate it saw 7 satellites, an accuracy of 5.8 m, and PX4 would not arm (it
+wants 3 m).
+
+ArduPilot keeps a parameter it is sent; a flight with the ideal GPS after a
+realistic one sets these back to ArduPilot's own values.
+
 ## Layout
 
 | Path | What |
@@ -1162,6 +1226,7 @@ cargo test -p polot-runtime -- --ignored           # everything below
 cargo test -p polot-runtime --test virtual_pad -- --ignored   # stick input, needs /dev/uinput
 cargo test -p polot-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
 cargo test -p polot-runtime --test autopilots -- --ignored --test-threads=1   # every airframe on ArduPilot and PX4; needs scripts/build-ardupilot.sh, build-px4.sh
+cargo test -p polot-runtime --test autopilots -- --ignored --nocapture gps   # PX4 and ArduPilot with the realistic GPS, under a roof
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 ```
 

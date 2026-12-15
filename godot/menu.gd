@@ -58,6 +58,7 @@ var _wind_label: Label
 var _from: OptionButton
 var _drone: OptionButton
 var _controller: OptionButton
+var _gps: OptionButton
 var _tilt: HSlider
 var _tilt_label: Label
 var _curves_button: Button
@@ -118,6 +119,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--fc=") and Settings.CONTROLLERS.has(arg.trim_prefix("--fc=")):
 			Settings.controller = arg.trim_prefix("--fc=")
+		if arg.begins_with("--gps=") and Settings.GPS_KINDS.has(arg.trim_prefix("--gps=")):
+			Settings.gps = arg.trim_prefix("--gps=")
 	_apply_scale()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -267,6 +270,12 @@ func _ready() -> void:
 	_curves_button = Button.new()
 	_curves_button.pressed.connect(_open_curves)
 	right.add_child(_curves_button)
+	right.add_child(_heading("GPS (for PX4 and ArduPilot)"))
+	_gps = OptionButton.new()
+	for id in Settings.GPS_KINDS:
+		_gps.add_item(Settings.GPS_KINDS[id])
+	_gps.select(maxi(Settings.GPS_KINDS.keys().find(Settings.gps), 0))
+	right.add_child(_gps)
 
 	var pad_button := Button.new()
 	pad_button.text = "Controller and its mapping..."
@@ -1011,6 +1020,7 @@ func _start() -> void:
 	Settings.gate_size = Tracks.GATE_SIZES.keys()[_gate_size.selected]
 	Settings.gate_style = Tracks.GATE_STYLES.keys()[_gate_style.selected]
 	Settings.camera_tilt = _tilt.value if _tilt.value >= 0.0 else -1.0
+	Settings.gps = Settings.GPS_KINDS.keys()[_gps.selected]
 	# What is remembered is the pilot's own choice, also where a lesson has
 	# shut it; the flight then takes what is on the screen.
 	Settings.wind_kmh = _own.get("wind", _wind.value)

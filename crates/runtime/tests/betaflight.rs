@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use polot_core::glam::{Quat, Vec3};
-use polot_core::{Airframe, PerRotor, Controls, DroneParams, FcInput, FlightController, Reading, Sim, State};
+use polot_core::{Airframe, PerRotor, Controls, DroneParams, FcInput, FlightController, GpsReading, Reading, Sim, State};
 use polot_runtime::{
     BetaflightConfig, BetaflightInProcess, BetaflightInProcessConfig, BetaflightSitl, InputHub,
     Runtime, Snapshot,
@@ -223,6 +223,7 @@ fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> Pe
         time: 0.0,
         dt: Sim::DT,
         range: None,
+        gps: GpsReading::ideal(state),
     })
     .motors
 }

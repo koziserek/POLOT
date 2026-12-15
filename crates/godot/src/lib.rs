@@ -9,6 +9,7 @@ use polot_core::racing_line::{self, Line, Opening};
 use polot_core::{
     Airframe, AxisRate, BuiltinFc, DroneParams, FlightController, Rates, Sim, World, MAX_ROTORS,
 };
+use polot_core::{Gps, GpsMode};
 use polot_runtime::{
     spawn_device_reader, stick_device_names, ArmControl, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
     BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Sitl, Runtime,
@@ -55,6 +56,8 @@ struct Drone {
     reading_devices: bool,
     manual_clock: bool,
     wind: Vec3,
+    /// Which GPS the flight controller gets.
+    gps: GpsMode,
     /// A racing line being worked out on a thread of its own, and then the
     /// line found.
     racing_line: Option<Arc<Mutex<Option<Line>>>>,
@@ -102,6 +105,7 @@ impl INode3D for Drone {
             reading_devices: false,
             manual_clock: false,
             wind: Vec3::ZERO,
+            gps: GpsMode::Ideal,
             racing_line: None,
             base,
         }
@@ -212,6 +216,7 @@ impl Drone {
             (None, None) => Sim::new(params),
         };
         sim.world = self.world.clone();
+        sim.gps = Gps::new(self.gps);
         let runtime =
             Runtime::start(sim, self.hub.clone(), self.spawn.0 + self.lift(), self.spawn.1);
         runtime.set_paused(self.paused);
@@ -772,6 +777,38 @@ impl Drone {
             expo: v[k + 2].clamp(0.0, 1.0),
         };
         self.rates = Some(Rates { roll: axis(0), pitch: axis(3), yaw: axis(6) });
+    }
+
+    /// Which GPS a flight controller that navigates by it (PX4, ArduPilot)
+    /// gets: "ideal" (the truth, the default) or "realistic" (a u-blox
+    /// class receiver that wanders by a metre or two and loses its fix
+    /// under cover, see `polot_core::gps`). False if there is no such kind.
+    /// Takes effect when the flight controller next starts: call it before
+    /// the drone enters the tree.
+    #[func]
+    fn set_gps(&mut self, kind: GString) -> bool {
+        match GpsMode::from_name(&kind.to_string()) {
+            Some(mode) => {
+                self.gps = mode;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// What the GPS last reported: (fix: 0 none, 2 2D, 3 3D; satellites;
+    /// accuracy across and up, m). The ideal one's is always a 3D fix.
+    #[func]
+    fn get_gps(&self) -> Vector4 {
+        self.last.map_or(Vector4::ZERO, |s| {
+            let g = s.gps;
+            Vector4::new(g.fix.number() as f32, g.satellites as f32, g.eph, g.epv)
+        })
+    }
+
+    #[func]
+    fn is_gps_realistic(&self) -> bool {
+        self.gps == GpsMode::Realistic
     }
 
     #[func]
