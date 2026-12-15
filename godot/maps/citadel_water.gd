@@ -287,7 +287,9 @@ func _finish() -> void:
 	water.set_shader_parameter("shallow", Color(0.20, 0.42, 0.42))
 	water.set_shader_parameter("deep", Color(0.08, 0.22, 0.25))
 	water.set_shader_parameter("flow", Vector2(0.8, 0.0))
-	_add(_water, "Channel_water", water, false, false)
+	var channels := _add(_water, "Channel_water", water, false, false)
+	if channels:
+		channels.add_to_group("water")
 
 	var falls := ShaderMaterial.new()
 	falls.shader = preload("res://maps/shaders/cascade.gdshader")

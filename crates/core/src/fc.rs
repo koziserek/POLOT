@@ -28,6 +28,9 @@ pub struct FcInput<'a> {
     /// A fresh reading of the downward rangefinder, on the steps it makes
     /// one (100 times a second); `None` in between.
     pub range: Option<crate::rangefinder::Range>,
+    /// A fresh reading of the downward optical flow sensor, on the steps
+    /// it makes one (50 times a second); `None` in between.
+    pub flow: Option<crate::optical_flow::FlowReading>,
     /// What the GPS receiver reports (see `Sim::gps`), for the flight
     /// controllers that navigate by it.
     pub gps: GpsReading,
@@ -286,6 +289,7 @@ mod tests {
                 dt: 0.001,
                 level: false,
                 range: None,
+                flow: None,
                 gps: crate::GpsReading::ideal(&state),
             });
             fc.status()

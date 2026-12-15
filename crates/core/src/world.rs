@@ -22,14 +22,52 @@ struct Solid {
     pose: Pose,
     /// World-space bounds for a cheap first rejection; `None` for unbounded shapes.
     bounds: Option<Aabb>,
+    /// How much a camera finds to track on its surface, 0..1 (see
+    /// `World::TEXTURED`).
+    texture: f32,
 }
 
-#[derive(Default)]
+/// What a downward camera sees along a ray: how far, and how much there is
+/// on that surface for it to track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub distance: f32,
+    /// 0..1: `World::TEXTURED`, `PLAIN` or `WATER`, or what the map said.
+    pub texture: f32,
+}
+
 pub struct World {
     solids: Vec<Solid>,
+    /// Surfaces that are seen but not solid: water, which the craft falls
+    /// through to the bed beneath (the maps make it so).
+    water: Vec<Solid>,
+    /// The texture given to what is added next.
+    texture: f32,
+    /// How bright the scene is lit, 0 (dark) to 1 (daylight): set from the
+    /// map's time of day. For the optical flow sensor.
+    pub light: f32,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self { solids: Vec::new(), water: Vec::new(), texture: Self::TEXTURED, light: 1.0 }
+    }
 }
 
 impl World {
+    /// Surface textures, as an optical flow sensor finds them: ground,
+    /// grass, stone, anything with a pattern (the default)...
+    pub const TEXTURED: f32 = 1.0;
+    /// ...a plain painted floor or a smooth wall, little to track...
+    pub const PLAIN: f32 = 0.2;
+    /// ...and water, glossy and moving, nearly nothing.
+    pub const WATER: f32 = 0.08;
+
+    /// The texture of what is added from now on (0..1, see `TEXTURED`).
+    pub fn set_texture(&mut self, texture: f32) {
+        self.texture = texture.clamp(0.0, 1.0);
+    }
+
     /// Nothing but level ground at y = 0.
     pub fn flat_ground() -> Self {
         let mut world = Self::default();
@@ -43,7 +81,39 @@ impl World {
             shape: Box::new(HalfSpace::new(Vec3::Y)),
             pose: Pose::from_translation(Vec3::new(0.0, height, 0.0)),
             bounds: None,
+            texture: self.texture,
         });
+    }
+
+    /// Endless still water at the given height: seen, not solid.
+    pub fn add_water_level(&mut self, height: f32) {
+        self.water.push(Solid {
+            shape: Box::new(HalfSpace::new(Vec3::Y)),
+            pose: Pose::from_translation(Vec3::new(0.0, height, 0.0)),
+            bounds: None,
+            texture: Self::WATER,
+        });
+    }
+
+    /// A water surface as triangles in world coordinates (three vertices
+    /// each): seen, not solid. False for degenerate input.
+    pub fn add_water_triangles(&mut self, vertices: Vec<Vec3>) -> bool {
+        let Some(mesh) = Self::mesh(vertices) else {
+            return false;
+        };
+        let bounds = Some(mesh.compute_aabb(&Pose::IDENTITY));
+        self.water.push(Solid { shape: Box::new(mesh), pose: Pose::IDENTITY, bounds, texture: Self::WATER });
+        true
+    }
+
+    fn mesh(vertices: Vec<Vec3>) -> Option<TriMesh> {
+        let indices: Vec<[u32; 3]> = (0..vertices.len() as u32 / 3)
+            .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+            .collect();
+        if indices.is_empty() {
+            return None;
+        }
+        TriMesh::new(vertices, indices).ok()
     }
 
     /// A solid box with the given full `size`, centred on `center`.
@@ -57,18 +127,12 @@ impl World {
     /// A triangle mesh in world coordinates: every three vertices are one
     /// triangle. Degenerate input is ignored and reported as `false`.
     pub fn add_triangles(&mut self, vertices: Vec<Vec3>) -> bool {
-        let indices: Vec<[u32; 3]> = (0..vertices.len() as u32 / 3)
-            .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
-            .collect();
-        if indices.is_empty() {
-            return false;
-        }
-        match TriMesh::new(vertices, indices) {
-            Ok(mesh) => {
+        match Self::mesh(vertices) {
+            Some(mesh) => {
                 self.add_bounded(Box::new(mesh), Pose::IDENTITY);
                 true
             }
-            Err(_) => false,
+            None => false,
         }
     }
 
@@ -78,6 +142,7 @@ impl World {
             shape,
             pose,
             bounds,
+            texture: self.texture,
         });
     }
 
@@ -109,18 +174,33 @@ impl World {
     /// nearest surface, if there is one within `reach`. From inside a solid
     /// it is 0.
     pub fn ray_distance(&self, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
-        use parry3d::query::RayCast;
+        Self::nearest(&self.solids, origin, direction, reach).map(|(d, _)| d)
+    }
+
+    /// What a camera at `origin` looking along the unit vector `direction`
+    /// sees within `reach`: the nearest surface, solid or water, and its
+    /// texture.
+    pub fn look(&self, origin: Vec3, direction: Vec3, reach: f32) -> Option<Seen> {
+        let solid = Self::nearest(&self.solids, origin, direction, reach);
+        let reach = solid.map_or(reach, |(d, _)| d);
+        let (distance, texture) = Self::nearest(&self.water, origin, direction, reach).or(solid)?;
+        Some(Seen { distance, texture })
+    }
+
+    fn nearest(solids: &[Solid], origin: Vec3, direction: Vec3, reach: f32) -> Option<(f32, f32)> {
         let ray = Ray::new(origin, direction);
-        let mut nearest: Option<f32> = None;
-        for solid in &self.solids {
-            let reach = nearest.unwrap_or(reach);
+        let mut nearest: Option<(f32, f32)> = None;
+        for solid in solids {
+            let reach = nearest.map_or(reach, |n| n.0);
             if let Some(b) = &solid.bounds {
                 if !b.intersects_local_ray(&ray, reach) {
                     continue;
                 }
             }
             if let Some(d) = solid.shape.cast_ray(&solid.pose, &ray, reach, true) {
-                nearest = Some(nearest.map_or(d, |n| n.min(d)));
+                if nearest.is_none_or(|n| d < n.0) {
+                    nearest = Some((d, solid.texture));
+                }
             }
         }
         nearest

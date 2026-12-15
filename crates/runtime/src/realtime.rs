@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{Controls, FcLinkStats, FcStatus, GpsReading, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use polot_core::{Controls, FcLinkStats, FcStatus, FlowReading, GpsReading, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
@@ -41,6 +41,8 @@ pub struct Snapshot {
     pub height: f32,
     /// The downward rangefinder's latest reading, noise and all.
     pub range: Range,
+    /// The optical flow sensor's latest reading, if it has made one.
+    pub flow: Option<FlowReading>,
     pub armed: bool,
     /// Frozen by `Runtime::set_paused`: nothing moves until it is released.
     pub paused: bool,
@@ -126,6 +128,7 @@ impl Runtime {
                 on_ground: false,
                 height: HEIGHT_REACH,
                 range: Range::TooFar,
+                flow: None,
                 armed: false,
                 paused: false,
                 manual: false,
@@ -342,6 +345,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             on_ground: sim.on_ground,
             height,
             range: sim.rangefinder.last,
+            flow: sim.flow.last,
             armed,
             paused: false,
             manual,

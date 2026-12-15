@@ -689,7 +689,7 @@ POLOT plays the simulator to them: ArduPilot through its JSON interface
 for outside simulators, PX4 through its MAVLink simulator link. Both take
 their clock from the sim, so they run exactly in step with it. They get a
 gyro, accelerometer, compass, barometer and GPS (the map's origin is put near
-Zurich), a rangefinder, and the sticks as an ordinary radio's channels.
+Zurich), a rangefinder, an optical flow sensor, and the sticks as an ordinary radio's channels.
 
 The rangefinder is a lidar looking straight down out of the craft's belly,
 of the TF-Luna or LightWare kind: 0.1 to 40 m, 100 readings a second, 2 cm
@@ -805,6 +805,86 @@ wants 3 m).
 
 ArduPilot keeps a parameter it is sent; a flight with the ideal GPS after a
 realistic one sets these back to ArduPilot's own values.
+
+### Optical flow: holding a place without the GPS
+
+Beside the rangefinder sits an optical flow sensor of the PMW3901 kind (a
+Matek 3901-L0X, or the flow boards PX4 and ArduPilot fly with): a small
+camera looking straight down that reports how far the ground's image has
+moved, as an angle, 50 times a second (`crates/core/src/optical_flow.rs`).
+Nothing is rendered: the flow is the sensor's velocity over the ground
+across its line of sight divided by the distance to the surface along that
+line (a ray cast into the map's solids, slanted when the craft banks), plus
+the craft's own rotation, which a real one sees too and a flight
+controller takes out again with its gyro. With it go the gyro integrated
+over the same interval, the interval, the distance and a quality of 0 to
+255. Its signs are PX4's and ArduPilot's (checked against PX4's EKF2 and
+ArduPilot's own simulated sensor): moving forward reads as positive flow
+about the right axis, moving right as negative flow about the forward axis.
+
+Its limits, from data sheets and the two firmwares' documentation:
+
+- 0.08 m to 10 m; full quality to 3 m, falling to a quarter at 10 m, none
+  beyond or nearer;
+- at most 7 rad/s of flow: faster, it saturates and says quality 0;
+- 0.05 rad/s of noise at full quality, more as the quality falls, the same
+  every run;
+- what it looks at: the map says which surfaces are water (a mesh in the
+  group `water`, or the metadata `water_level` on a node: the islands' sea,
+  the valley's lake, the citadel's channels; seen, though not solid) and
+  which are plain (metadata `surface` = `plain`; none yet), and everything
+  else counts as textured. Water gives it a tenth of full quality at best,
+  a plain floor a fifth;
+- light: how bright the scene is, from the time of day (the sun's height
+  and strength, `Daylight.light_level`): full by day and at golden hour,
+  a fifth at dusk, none in the dark. Shade under a roof or in a tunnel is
+  not counted.
+
+Below a tenth of full quality it finds nothing to track and reports no
+motion at all, as a real one does over still water or a blank floor: a
+flight controller has to ignore such readings by their quality. The flight
+readout (U) shows its quality and the flow it sees, under the rangefinder.
+
+**PX4** gets it in every setup as `HIL_OPTICAL_FLOW`, at the
+rangefinder's place (`EKF2_OF_POS_Z`) and with no added delay
+(`EKF2_OF_DELAY` 0: it is integrated up to the moment it is sent). The
+FPV setup does not fuse it (`EKF2_OF_CTRL` 0, though PX4's own default is
+to): its hold goes by the GPS alone, as before. The autonomy setup fuses it,
+with the sensor's limits (`AUTONOMY_FLOW_PARAMS` in `crates/runtime/src/px4.rs`:
+`EKF2_OF_CTRL` 1, `EKF2_OF_QMIN` 40 so that water and darkness are not
+taken, `SENS_FLOW_MINHGT` 0.08, `SENS_FLOW_MAXHGT` 8, `SENS_FLOW_MAXR` 7).
+The GPS stays on beside it (`EKF2_GPS_CTRL` as PX4 has it). Where the GPS
+fix goes, EKF2 goes on with the flow and the rangefinder: its velocity
+stays known and its position across drifts only slowly (it still calls
+it a position, `ESTIMATOR_STATUS` says so), so position mode
+(and offboard position and velocity) keeps holding; with only the flow to
+go on PX4 keeps under 8 m over the ground. Without the flow, EKF2 flies on
+its inertial sensors for 5 s, then has no position, and PX4 drops from
+position mode to altitude mode: the sticks then set the attitude, and the
+craft goes where the wind takes it.
+
+The test `px4_holds_its_place_on_optical_flow_without_gps` flies the
+hexacopter in the autonomy setup with the realistic GPS, in a wind of 2 m/s,
+4 m up in position mode, north under a roof 10 m up to 30 m past its
+edge, where the fix has gone, and lets go of the sticks for 30 s. With the
+flow it stayed in position mode, its estimate kept a position all along,
+and it was never more than 0.35 m from where it stopped (0.19 m at the
+end). With `EKF2_OF_CTRL=0` PX4 was already in altitude mode before it got
+there, and the craft drifted with the wind, 10 m in 5 s, out from under the
+roof 40 m later, where the fix came back and PX4 took position mode again.
+
+**ArduPilot**'s JSON interface has no field for a flow sensor, and its own
+simulated one (`SIM_FLOW_*`) works from ArduPilot's idea of flat ground
+under it, knowing nothing of the map. So POLOT sends the sensor as a MAVLink
+flow sensor would, `OPTICAL_FLOW` messages (rates, quality, distance) over
+the link it already keeps to ArduPilot's SERIAL2 for the GPS, and sets
+`FLOW_TYPE 5` and `FLOW_POS_Z` in `polot.parm` (added to an older one on
+the next start). ArduPilot reads it, logs it and passes it on to a ground
+station (the rangefinder test checks it reports our quality), and its
+FLOWHOLD mode flies by it; its EKF3 still navigates by the GPS. To have it
+use the flow too, set `EK3_SRC2_VELXY 5` (and `EK3_SRC2_POSXY 0`) and either
+`EK3_SRC_OPTIONS 1` to fuse both sets' velocities at once, or a switch to
+change source set (`RCx_OPTION 90`). Not flown that way yet.
 
 ### Armed, as the firmware has it
 
@@ -1414,6 +1494,7 @@ cargo test -p polot-runtime --test virtual_pad -- --ignored   # stick input, nee
 cargo test -p polot-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
 cargo test -p polot-runtime --test autopilots -- --ignored --test-threads=1   # every airframe on ArduPilot and PX4; needs scripts/build-ardupilot.sh, build-px4.sh
 cargo test -p polot-runtime --test autopilots -- --ignored --nocapture gps   # PX4 and ArduPilot with the realistic GPS, under a roof
+cargo test --release -p polot-runtime --test autopilots -- --ignored --nocapture optical_flow   # PX4 holding its place under a roof on optical flow, and without
 cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocapture --test-threads=1   # PX4's autonomy setup flown by an offboard program
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 ```

@@ -44,6 +44,20 @@ static func cloud_shadows(map: Node, time: String) -> float:
 	return own.get(time, CLOUD_SHADOWS.get(time, 0.4))
 
 
+## How brightly `map` is lit, 0 (dark) to 1 (daylight), as an optical flow
+## sensor finds it: from its sun's height and strength, after `apply`. A
+## map says otherwise in its metadata `light_level`; one without a sun is
+## taken as lit.
+static func light_level(map: Node) -> float:
+	if map.has_meta("light_level"):
+		return map.get_meta("light_level")
+	var sun := map.find_child("Sun", true, false) as DirectionalLight3D
+	if sun == null:
+		return 1.0
+	var height := maxf(sun.global_basis.z.y, 0.0)
+	return clampf(0.1 + 1.5 * sun.light_energy * height, 0.0, 1.0)
+
+
 ## Set `map` to the time of day `time` (a key of `NAMES`).
 static func apply(map: Node, time: String) -> void:
 	if not LOOKS.has(time):

@@ -2,7 +2,8 @@
 
 Written 2026-12-13 and last brought up to date on 2026-12-16, for release
 0.3 (autonomy: the PX4 autonomy setup, a rangefinder, a realistic GPS, the
-firmware's own arm state, video to QGroundControl). The README describes how things work;
+firmware's own arm state, video to QGroundControl), and since for optical
+flow. The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 
@@ -17,7 +18,8 @@ cisterns and sewers cut in the rock, smithies, bridges, villages. Sticks
 come from a radio by cable or through a flight controller's receiver.
 For autonomy work PX4 has a setup of its own with stock modes and
 failsafes, an offboard link tested by a program, a downward rangefinder, a
-GPS that can lose its fix under cover, and the on-board camera streamed to
+GPS that can lose its fix under cover, an optical flow sensor that holds its
+place without one, and the on-board camera streamed to
 QGroundControl over a simulated digital video link.
 Developed and run on one Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
 multirotors, the plane) has been verified by automated flights, not by a
@@ -193,10 +195,10 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (58 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the video link budget | pass |
-| Runtime units (28, and 1 ignored) | Frames, MAVLink framing and parsing, PX4's setups, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
+| Core (63 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget | pass |
+| Runtime units (31, and 1 ignored) | Frames, MAVLink framing and parsing (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
-| `autopilots` (25) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; the rangefinder and terrain following; the GPS lost under a roof and found again; the firmware's own arm state | pass |
+| `autopilots` (26) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle | pass on a quiet machine |
 
 A firmware flight test arms, climbs, checks each stick turns the aircraft
@@ -352,8 +354,18 @@ wants tangents its mesh has not got. Harmless; not silenced.
 **Autonomy.**
 - With the realistic GPS the Citadel's missions do not fly as planned: the
   fix goes in the barbican's tunnel and PX4 lands there, and in the street
-  behind the main gate PX4 will not arm on 7 satellites. Real, and what the
-  optical flow still to come is meant for.
+  behind the main gate PX4 will not arm on 7 satellites. Real. The optical
+  flow now keeps position mode holding without the GPS (tested under a
+  roof); the mission through the tunnel has not been tried with it.
+- The optical flow sensor is worked out, not rendered: what it looks at
+  counts as textured unless the map marks it as water (the islands' sea,
+  the valley's lake, the citadel's channels) or plain (metadata `surface`,
+  used nowhere yet), and the light is the time of day's, not counting the
+  shade of a roof or a tunnel. No motion blur, no rolling shutter, no
+  delay. The FPV setup sends it to PX4 but does not fuse it.
+- ArduPilot gets the optical flow over MAVLink (`FLOW_TYPE 5`) and reports
+  it, but its EKF3 still navigates by the GPS alone: using the flow needs
+  its source sets set up (see the README), not tried.
 - PX4 1.18 takes no mission waypoint at a height over the terrain; terrain
   following is position and altitude mode only (`MPC_ALT_MODE` 1).
 - ArduPilot 4.7.3's JSON interface reads its rangefinder only when the line
@@ -440,15 +452,14 @@ the firmware paths and build scripts do not fit.
   `controller_flies` in `settings.gd`) if Betaflight should fly it.
 - **Fixed ports, one firmware at a time:** Betaflight UDP 9002 to 9004, TCP
   5761 (configurator) and 5762 (its status); ArduPilot UDP 9202, 14570 (its
-  status) and 14562 (the realistic GPS's parameters); PX4 TCP 4560, UDP 13280
+  status) and 14562 (the realistic GPS's parameters, and the optical flow); PX4 TCP 4560, UDP 13280
   (its status), offboard programs UDP 14540; ground stations UDP 14550;
   video UDP 5600.
 
 ## Open
 
-1. Optical flow for PX4 (a sensor computed from the sim, fused with the
-   rangefinder), so that it holds its place where the realistic GPS fails.
-   Next in line.
+1. Optical flow: fly the Citadel's mission through the barbican's tunnel
+   with it (PX4), and set up ArduPilot's EKF3 to use it.
 1. Fly the new airframes and firmwares by hand and retune.
 2. The freeze: try the stable NVIDIA driver.
 3. Hardware in the loop: put off until SITL was done. Needs a decision on

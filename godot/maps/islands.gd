@@ -589,6 +589,8 @@ func _build_land() -> void:
 	solid.name = "Ground"
 	solid.set_meta("collision_faces", faces)
 	solid.set_meta("ground_plane", AFLOAT)
+	# What the optical flow sensor sees out at sea: the water, not the bed.
+	solid.set_meta("water_level", 0.0)
 	add_child(solid)
 
 

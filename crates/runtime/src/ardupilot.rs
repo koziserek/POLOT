@@ -131,10 +131,21 @@ fn rangefinder_settings(p: &DroneParams) -> String {
     )
 }
 
+/// The optical flow sensor (see `polot_core::OpticalFlow`) beside the
+/// rangefinder, read from the `OPTICAL_FLOW` messages sent over SERIAL2
+/// (`ardupilot_gps`). ArduPilot reads it, logs it and shows it to a ground
+/// station, and its FLOWHOLD mode flies by it; its EKF3 keeps to the GPS
+/// unless told otherwise (`EK3_SRC2_VELXY 5` and a source switch, or
+/// `EK3_SRC_OPTIONS 1` to fuse both: see the README).
+fn flow_settings(p: &DroneParams) -> String {
+    format!("# The downward optical flow sensor, over MAVLink.\nFLOW_TYPE 5\nFLOW_POS_Z {}\n", 0.5 * p.stance())
+}
+
 /// The parameters for a plane: its rates and the speeds it flies at.
 fn plane_settings(p: &DroneParams) -> String {
     let mut s = String::from(PLANE_DEFAULTS);
     s.push_str(&rangefinder_settings(p));
+    s.push_str(&flow_settings(p));
     let mut set = |name: &str, value: f32| {
         let _ = writeln!(s, "{name} {value}");
     };
@@ -186,6 +197,7 @@ pub fn settings_for(p: &DroneParams) -> String {
     let (yaw_p, yaw_i) = RACER_YAW;
     let mut s = String::from(DEFAULTS);
     s.push_str(&rangefinder_settings(p));
+    s.push_str(&flow_settings(p));
     let mut set = |name: &str, value: f32| {
         let _ = writeln!(s, "{name} {value}");
     };
@@ -300,10 +312,14 @@ impl ArduPilotSitl {
                 fs::write(&ours, had.replace(old, new))?;
             }
         }
-        // A file from before the rangefinder: give it one.
+        // A file from before the rangefinder or the flow sensor: give it one.
         let had = fs::read_to_string(&ours)?;
         if !had.contains("RNGFND1_TYPE") {
             fs::write(&ours, had + "\n" + &rangefinder_settings(&config.params))?;
+        }
+        let had = fs::read_to_string(&ours)?;
+        if !had.contains("FLOW_TYPE") {
+            fs::write(&ours, had + "\n" + &flow_settings(&config.params))?;
         }
         let (_, outputs) = frame(config.params.airframe.layout());
 
@@ -462,6 +478,9 @@ impl FlightController for ArduPilotSitl {
         self.send_state(input);
         if let Some(gps) = &mut self.gps {
             gps.step(&input.gps, self.time);
+            if let Some(flow) = &input.flow {
+                gps.send_flow(flow, self.time);
+            }
         }
         self.steps = self.steps.wrapping_add(1);
         if self.steps.is_multiple_of(STATUS_EVERY) {

@@ -314,6 +314,7 @@ func _build_water() -> void:
 	water.position.y = WATER_LEVEL
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	water.add_to_group("no_collision")
+	water.add_to_group("water")
 	add_child(water)
 
 

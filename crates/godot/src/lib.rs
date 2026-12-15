@@ -324,6 +324,42 @@ impl Drone {
             .is_some_and(|w| w.add_triangles(vertices))
     }
 
+    /// What an optical flow camera makes of the surfaces added from now on,
+    /// 0..1: 1 textured (the default), 0.2 plain (a painted floor, a smooth
+    /// wall). See `polot_core::OpticalFlow`.
+    #[func]
+    fn set_surface_texture(&mut self, texture: f32) -> bool {
+        self.building.as_mut().map(|w| w.set_texture(texture)).is_some()
+    }
+
+    /// Water, as triangles like `add_mesh_collider`'s: not solid, but what
+    /// the optical flow sensor sees (and finds next to nothing on).
+    #[func]
+    fn add_water_surface(&mut self, faces: PackedVector3Array, transform: Transform3D) -> bool {
+        let vertices = faces
+            .as_slice()
+            .iter()
+            .map(|&v| {
+                let v = transform * v;
+                Vec3::new(v.x, v.y, v.z)
+            })
+            .collect();
+        self.building.as_mut().is_some_and(|w| w.add_water_triangles(vertices))
+    }
+
+    /// Endless still water at `height`: not solid, seen by the flow sensor.
+    #[func]
+    fn add_water_level(&mut self, height: f32) -> bool {
+        self.building.as_mut().map(|w| w.add_water_level(height)).is_some()
+    }
+
+    /// How brightly the map is lit, 0 (dark) to 1 (daylight), for the
+    /// optical flow sensor; from the time of day.
+    #[func]
+    fn set_light_level(&mut self, light: f32) -> bool {
+        self.building.as_mut().map(|w| w.light = light.clamp(0.0, 1.0)).is_some()
+    }
+
     /// Before the sim starts: is a ball of `radius` at `center` clear of
     /// everything solid added so far? For laying out race tracks.
     #[func]
@@ -1074,6 +1110,17 @@ impl Drone {
             polot_core::Range::TooNear => 0.0,
             polot_core::Range::TooFar => -1.0,
         })
+    }
+
+    /// The optical flow sensor's latest reading: (quality 0..255, flow
+    /// rate in rad/s with the body's rotation in it, as the sensor sees it,
+    /// distance m or -1 when out of its reach, 1 if it has read at all).
+    #[func]
+    fn get_optical_flow(&self) -> Vector4 {
+        match self.last.and_then(|s| s.flow) {
+            Some(f) => Vector4::new(f.quality as f32, f.rate().length(), f.distance.unwrap_or(-1.0), 1.0),
+            None => Vector4::ZERO,
+        }
     }
 
     /// World velocity, m/s.

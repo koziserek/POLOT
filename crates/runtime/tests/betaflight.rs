@@ -223,6 +223,7 @@ fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> Pe
         time: 0.0,
         dt: Sim::DT,
         range: None,
+        flow: None,
         gps: GpsReading::ideal(state),
     })
     .motors

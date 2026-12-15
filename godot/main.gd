@@ -274,6 +274,7 @@ func _ready() -> void:
 	# The drone simulates on its own thread, so it needs its own copy of
 	# everything solid, handed over before it enters the tree.
 	drone = Drone.new()
+	drone.set_light_level(Daylight.light_level(map))
 	_add_colliders(map)
 	var extra := map.find_children("Spawn_*", "Node3D", true, false)
 	extra.sort_custom(func(a: Node, b: Node) -> bool: return String(a.name) < String(b.name))
@@ -1223,6 +1224,12 @@ func _update_hud() -> void:
 	# The downward lidar: 0 too near to measure, -1 nothing within reach.
 	var rng := drone.get_rangefinder()
 	var range_text := "%5.2f m" % rng if rng > 0.0 else ("too near" if rng == 0.0 else "nothing within 40 m")
+	# The optical flow sensor beside it: its quality (0..255) and the flow
+	# it sees, the craft's own turning in it.
+	var flow := drone.get_optical_flow()
+	if flow.w > 0.0:
+		range_text += "\noptical flow quality %3d, %4.2f rad/s" % [roundi(flow.x), flow.y] if flow.x > 0.0 \
+				else "\noptical flow: nothing to track" + ("" if flow.z >= 0.0 else " (out of reach)")
 	# The realistic GPS's fix, satellites and accuracy, for PX4 and ArduPilot.
 	var gps := ""
 	if drone.is_gps_realistic():
@@ -1274,11 +1281,23 @@ func _update_hud() -> void:
 ##   PackedVector3Array, in its own space) uses those instead of its mesh;
 ## - the metadata `ground_plane` adds endless level ground at that height;
 ## - anything in the group "no_collision" is otherwise skipped, children included.
-func _add_colliders(node: Node) -> void:
+## For the optical flow sensor, which finds little to track on water or a
+## plain floor: a mesh in the group "water" is water (seen, not solid, even
+## if "no_collision"), the metadata `water_level` adds endless water at that
+## height, and the metadata `surface` = "plain" marks a node and what is
+## under it as featureless.
+func _add_colliders(node: Node, texture := 1.0) -> void:
 	if node.has_meta("ground_plane"):
 		drone.add_ground_collider(node.get_meta("ground_plane"))
+	if node.has_meta("water_level"):
+		drone.add_water_level(node.get_meta("water_level"))
+	if node.is_in_group("water") and node is MeshInstance3D and node.mesh:
+		drone.add_water_surface(node.mesh.get_faces(), node.global_transform)
 	if node.is_in_group("no_collision"):
 		return
+	if node.get_meta("surface", "") == "plain":
+		texture = 0.2
+	drone.set_surface_texture(texture)
 	if node is Node3D:
 		var xf: Transform3D = node.global_transform
 		if node.has_meta("collision_faces"):
@@ -1289,4 +1308,4 @@ func _add_colliders(node: Node) -> void:
 			else:
 				drone.add_mesh_collider(node.mesh.get_faces(), xf)
 	for child in node.get_children():
-		_add_colliders(child)
+		_add_colliders(child, texture)

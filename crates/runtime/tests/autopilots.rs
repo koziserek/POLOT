@@ -846,7 +846,9 @@ fn px4_follows_the_terrain_by_the_rangefinder() {
 
 /// ArduCopter reads the rangefinder (`rng_1`): hovering over level ground,
 /// the distance it reports to a ground station (`DISTANCE_SENSOR`, UDP
-/// 14550) is the lidar's.
+/// 14550) is the lidar's. And it reads the optical flow sensor (sent as
+/// `OPTICAL_FLOW` over its SERIAL2): asked for it, it reports the flow
+/// with our quality.
 #[test]
 #[ignore = "needs scripts/build-ardupilot.sh"]
 fn ardupilot_reads_the_rangefinder() {
@@ -890,11 +892,22 @@ fn ardupilot_reads_the_rangefinder() {
         frame
     };
     let mut beat = Instant::now() - Duration::from_secs(2);
+    let mut flows = Vec::new();
     while began.elapsed() < Duration::from_secs(6) {
         while let Ok((n, from)) = gcs.recv_from(&mut buf) {
             if beat.elapsed() > Duration::from_secs(1) {
                 let _ = gcs.send_to(&heartbeat, from);
                 beat = Instant::now();
+                // MAV_CMD_SET_MESSAGE_INTERVAL: OPTICAL_FLOW, 5 a second.
+                let mut p = Vec::new();
+                for v in [100.0f32, 200_000.0, 0.0, 0.0, 0.0, 0.0, 0.0] {
+                    p.extend_from_slice(&v.to_le_bytes());
+                }
+                p.extend_from_slice(&511u16.to_le_bytes());
+                p.extend_from_slice(&[1, 1, 0]);
+                use polot_runtime::mavlink::{self, crc_extra};
+                let frame = mavlink::frame(255, 190, 0, mavlink::COMMAND_LONG, crc_extra(mavlink::COMMAND_LONG), &p);
+                let _ = gcs.send_to(&frame, from);
             }
             messages.clear();
             mavlink_messages(&buf[..n], &mut messages);
@@ -902,6 +915,10 @@ fn ardupilot_reads_the_rangefinder() {
                 seen.insert(*id);
                 if *id == 253 {
                     println!("  ArduPilot says: {}", String::from_utf8_lossy(&p[1..51]).trim_end_matches('\0'));
+                }
+                if *id == 100 {
+                    // Its quality, and the flow less the body's rates, rad/s.
+                    flows.push((p[25], f32_at(p, 8), f32_at(p, 12)));
                 }
                 if *id == 132 {
                     let theirs = u16::from_le_bytes([p[8], p[9]]) as f32 / 100.0;
@@ -917,6 +934,8 @@ fn ardupilot_reads_the_rangefinder() {
         sleep(Duration::from_millis(10));
     }
     assert!(compared >= 5, "{compared} of ArduPilot's DISTANCE_SENSOR readings agreed with ours; it sent {seen:?}");
+    println!("ArduPilot's optical flow (quality, compensated x, y): {flows:?}, ours {:?}", rt.snapshot().flow);
+    assert!(flows.iter().filter(|f| f.0 > 100).count() >= 5, "ArduPilot's OPTICAL_FLOW: {flows:?}");
     hub.set_arm_switch(false);
 }
 
@@ -1063,4 +1082,148 @@ fn px4_reports_its_own_arming() {
     let up = wait_for("flying the mission", Duration::from_secs(20), &rt, |s| s.state.position.y > 3.0);
     assert!(!up.armed && !up.input.arm_switch, "the pilot's switch is off");
     assert_eq!(rt.fc_status().armed, Some(true));
+}
+
+/// How a hold under the roof went.
+#[derive(Debug)]
+struct RoofHold {
+    /// Furthest the craft went from where it stopped, and where it was at
+    /// the end, m across.
+    worst: f32,
+    last: f32,
+    /// PX4's modes over the hold, and whether its estimate kept a position
+    /// across (relative, `ESTIMATOR_STATUS`) all through it.
+    modes: Vec<String>,
+    kept_position: bool,
+}
+
+/// PX4's autonomy setup with the realistic GPS and a wind of 2 m/s from
+/// the west: up 4 m in position mode, north under a roof 10 m up (from 30
+/// to 90 m north, where the GPS fix goes) to 60 m, sticks centred, and held
+/// there for `HOLD` seconds. `flow`: with the optical flow sensor fused, or
+/// with EKF2 told not to (`EKF2_OF_CTRL=0`).
+fn px4_holds_under_a_roof(flow: bool) -> RoofHold {
+    use polot_core::glam::Quat;
+    use polot_core::{Gps, GpsFix, GpsMode, World};
+    const HOLD: f32 = 30.0;
+    let params = Airframe::Hexa.params();
+    let dir = Workdir::new(if flow { "flow-roof" } else { "noflow-roof" });
+    if flow {
+        std::env::remove_var("POLOT_PX4_SET");
+    } else {
+        std::env::set_var("POLOT_PX4_SET", "EKF2_OF_CTRL=0");
+    }
+    let fc = Px4Sitl::launch(&Px4Config {
+        build: third_party().join("px4/build/px4_sitl_default"),
+        workdir: dir.0.clone(),
+        params: params.clone(),
+        setup: Px4Setup::Autonomy,
+    })
+    .expect("launch PX4");
+    std::env::remove_var("POLOT_PX4_SET");
+    let mut world = World::flat_ground();
+    world.add_box(Vec3::new(0.0, 10.0, -60.0), Quat::IDENTITY, Vec3::new(100.0, 0.5, 60.0));
+    let mut sim = Sim::with_fc(params.clone(), Box::new(fc));
+    sim.world = Arc::new(world);
+    sim.gps = Gps::new(GpsMode::Realistic);
+    sim.wind = Vec3::new(2.0, 0.0, 0.0);
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(sim, hub.clone(), Vec3::Y * params.stance(), 0.0);
+    // The autonomy setup's first mode-switch position: position mode.
+    rt.set_mode(FlightMode::Acro);
+    println!("--- {} autonomy, realistic GPS, optical flow {}", rt.fc_name(), if flow { "fused" } else { "not fused" });
+
+    // ESTIMATOR_STATUS on PX4's offboard link: a position across, relative
+    // (8) or absolute (16).
+    let link = UdpSocket::bind("127.0.0.1:14540").expect("UDP 14540");
+    link.set_nonblocking(true).unwrap();
+    let mut buf = [0u8; 65536];
+    let mut messages = Vec::new();
+    let mut flags = 0u16;
+    let mut listen = |flags: &mut u16| {
+        while let Ok(n) = link.recv(&mut buf) {
+            messages.clear();
+            mavlink_messages(&buf[..n], &mut messages);
+            for (id, p) in &messages {
+                if *id == 230 {
+                    *flags = u16::from_le_bytes([p[40], p[41]]);
+                }
+            }
+        }
+    };
+    let start = Instant::now();
+    while flags & 16 == 0 {
+        listen(&mut flags);
+        assert!(start.elapsed() < Duration::from_secs(90), "never had a position");
+        sleep(Duration::from_millis(50));
+    }
+    println!("a position after {:.1?}", start.elapsed());
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    arm(&rt, &hub, params.rotors());
+    hub.set_sticks(0.8, 0.0, 0.0, 0.0);
+    wait_for("up 4 m", Duration::from_secs(15), &rt, |s| s.state.position.y > 4.0);
+    hub.set_sticks(0.5, 0.0, 0.35, 0.0);
+    let s = wait_for("60 m north, under the roof", Duration::from_secs(60), &rt, |s| s.state.position.z < -60.0);
+    listen(&mut flags);
+    println!("  on the way: GPS {:?}, PX4 {:?}, flags {flags:#06x}", s.gps.fix, rt.fc_status().mode);
+    hub.set_sticks(0.5, 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(3));
+
+    let s = rt.snapshot();
+    assert_eq!(s.gps.fix, GpsFix::None, "the fix should be gone under the roof");
+    let here = s.state.position;
+    let across = |p: Vec3| Vec3::new(p.x - here.x, 0.0, p.z - here.z).length();
+    let mut hold = RoofHold { worst: 0.0, last: 0.0, modes: Vec::new(), kept_position: true };
+    let began = Instant::now();
+    let mut said = Instant::now();
+    while began.elapsed().as_secs_f32() < HOLD {
+        listen(&mut flags);
+        let s = rt.snapshot();
+        let off = across(s.state.position);
+        hold.worst = hold.worst.max(off);
+        hold.last = off;
+        hold.kept_position &= flags & 8 != 0;
+        let mode = rt.fc_status().mode;
+        if hold.modes.last() != Some(&mode) {
+            hold.modes.push(mode.clone());
+        }
+        if said.elapsed() > Duration::from_secs(5) {
+            said = Instant::now();
+            let f = s.flow.unwrap_or_default();
+            println!(
+                "  {:4.1} s: {off:5.2} m off, {:4.2} m up, {mode}, estimator flags {flags:#06x}, GPS {:?}, flow quality {}",
+                began.elapsed().as_secs_f32(),
+                s.state.position.y,
+                s.gps.fix,
+                f.quality,
+            );
+        }
+        if s.state.position.y < 0.5 || off > 40.0 {
+            println!("  gave up: {off:.1} m off, {:.1} m up", s.state.position.y);
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    hub.set_arm_switch(false);
+    println!("held: {hold:?}, loop {:?}", rt.snapshot().stats);
+    hold
+}
+
+/// GPS-denied flight on the optical flow sensor: PX4 holds its place under
+/// a roof, where the GPS fix is lost, in position mode, with the flow fused
+/// and without. Prints the drift of each.
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_holds_its_place_on_optical_flow_without_gps() {
+    let _one = exclusive();
+    let with = px4_holds_under_a_roof(true);
+    let without = px4_holds_under_a_roof(false);
+    println!(
+        "drift over the hold under the roof: with optical flow {:.2} m at most, {:.2} m at the end, modes {:?}; \
+         without {:.2} m at most, {:.2} m at the end, modes {:?}",
+        with.worst, with.last, with.modes, without.worst, without.last, without.modes,
+    );
+    assert!(with.kept_position && with.modes == ["POSITION"], "with flow: {with:?}");
+    assert!(with.worst < 2.0, "with flow it drifted {:.2} m", with.worst);
+    assert!(without.worst > 2.0 * with.worst, "without flow it drifted only {:.2} m", without.worst);
 }

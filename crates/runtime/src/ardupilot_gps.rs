@@ -17,12 +17,17 @@
 //! ArduPilot keeps a parameter it is sent, so a flight with the realistic
 //! GPS leaves a mark (`gps-realistic` in its folder) and the next one with
 //! the ideal GPS sets them back to ArduPilot's own values.
+//!
+//! The optical flow sensor goes over the same link, as `OPTICAL_FLOW`
+//! messages (its `FLOW_TYPE 5`, a MAVLink flow sensor): the JSON interface
+//! has no field for one, and ArduPilot's own simulated sensor (`SIM_FLOW_*`)
+//! knows nothing of the map, taking its height from its idea of flat ground.
 
 use std::fs;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 
-use polot_core::{GpsFix, GpsReading};
+use polot_core::{FlowReading, GpsFix, GpsReading};
 
 use crate::mavlink::{checksum, next_frame};
 
@@ -32,6 +37,8 @@ const PARAM_VALUE: u32 = 22;
 const PARAM_SET: u32 = 23;
 /// MAVLink's checksum seed for `PARAM_SET`.
 const PARAM_SET_EXTRA: u8 = 168;
+const OPTICAL_FLOW: u32 = 100;
+const OPTICAL_FLOW_EXTRA: u8 = 175;
 /// A parameter not yet confirmed is sent again after this long, s.
 const RESEND: f64 = 0.5;
 /// The accuracy is passed on no more often than this, s, and only when it
@@ -180,6 +187,15 @@ impl GpsLink {
         }
     }
 
+    /// Pass on a reading of the optical flow sensor taken at `time`.
+    pub fn send_flow(&mut self, flow: &FlowReading, time: f64) {
+        self.receive();
+        let Some(firmware) = self.firmware else { return };
+        self.sequence = self.sequence.wrapping_add(1);
+        let frame = optical_flow(self.sequence, flow, time);
+        let _ = self.socket.send_to(&frame, firmware);
+    }
+
     fn param_set(&mut self, name: &str, value: f32) -> Vec<u8> {
         self.sequence = self.sequence.wrapping_add(1);
         param_set(self.sequence, name, value)
@@ -206,9 +222,54 @@ fn param_set(sequence: u8, name: &str, value: f32) -> Vec<u8> {
     out
 }
 
+/// An `OPTICAL_FLOW` for ArduPilot: the flow as rates (rad/s, its
+/// `flow_rate_x`/`_y`, which it prefers to the old whole-number fields), in
+/// the sensor's own signs, which are ArduPilot's as they are PX4's (see
+/// `AP_OpticalFlow_SITL`). ArduPilot takes the body's rates from its own
+/// gyro, so the sensor's are not sent.
+fn optical_flow(sequence: u8, flow: &FlowReading, time: f64) -> Vec<u8> {
+    let rate = flow.rate();
+    let mut payload = Vec::with_capacity(34);
+    payload.extend_from_slice(&((time * 1e6) as u64).to_le_bytes());
+    // Compensated flow in m/s: not given.
+    payload.extend_from_slice(&0f32.to_le_bytes());
+    payload.extend_from_slice(&0f32.to_le_bytes());
+    payload.extend_from_slice(&flow.distance.unwrap_or(-1.0).to_le_bytes());
+    payload.extend_from_slice(&0i16.to_le_bytes());
+    payload.extend_from_slice(&0i16.to_le_bytes());
+    payload.extend_from_slice(&[0, flow.quality]);
+    payload.extend_from_slice(&rate.x.to_le_bytes());
+    payload.extend_from_slice(&rate.y.to_le_bytes());
+    let mut out = vec![0xFD, payload.len() as u8, 0, 0, sequence, 255, 190];
+    out.extend_from_slice(&OPTICAL_FLOW.to_le_bytes()[..3]);
+    out.extend_from_slice(&payload);
+    let crc = checksum(&[OPTICAL_FLOW_EXTRA], checksum(&out[1..], 0xFFFF));
+    out.extend_from_slice(&crc.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flow_goes_as_rates() {
+        let flow = FlowReading {
+            flow: polot_core::glam::Vec2::new(0.01, -0.004),
+            interval: 0.02,
+            distance: Some(2.5),
+            quality: 180,
+            ..FlowReading::default()
+        };
+        let frame = optical_flow(3, &flow, 12.5);
+        let (f, next) = next_frame(&frame, 0).expect("a whole frame");
+        let p = f.payload;
+        assert_eq!((f.id, next, p.len()), (OPTICAL_FLOW, frame.len(), 34));
+        let at = |i: usize| f32::from_le_bytes(p[i..i + 4].try_into().unwrap());
+        assert_eq!(u64::from_le_bytes(p[..8].try_into().unwrap()), 12_500_000);
+        assert_eq!((at(16), p[25]), (2.5, 180));
+        assert!((at(26) - 0.5).abs() < 1e-6 && (at(30) + 0.2).abs() < 1e-6);
+    }
 
     #[test]
     fn a_param_set_reads_back() {

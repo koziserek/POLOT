@@ -3,8 +3,9 @@
 //!
 //! PX4 connects to its simulator over TCP (port 4560) and speaks MAVLink:
 //! we send it `HIL_SENSOR` (gyro, accelerometer, compass, barometer),
-//! `HIL_GPS`, the downward rangefinder as `DISTANCE_SENSOR` and the pilot's
-//! sticks as `RC_CHANNELS`; it answers with
+//! `HIL_GPS`, the downward rangefinder as `DISTANCE_SENSOR`, the optical
+//! flow sensor as `HIL_OPTICAL_FLOW` and the pilot's sticks as
+//! `RC_CHANNELS`; it answers with
 //! `HIL_ACTUATOR_CONTROLS`, the motor outputs. PX4 takes its clock from the
 //! time stamped on the sensor messages ("lockstep"), so it runs exactly as
 //! fast as the sim does. See `src/modules/simulation/simulator_mavlink` in
@@ -30,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, GpsReading, Outputs, PerRotor, Range, Surfaces, AILERON,
+    DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, FlowReading, GpsReading, Outputs, PerRotor, Range, Surfaces, AILERON,
     ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
 };
 
@@ -51,6 +52,7 @@ const HIL_GPS: u32 = 113;
 const RC_CHANNELS: u32 = 65;
 const HIL_ACTUATOR_CONTROLS: u32 = 93;
 const DISTANCE_SENSOR: u32 = 132;
+const HIL_OPTICAL_FLOW: u32 = 114;
 
 /// Compass and barometer readings go with every so many of the 1 kHz steps,
 /// the sticks and the GPS likewise.
@@ -102,6 +104,10 @@ const PARAMS: &[(&str, &str)] = &[
     ("NAV_DLL_ACT", "0"),
     ("NAV_RCL_ACT", "0"),
     ("GF_ACTION", "0"),
+    // The optical flow sensor is sent, but not fused (PX4 would by
+    // default): hold and missions here go by the GPS alone, as they always
+    // did. The autonomy setup fuses it (`AUTONOMY_FLOW_PARAMS`).
+    ("EKF2_OF_CTRL", "0"),
 ];
 
 /// For flying by the rangefinder, not for acro, and so not in `PARAMS`: in
@@ -226,6 +232,25 @@ const AUTONOMY_PARAMS: &[(&str, &str)] = &[
 /// read in every setup (`PARAMS`' `EKF2_RNG_*`).
 const AUTONOMY_TERRAIN_PARAMS: &[(&str, &str)] = RANGEFINDER_TERRAIN_PARAMS;
 
+/// The optical flow sensor (`polot_core::OpticalFlow`) for the autonomy
+/// setup, laid over `AUTONOMY_PARAMS`: EKF2 fuses its flow beside the GPS
+/// (`EKF2_GPS_CTRL` stays as PX4 has it), and where the GPS fix goes, under
+/// a roof or in a tunnel, the flow alone keeps its velocity and so its
+/// position across from running away, and position mode goes on holding.
+/// The sensor is sent in every setup (`HIL_OPTICAL_FLOW`); the FPV setup
+/// does not fuse it (`PARAMS`).
+pub const AUTONOMY_FLOW_PARAMS: &[(&str, &str)] = &[
+    ("EKF2_OF_CTRL", "1"),
+    // The sensor finds nothing to track below a tenth of its quality (25)
+    // and then reports no motion: water, and a dark scene. Plain floors
+    // and dusk (about 50) are still taken, as noisier.
+    ("EKF2_OF_QMIN", "40"),
+    // 0.08 m to 10 m, its quality a third of full by 8 m; 7 rad/s at most.
+    ("SENS_FLOW_MINHGT", "0.08"),
+    ("SENS_FLOW_MAXHGT", "8"),
+    ("SENS_FLOW_MAXR", "7"),
+];
+
 /// PX4's stock tune is for a mid-sized camera quad. These are the rate
 /// loop's overall gain and integral gain found to fly the 5-inch racer
 /// cleanly; every other airframe's are worked out from them, see
@@ -248,7 +273,9 @@ pub fn settings_for(p: &DroneParams) -> Vec<(String, String)> {
 pub fn settings_for_setup(p: &DroneParams, setup: Px4Setup) -> Vec<(String, String)> {
     let base: Vec<&(&str, &str)> = match setup {
         Px4Setup::Fpv => PARAMS.iter().collect(),
-        Px4Setup::Autonomy => AUTONOMY_PARAMS.iter().chain(AUTONOMY_TERRAIN_PARAMS).collect(),
+        Px4Setup::Autonomy => {
+            AUTONOMY_PARAMS.iter().chain(AUTONOMY_TERRAIN_PARAMS).chain(AUTONOMY_FLOW_PARAMS).collect()
+        }
     };
     let mut out: Vec<(String, String)> =
         base.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
@@ -266,6 +293,10 @@ pub fn settings_for_setup(p: &DroneParams, setup: Px4Setup) -> Vec<(String, Stri
     set("EKF2_RNG_A_VMAX".into(), 0.1);
     set("EKF2_RNG_POS_Z".into(), below);
     set("EKF2_MIN_RNG".into(), (p.stance() - below).max(0.01));
+    // The optical flow sensor sits beside it. Its readings are integrated
+    // up to the moment they are sent, so none of PX4's 20 ms of delay.
+    set("EKF2_OF_POS_Z".into(), below);
+    set("EKF2_OF_DELAY".into(), 0.0);
     if p.is_plane() {
         // A plane, on top of PX4's own simulated one: the motor on output
         // 1, then one servo each for ailerons, elevator and rudder, a
@@ -699,6 +730,9 @@ impl Px4Sitl {
         if let Some(range) = input.range {
             self.send(DISTANCE_SENSOR, 85, &distance_sensor(time_us, range));
         }
+        if let Some(flow) = input.flow {
+            self.send(HIL_OPTICAL_FLOW, 237, &hil_optical_flow(time_us, &flow));
+        }
 
         // The GPS: the ideal one at our own rate, the realistic one as its
         // fixes arrive (see `polot_core::gps`), a lost fix said as none.
@@ -861,6 +895,27 @@ fn distance_sensor(time_us: u64, range: Range) -> Vec<u8> {
     p
 }
 
+/// The optical flow sensor's reading as `HIL_OPTICAL_FLOW`. PX4's sign
+/// conventions are the sensor's (see `polot_core::optical_flow`): x about
+/// the forward axis, y about the right axis; the gyro turned through in
+/// forward-right-down; the distance negative when it has none.
+fn hil_optical_flow(time_us: u64, flow: &FlowReading) -> Vec<u8> {
+    let mut p = Vec::with_capacity(44);
+    p.extend_from_slice(&time_us.to_le_bytes());
+    p.extend_from_slice(&((flow.interval * 1e6).round() as u32).to_le_bytes());
+    let gyro = ned(flow.gyro);
+    for value in [flow.flow.x, flow.flow.y, gyro[0], gyro[1], gyro[2]] {
+        p.extend_from_slice(&value.to_le_bytes());
+    }
+    // The distance, taken this moment.
+    p.extend_from_slice(&0u32.to_le_bytes());
+    p.extend_from_slice(&flow.distance.unwrap_or(-1.0).to_le_bytes());
+    // 25 C, the first sensor, and the quality.
+    p.extend_from_slice(&2500i16.to_le_bytes());
+    p.extend_from_slice(&[0, flow.quality]);
+    p
+}
+
 /// A `HIL_GPS` message's payload: what the receiver reports at `time_us`.
 fn hil_gps(time_us: u64, gps: &GpsReading) -> Vec<u8> {
     let (latitude, longitude, altitude) = geodetic(gps.position);
@@ -978,6 +1033,45 @@ mod tests {
         assert_eq!(p[38], 100);
         let far = distance_sensor(0, Range::TooFar);
         assert!(u16::from_le_bytes([far[8], far[9]]) > 4000 && far[38] == 1);
+    }
+
+    #[test]
+    fn the_flow_sensor_is_sent_as_px4_reads_it() {
+        let reading = FlowReading {
+            flow: polot_core::glam::Vec2::new(0.01, -0.02),
+            // Rolling right, pitching up, yawing right (body frame: about
+            // -Z, +X and -Y).
+            gyro: Vec3::new(0.2, -0.3, -0.1),
+            interval: 0.02,
+            distance: Some(1.5),
+            quality: 200,
+        };
+        let p = hil_optical_flow(7_000_000, &reading);
+        assert_eq!(p.len(), 44);
+        assert_eq!(u64::from_le_bytes(p[0..8].try_into().unwrap()), 7_000_000);
+        assert_eq!(u32::from_le_bytes(p[8..12].try_into().unwrap()), 20_000);
+        let floats: Vec<f32> = (0..5).map(|i| f32_at(&p, 12 + 4 * i)).collect();
+        assert_eq!(floats, [0.01, -0.02, 0.1, 0.2, 0.3]);
+        assert_eq!(f32_at(&p, 36), 1.5);
+        assert_eq!(p[43], 200);
+        let none = hil_optical_flow(0, &FlowReading { distance: None, ..reading });
+        assert!(f32_at(&none, 36) < 0.0);
+    }
+
+    fn f32_at(p: &[u8], at: usize) -> f32 {
+        f32::from_le_bytes(p[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn the_autonomy_setup_fuses_the_optical_flow() {
+        let p = polot_core::Airframe::Hexa.params();
+        let s = settings_for_setup(&p, Px4Setup::Autonomy);
+        for (name, wanted) in AUTONOMY_FLOW_PARAMS {
+            assert_eq!(&value(&s, name), wanted, "{name}");
+        }
+        // The GPS stays on beside it; the sensor sits by the rangefinder.
+        assert!(!s.iter().any(|(n, _)| n == "EKF2_GPS_CTRL"));
+        assert_eq!(value(&s, "EKF2_OF_POS_Z"), value(&s, "EKF2_RNG_POS_Z"));
     }
 
     fn value(settings: &[(String, String)], name: &str) -> String {

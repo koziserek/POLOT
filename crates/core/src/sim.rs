@@ -5,6 +5,7 @@ use crate::dynamics::{State, Surroundings};
 use crate::fc::{BuiltinFc, FcInput, FlightController, Outputs};
 use crate::rangefinder::Rangefinder;
 use crate::gps::Gps;
+use crate::optical_flow::OpticalFlow;
 use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 use crate::sensors::{Disturbances, SensorNoise};
 use crate::world::{Hit, World};
@@ -45,6 +46,9 @@ pub struct Sim {
     /// The downward lidar, whose readings go to the flight controller and
     /// to the pilot's readout.
     pub rangefinder: Rangefinder,
+    /// The downward optical flow sensor beside it, whose readings go to
+    /// the flight controller and to the pilot's readout.
+    pub flow: OpticalFlow,
     /// What the held height has learnt about the throttle it takes.
     hold_trim: f32,
     /// Simulated time since the last reset, s.
@@ -164,6 +168,7 @@ impl Sim {
             turtle: false,
             tutor: 0,
             mode: FlightMode::Acro,
+            flow: OpticalFlow::pmw3901(rangefinder.below()),
             rangefinder,
             hold_trim: 0.0,
             time: 0.0,
@@ -185,6 +190,7 @@ impl Sim {
         };
         self.fc.reset();
         self.rangefinder.reset();
+        self.flow.reset();
         self.disturbances = Self::disturbances_for(&self.params);
         self.gps.reset();
         self.launching = None;
@@ -237,6 +243,7 @@ impl Sim {
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
         let range = self.rangefinder.step(&self.world, self.state.position, self.state.rotation, dt);
+        let flow = self.flow.step(&self.world, &self.state, imu.gyro, dt);
         let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
         let gps = self.gps.update(&self.state, &self.world, self.time);
         let turtle = self.turtle && !self.params.is_plane();
@@ -253,6 +260,7 @@ impl Sim {
             dt,
             level: self.tutor & Self::TUTOR_LEVEL != 0,
             range,
+            flow,
             gps,
         });
 
