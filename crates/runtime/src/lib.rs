@@ -28,7 +28,7 @@ pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
 pub use input::{
     ArmControl, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS, RECEIVER,
 };
-pub use px4::{Px4Config, Px4Sitl};
+pub use px4::{Px4Config, Px4Setup, Px4Sitl};
 pub use realtime::{LoopStats, Runtime, Snapshot};
 pub use sched::Scheduling;
 pub use sound::PropSound;

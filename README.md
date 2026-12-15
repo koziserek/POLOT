@@ -642,8 +642,9 @@ Directly: `--track=<id>` (`first_laps`, `sprint`, `flow`, `figure_eight`,
 ## Flight controllers
 
 Choose one on the start screen, press F2 in flight to cycle, or start with
-`-- --map=... --fc=betaflight`, `betaflight-sitl`, `ardupilot-sitl` or
-`px4-sitl`.
+`-- --map=... --fc=betaflight`, `betaflight-sitl`, `ardupilot-sitl`,
+`px4-sitl` or `px4-autonomy` (PX4 set up for offboard programs and
+missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)).
 
 | | What it is | Sensor → motor delay |
 | --- | --- | --- |
@@ -652,6 +653,7 @@ Choose one on the start screen, press F2 in flight to cycle, or start with
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
+| PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors only. | 1 ms, loop at 250 Hz |
 
 Both Betaflight options need a one-off build (git, make, gcc, python3, openssl;
 on NixOS the script fetches them itself):
@@ -1099,6 +1101,92 @@ as reached within 3 m (`settings_for`); `POLOT_PX4_SET=NAME=value,...`
 gives it anything else for a try. PX4 keeps a parameter it was once given
 until it is given another.
 
+### PX4 for autonomy: offboard programs
+
+The PX4 above is set up to be flown from the sticks: every mode is acro or
+hold, and nothing lands, returns or disarms it by itself. For a program that
+flies the craft (a companion computer's, MAVSDK, MAVROS, pymavlink) or for
+missions with failsafes as on a real craft, choose **PX4 SITL, autonomy
+setup** on the start screen, or start with `--fc=px4-autonomy`. It is PX4
+much as it comes; only what differs from stock, or matters, is set
+(`AUTONOMY_PARAMS` in `crates/runtime/src/px4.rs`), on top of the same
+airframe geometry, gains and hover throttle as the FPV setup. It keeps its
+saved parameters apart from the FPV setup's (`px4/<drone>-autonomy/` under
+Godot's user data), so neither leaks into the other. Multirotors only.
+
+The `/` key steps the radio's six-way mode switch (channel 6) through four
+positions, each safe to pass through; the other two are for ground stations
+and programs:
+
+| Switch | Mode | `/` key |
+| --- | --- | --- |
+| 1 | Position: centred sticks hold the place | acro |
+| 2 | Hold | view only |
+| 3 | Mission | (ground station) |
+| 4 | Altitude | angle |
+| 5 | Offboard | (program) |
+| 6 | Stabilized | horizon |
+
+A program connects as to any PX4 SITL: PX4 sends to UDP **14540** on this
+computer and listens on the port it sends from (14580), so a program binds
+14540 (`udpin:127.0.0.1:14540` in pymavlink, `udp://:14540` in MAVSDK).
+QGroundControl stays on 14550 alongside. The usual way: press `/` once for
+view only (your sticks are no longer passed on, so they cannot override the
+program), stream setpoints at 10 Hz or more, switch PX4 to offboard
+(`MAV_CMD_DO_SET_MODE` 1, 6) and arm it (`MAV_CMD_COMPONENT_ARM_DISARM`);
+the arm switch can stay off. PX4 takes a mode from the switch only when it
+moves, so the program's mode stands. Position, velocity
+(`SET_POSITION_TARGET_LOCAL_NED`, local NED from where it was switched on)
+and attitude with thrust (`SET_ATTITUDE_TARGET`) all fly. To take over, press
+`/` until position (acro), or move the sticks quickly in angle or position:
+PX4 hands the craft to the sticks (`MAN_OVERRIDE_SPD`).
+
+What it does by itself:
+
+| When | It | Set by |
+| --- | --- | --- |
+| Offboard setpoints stop for 1 s | holds where it is, at once; back in offboard by itself when they come again (unless another mode was chosen meanwhile) | `COM_OF_LOSS_T`, `COM_OBL_RC_ACT` |
+| The radio is lost for 0.5 s, in any mode | holds for 5 s, then returns home, lands and disarms | `COM_RC_LOSS_T`, `COM_FAIL_ACT_T`, `NAV_RCL_ACT` |
+| A ground station (or a program that says it is one) heard and then silent for 10 s, armed | returns | `COM_DL_LOSS_T`, `NAV_DLL_ACT` |
+| The battery is critical / an emergency | returns / lands | `COM_LOW_BAT_ACT` |
+| It has landed | disarms 2 s later | `COM_DISARM_LAND` |
+| Armed and not taken off within 10 s | disarms | `COM_DISARM_PRFLT` |
+
+Returning flies straight home at 30 m over it (or at its height, if higher;
+lower within a cone of 45 degrees over home), descends to 10 m and lands
+(`RTL_*`). 30 m is meant to be over the trees and houses; in a tunnel or
+under a roof it returns as blindly as a real one would. There is no
+geofence. The battery is PX4's own simulated one, not the sim's, and in
+SITL it never runs below half (`SIM_BAT_MIN_PCT`), so the battery failsafe
+is set but does not fire; `POLOT_PX4_SET=SIM_BAT_MIN_PCT=5` should let it
+(not tried).
+
+Your arm switch going off still stops the motors at once, in any mode and
+whoever armed the craft, with PX4's kill switch (see above). Armed by a
+program with your switch off, switch it on and off. After PX4 has disarmed
+by itself (a landing), your switch going off holds nothing, so a program can
+arm again straight away.
+
+`crates/runtime/tests/px4_offboard.rs` is such a program, as a test; it
+needs nothing running on 14540:
+
+```sh
+cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocapture --test-threads=1
+```
+
+It flies the hexacopter (`OFFBOARD_FRAME`) through position, velocity and
+attitude setpoints, cuts the setpoints and then the radio and checks what
+PX4 does and how soon, and flies a circle for three minutes
+(`OFFBOARD_MINUTES`), lands by command and checks the disarm and the arm
+switch. On a quiet machine: positions held within 0.1 m, velocities within
+0.22 m/s, attitudes within 0.2 degrees; hold 1.1 s after the setpoints
+stopped and offboard again 0.05 s after they came back; hold 0.7 s after the
+radio went, return at 5.7 s, landed at home and disarmed at 20 s; the
+circle followed 0.63 m off (rms, the lag of PX4's path following), 0.71 at
+most, for three minutes; disarmed 3.3 s after touching down; motors stopped
+30 ms after the arm switch went off. With other builds loading the machine
+it flies less tidily, and may miss a bound.
+
 ## Controls
 
 | | Gamepad (mode 2) | Radio over USB | Keyboard (no stick device) |
@@ -1253,6 +1341,7 @@ cargo test -p polot-runtime --test virtual_pad -- --ignored   # stick input, nee
 cargo test -p polot-runtime --test betaflight -- --ignored    # needs scripts/build-betaflight.sh
 cargo test -p polot-runtime --test autopilots -- --ignored --test-threads=1   # every airframe on ArduPilot and PX4; needs scripts/build-ardupilot.sh, build-px4.sh
 cargo test -p polot-runtime --test autopilots -- --ignored --nocapture gps   # PX4 and ArduPilot with the realistic GPS, under a roof
+cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocapture --test-threads=1   # PX4's autonomy setup flown by an offboard program
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 ```
 

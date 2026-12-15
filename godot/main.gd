@@ -39,6 +39,8 @@ extends Node3D
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 ## Their GPS: `--gps=ideal` (the default) or `--gps=realistic`.
+## `--fc=px4-autonomy` is PX4 set up for offboard programs and missions
+## (stock modes and failsafes) instead of acro, see the README.
 ##
 ## Airframes: `-- --drone=racer` (the default), `whoop`, `three`,
 ## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
@@ -82,6 +84,14 @@ const FLIGHT_MODES := [
 	["ANGLE", "angle: the stick sets the bank, centred is level"],
 	["HORIZON", "horizon: level round the centre of the stick, rolls over at its ends"],
 ]
+## What the same four are on PX4's autonomy setup (`AUTONOMY_PARAMS` in
+## crates/runtime/src/px4.rs).
+const PX4_AUTONOMY_MODES := [
+	["POSITION", "position: centred sticks hold the place, the sticks move it"],
+	["HOLD", "view only, PX4 in hold: your sticks are not passed on; a ground station or an offboard program may take it (mission, offboard). The arm switch still stops the motors"],
+	["ALTITUDE", "altitude: the stick sets the bank, centred throttle holds the height"],
+	["STABILIZED", "stabilized: the stick sets the bank, the throttle is yours"],
+]
 
 enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_COUNT }
 enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
@@ -110,6 +120,9 @@ var key_throttle := 0.0
 var scripted := false
 var fc_error := ""
 var current_fc := FC_BUILTIN
+## How PX4 is set up when it flies: "fpv" (`--fc=px4-sitl`) or "autonomy"
+## (`--fc=px4-autonomy`).
+var px4_setup := "fpv"
 ## Places to start from: the map's "Spawn" first, then its "Spawn_..." nodes by name.
 var spawns: Array[Node3D] = []
 var current_spawn := 0
@@ -373,7 +386,8 @@ func _ready() -> void:
 		_use_fc(FC_BETAFLIGHT_SITL)
 	elif controller == "ardupilot-sitl":
 		_use_fc(FC_ARDUPILOT_SITL)
-	elif controller == "px4-sitl":
+	elif controller == "px4-sitl" or controller == "px4-autonomy":
+		px4_setup = "autonomy" if controller == "px4-autonomy" else "fpv"
 		_use_fc(FC_PX4_SITL)
 
 
@@ -396,7 +410,7 @@ func _use_fc(which: int) -> void:
 		FC_PX4_SITL:
 			# PX4 runs from its own build directory, beside ours.
 			var px4 := Settings.px4_dir()
-			fc_error = drone.use_px4_sitl(px4, ProjectSettings.globalize_path("user://px4"))
+			fc_error = drone.use_px4_sitl_setup(px4, ProjectSettings.globalize_path("user://px4"), px4_setup)
 		_:
 			drone.use_builtin_fc()
 	current_fc = which if fc_error.is_empty() else FC_BUILTIN
@@ -667,6 +681,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					_go_to_spawn(number)
 
 
+## The flight mode as the readout names it: nothing for acro; on PX4's
+## autonomy setup PX4's own name for it, always.
+func _mode_label() -> String:
+	var mode := drone.get_flight_mode()
+	if current_fc == FC_PX4_SITL and px4_setup == "autonomy":
+		return PX4_AUTONOMY_MODES[mode][0]
+	return FLIGHT_MODES[mode][0] if mode != 0 else ""
+
+
 ## The '/' key: acro, view only, angle, horizon, and round again.
 func _next_flight_mode() -> void:
 	if lesson:
@@ -678,7 +701,9 @@ func _next_flight_mode() -> void:
 		mode = 0
 	drone.set_flight_mode(mode)
 	var said: String = FLIGHT_MODES[mode][1]
-	if mode == 1 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
+	if current_fc == FC_PX4_SITL and px4_setup == "autonomy":
+		said = PX4_AUTONOMY_MODES[mode][1]
+	elif mode == 1 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
 		said = "view only: your sticks are not passed on; the firmware holds its place until a ground station tells it otherwise. The arm switch still disarms"
 	elif mode == 3 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
 		said = "horizon: this firmware has none, it flies its angle mode"
@@ -1092,8 +1117,7 @@ func _update_osd(state: String, armed: bool) -> void:
 	osd.flag = ("TURTLE" if drone.is_turtle() else "") + (" NOCLIP" if drone.is_noclip() else "")
 	if gimbal:
 		osd.flag = (osd.flag + " GIMBAL").strip_edges()
-	if drone.get_flight_mode() != 0:
-		osd.flag = (FLIGHT_MODES[drone.get_flight_mode()][0] + " " + osd.flag).strip_edges()
+	osd.flag = (_mode_label() + " " + osd.flag).strip_edges()
 	osd.throttle = drone.get_sticks().x
 	osd.velocity = drone.get_velocity()
 	osd.place = drone.position
@@ -1173,8 +1197,8 @@ func _update_hud() -> void:
 		state = "TURTLE MODE (Z): push the stick to a side" if drone.is_armed() else "TURTLE MODE (Z): arm to turn over"
 	if drone.is_noclip():
 		state += "  |  NOCLIP (X)"
-	if drone.get_flight_mode() != 0:
-		state += "  |  %s (/)" % FLIGHT_MODES[drone.get_flight_mode()][0]
+	if not _mode_label().is_empty():
+		state += "  |  %s (/)" % _mode_label()
 	var device := drone.get_stick_device()
 	if device.is_empty():
 		device = "keyboard"
