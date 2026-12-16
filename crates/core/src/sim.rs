@@ -246,7 +246,7 @@ impl Sim {
         let flow = self.flow.step(&self.world, &self.state, imu.gyro, dt);
         let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
         let gps = self.gps.update(&self.state, &self.world, self.time);
-        let turtle = self.turtle && !self.params.is_plane();
+        let turtle = self.turtle && !self.params.is_plane() && !self.params.is_heli();
         // In turtle mode the flight controller sees a disarmed craft and
         // keeps out of it.
         let held = Controls { armed: false, ..*controls };

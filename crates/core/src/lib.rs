@@ -10,6 +10,7 @@ pub mod dynamics;
 pub mod fc;
 pub mod gps;
 pub mod optical_flow;
+pub mod heli;
 pub mod params;
 pub mod racing_line;
 pub mod rangefinder;
@@ -24,6 +25,7 @@ pub use dynamics::{State, Surroundings};
 pub use fc::{BuiltinFc, FcInput, FcLinkStats, FcStatus, FlightController, Outputs};
 pub use gps::{Gps, GpsFix, GpsMode, GpsReading};
 pub use optical_flow::{FlowReading, OpticalFlow};
+pub use heli::{Heli, HeliState, SWASH_SERVOS, TAIL_SERVO};
 pub use params::{
     DroneParams, MotorMount, Panel, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS,
     MAX_SURFACES, RUDDER,

@@ -25,6 +25,12 @@ var _into: Node3D = self
 ## The plane's control surfaces: left aileron, right aileron, elevator, rudder.
 var _hinges: Array[Node3D] = []
 var _blur_speed := BLUR_SPEED
+## The helicopter's rotor head, tilted with the swashplate.
+var _heli_head: Node3D = null
+## Where its swashplate servos push, clockwise from the nose, and the blade
+## pitch of a full servo throw, as `heli()` in crates/core/src/airframe.rs.
+const SWASH_SERVOS := [-60.0, 60.0, 180.0]
+const SERVO_PITCH := 24.0
 ## Where a camera in the nose looks out from, and how far it is tilted up.
 var camera_at := Vector3(0.0, 0.03, -0.04)
 var camera_tilt := 25.0
@@ -259,6 +265,104 @@ func setup_plane(layout: PackedVector4Array, prop_radius: float) -> void:
 	_rotors(layout, prop_radius, 2.0, 2, metal, true)
 
 
+## The helicopter: a pod with its canopy, the main shaft and rotor head, a
+## boom with the horizontal stabiliser, the fin and the tail rotor, on two
+## skids. Drawn to the measures of `heli()` in crates/core/src/airframe.rs:
+## `layout` holds the main rotor's hub, then the tail rotor's. The rotor head
+## tilts with the swashplate, see `set_surfaces`.
+func setup_heli(layout: PackedVector4Array, prop_radius: float) -> void:
+	var paint := _mat(Color(0.80, 0.10, 0.08), 0.35, 0.1)
+	var white := _mat(Color(0.92, 0.92, 0.90), 0.4, 0.0)
+	var dark := _mat(Color(0.06, 0.06, 0.07), 0.6, 0.2)
+	var metal := _mat(Color(0.55, 0.56, 0.60), 0.3, 0.9)
+	var glass := _mat(Color(0.05, 0.08, 0.12), 0.05, 0.6)
+	size = prop_radius / RACER_REACH
+	_blur_speed = BLUR_SPEED / sqrt(prop_radius / RACER_PROP)
+	var hub := Vector3(layout[0].x, layout[0].y, layout[0].z)
+	var tail := Vector3(layout[1].x, layout[1].y, layout[1].z)
+	camera_at = Vector3(0.0, 0.02, -0.40)
+	camera_tilt = 0.0
+
+	# The pod: canopy over the frame, a window at the front.
+	_box(Vector3(0.15, 0.20, 0.48), Vector3(0.0, -0.02, -0.12), paint)
+	var nose := _add(SphereMesh.new(), Vector3(0.0, -0.02, -0.36), paint)
+	nose.scale = Vector3(0.15, 0.20, 0.22)
+	var window := _add(SphereMesh.new(), Vector3(0.0, 0.03, -0.37), glass)
+	window.scale = Vector3(0.13, 0.11, 0.18)
+	_box(Vector3(0.152, 0.04, 0.30), Vector3(0.0, 0.07, -0.05), white)
+	# The frame and the motor behind the canopy, the shaft up to the head.
+	_box(Vector3(0.10, 0.16, 0.16), Vector3(0.0, 0.01, 0.17), dark)
+	_cylinder(0.008, hub.y - 0.06, Vector3(hub.x, 0.5 * (hub.y + 0.06), hub.z), metal)
+	_cylinder(0.035, 0.03, Vector3(hub.x, 0.11, hub.z), metal)
+	# The boom from the frame to the tail gearbox, sloping a little.
+	var from := Vector3(0.0, 0.05, 0.22)
+	var boom := _cylinder(0.014, from.distance_to(tail), 0.5 * (from + tail), white)
+	boom.basis = Basis(Quaternion(Vector3.UP, (tail - from).normalized()))
+	_box(Vector3(0.26, 0.006, 0.08), Vector3(0.0, 0.03, 0.62), paint)
+	_box(Vector3(0.006, 0.17, 0.10), Vector3(0.0, tail.y - 0.06, tail.z - 0.02), paint)
+	_box(Vector3(0.05, 0.04, 0.05), tail, metal)
+	# Two skids on their struts.
+	for side in [-1.0, 1.0]:
+		var skid := _cylinder(0.006, 0.56, Vector3(0.13 * side, -0.22, -0.02), metal)
+		skid.rotation_degrees.x = 90.0
+		for z in [-0.15, 0.12]:
+			var strut := _cylinder(0.006, 0.16, Vector3(0.11 * side, -0.15, z), metal)
+			strut.rotation.z = -0.25 * side
+
+	# The main rotor: a head that tilts with the swashplate, turning blades.
+	var head := Node3D.new()
+	head.position = hub
+	add_child(head)
+	_into = head
+	_cylinder(0.03, 0.02, Vector3.ZERO, metal)
+	_heli_head = head
+	_heli_rotor(prop_radius, 0.062, paint, 1.0)
+	# The tail rotor, its axis across the boom on the left.
+	var tail_mount := Node3D.new()
+	tail_mount.position = tail + Vector3(-0.03, 0.0, 0.0)
+	tail_mount.rotation_degrees.z = 90.0
+	add_child(tail_mount)
+	_into = tail_mount
+	_heli_rotor(0.125, 0.028, white, 1.0)
+	_into = self
+	_layout = PackedVector4Array([Vector4(hub.x, hub.y, hub.z, 1.0), Vector4(tail.x, tail.y, tail.z, 1.0)])
+	_turns.resize(2)
+	_turns.fill(0.0)
+
+
+## A two-bladed rotor of `radius` and `chord` turning in the node `_into`.
+func _heli_rotor(radius: float, chord: float, colour: Material, turning: float) -> void:
+	var prop := Node3D.new()
+	_into.add_child(prop)
+	var blade_mat: StandardMaterial3D = colour.duplicate()
+	blade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for b in 2:
+		var arm := Node3D.new()
+		arm.rotation.y = PI * b
+		prop.add_child(arm)
+		var blade := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(radius - 0.03 * radius, 0.006 * radius, chord)
+		blade.mesh = mesh
+		blade.material_override = blade_mat
+		blade.position.x = 0.03 * radius + 0.5 * mesh.size.x
+		blade.rotation_degrees.x = 4.0 * turning
+		arm.add_child(blade)
+		_meshes.append(blade)
+	_props.append(prop)
+	_blades.append(blade_mat)
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.albedo_color = Color(blade_mat.albedo_color, 0.0)
+	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	disc_mat.roughness = 0.6
+	var disc := _cylinder(radius, 0.002, Vector3.ZERO, disc_mat)
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_meshes.erase(disc)
+	_discs.append(disc_mat)
+	_disc_nodes.append(disc)
+
+
 ## A control surface: a flat piece hanging behind its hinge line at `at`,
 ## which turns about `axis`.
 func _hinge(parent: Node3D, at: Vector3, piece: Vector3, mat: Material, axis: Vector3) -> Node3D:
@@ -274,6 +378,17 @@ func _hinge(parent: Node3D, at: Vector3, piece: Vector3, mat: Material, axis: Ve
 
 ## Move the plane's control surfaces: `surfaces` is `Drone.get_surfaces()`.
 func set_surfaces(surfaces: PackedFloat32Array) -> void:
+	if _heli_head != null:
+		# The swashplate's tilt from the three servos (surfaces 0 to 2):
+		# the disc follows it.
+		var forward := 0.0
+		var right := 0.0
+		for i in 3:
+			var at := deg_to_rad(SWASH_SERVOS[i])
+			forward -= 2.0 / 3.0 * surfaces[i] * cos(at)
+			right -= 2.0 / 3.0 * surfaces[i] * sin(at)
+		_heli_head.rotation = Vector3(-deg_to_rad(SERVO_PITCH) * forward, 0.0, -deg_to_rad(SERVO_PITCH) * right)
+		return
 	if _hinges.size() < 4:
 		return
 	# Left aileron, right aileron, elevator, rudder; full throw is 25 degrees.

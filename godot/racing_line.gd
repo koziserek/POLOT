@@ -38,7 +38,7 @@ func toggle() -> void:
 	if race == null or race.gates.size() < 2:
 		Radio.say("no course here, so no racing line")
 		return
-	if drone.is_plane():
+	if drone.is_plane() or drone.is_heli():
 		Radio.say("the racing line is worked out for multirotors only")
 		return
 	var openings := _openings()

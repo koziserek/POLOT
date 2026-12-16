@@ -55,4 +55,9 @@ PATH="$VENV/bin:$PATH" ./waf plane -j"$JOBS" >>"$OUT/build-ardupilot.log" 2>&1 \
     || { tail -30 "$OUT/build-ardupilot.log"; exit 1; }
 cp build/sitl/bin/arduplane "$OUT/arduplane"
 cp Tools/autotest/models/plane.parm "$OUT/arduplane-defaults.parm"
-echo "== Done: $OUT/arducopter, $OUT/arduplane"
+echo "== Building ArduCopter SITL for a traditional helicopter"
+PATH="$VENV/bin:$PATH" ./waf heli -j"$JOBS" >>"$OUT/build-ardupilot.log" 2>&1 \
+    || { tail -30 "$OUT/build-ardupilot.log"; exit 1; }
+cp build/sitl/bin/arducopter-heli "$OUT/arducopter-heli"
+cp Tools/autotest/default_params/copter-heli.parm "$OUT/arducopter-heli-defaults.parm"
+echo "== Done: $OUT/arducopter, $OUT/arduplane, $OUT/arducopter-heli"

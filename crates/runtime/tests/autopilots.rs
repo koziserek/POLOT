@@ -84,6 +84,7 @@ impl Firmware {
     fn launch(self, params: &DroneParams, dir: &Workdir) -> Box<dyn FlightController> {
         match self {
             Firmware::ArduPilot => Box::new(
+                // (The plane's and the helicopter's builds sit beside it.)
                 ArduPilotSitl::launch(&ArduPilotConfig {
                     binary: third_party().join("build/arducopter"),
                     defaults: third_party().join("build/arducopter-defaults.parm"),
@@ -106,6 +107,11 @@ impl Firmware {
 
     /// Throttle stick for `level` times the thrust of a hover.
     fn throttle(self, params: &DroneParams, level: f32) -> f32 {
+        if params.is_heli() {
+            // The stick is the collective: from the hover's, a few degrees
+            // more for each tenth of the hover's thrust.
+            return (params.hover_throttle() + 0.15 * (level - 1.0)).clamp(0.0, 1.0);
+        }
         match self {
             Firmware::ArduPilot => (0.5 * level).min(1.0),
             // Thrust goes roughly with the square of the signal.
@@ -145,6 +151,9 @@ fn fly(firmware: Firmware, airframe: Airframe) {
     let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
     println!("--- {} flying the {}", rt.fc_name(), airframe.key());
     arm(&rt, &hub, params.rotors());
+    if let Some(h) = &params.heli {
+        spool_up(&rt, h);
+    }
     let throttle = |level: f32| firmware.throttle(&params, level);
 
     hub.set_sticks(throttle(1.6), 0.0, 0.0, 0.0);
@@ -202,6 +211,12 @@ fn fly(firmware: Firmware, airframe: Airframe) {
     wait_for("motors stop", Duration::from_secs(3), &rt, |s| s.motor_commands == [0.0; MAX_ROTORS]);
 }
 
+/// Wait for a helicopter's governor to bring the rotor up to speed.
+fn spool_up(rt: &Runtime, h: &polot_core::Heli) {
+    let s = wait_for("rotor up to speed", Duration::from_secs(20), rt, |s| s.state.rotor_speed[0] > 0.97 * h.headspeed);
+    println!("  rotor at {:.0} rpm", s.state.rotor_speed[0] * 60.0 / std::f32::consts::TAU);
+}
+
 macro_rules! flies {
     ($($name:ident: $firmware:ident, $airframe:ident;)*) => {$(
         #[test]
@@ -220,6 +235,7 @@ flies! {
     ardupilot_flies_the_hexa: ArduPilot, Hexa;
     ardupilot_flies_the_x8: ArduPilot, X8;
     ardupilot_flies_the_x12: ArduPilot, X12;
+    ardupilot_flies_the_heli: ArduPilot, Heli;
     px4_flies_the_racer: Px4, Racer;
     px4_flies_the_3_inch: Px4, Three;
     px4_flies_the_7_inch: Px4, LongRange;
@@ -227,6 +243,79 @@ flies! {
     px4_flies_the_hexa: Px4, Hexa;
     px4_flies_the_x8: Px4, X8;
     px4_flies_the_x12: Px4, X12;
+}
+
+/// The helicopter on ArduCopter: arm, the rotor spun up through the motor
+/// interlock, a take-off in stabilize, then loiter holding its place on GPS
+/// with the sticks left alone, and a landing in stabilize.
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_hovers_the_heli_in_loiter_and_lands_it() {
+    let _one = exclusive();
+    let params = Airframe::Heli.params();
+    let h = params.heli.unwrap();
+    let dir = Workdir::new("heli-loiter");
+    let fc = Firmware::ArduPilot.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), Vec3::Y * params.stance(), 0.0);
+    rt.set_mode(FlightMode::Angle);
+    // The collective down to arm, as ArduCopter wants it.
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    println!("--- {} flying the heli", rt.fc_name());
+    // Loiter needs its estimate to know where it is.
+    let mut telemetry = Telemetry::open(Firmware::ArduPilot);
+    let start = Instant::now();
+    while telemetry.listen().position_known != Some(true) {
+        assert!(start.elapsed() < Duration::from_secs(90), "never had a position: {:?}", telemetry.heard);
+        sleep(Duration::from_millis(50));
+    }
+    println!("position known after {:.1?}", start.elapsed());
+    arm(&rt, &hub, 1);
+    spool_up(&rt, &h);
+    let hover = params.hover_throttle();
+    hub.set_sticks(hover + 0.06, 0.0, 0.0, 0.0);
+    let s = wait_for("climb to 8 m", Duration::from_secs(15), &rt, |s| s.state.position.y > 8.0);
+    let up = s.state.rotation * Vec3::Y;
+    println!("  up {up}, drifted {:.1} m", s.state.position.with_y(0.0).length());
+    assert!(up.y > 0.97, "tipped over during takeoff: up = {up}");
+    hub.set_sticks(hover, 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(2));
+
+    // Loiter: the sticks centred, the throttle in the middle.
+    rt.set_mode(FlightMode::ViewOnly);
+    wait_for_status("loiter", Duration::from_secs(5), &rt, |s| s.mode.to_uppercase().contains("LOITER"));
+    sleep(Duration::from_secs(3));
+    let start = rt.snapshot().state.position;
+    let mut furthest = 0.0f32;
+    for _ in 0..100 {
+        sleep(Duration::from_millis(100));
+        let s = rt.snapshot();
+        furthest = furthest.max((s.state.position - start).length());
+    }
+    let s = rt.snapshot();
+    println!(
+        "loiter: furthest {furthest:.2} m in 10 s, at {:.1} m up, {:.0} rpm, {:.1} A",
+        s.state.position.y,
+        s.state.rotor_speed[0] * 60.0 / std::f32::consts::TAU,
+        s.state.battery_current
+    );
+    assert!(furthest < 3.0, "wandered {furthest} m");
+    assert!(s.state.position.y > 4.0);
+
+    // Down again in stabilize, a little under the hover's collective.
+    rt.set_mode(FlightMode::Angle);
+    hub.set_sticks(hover - 0.06, 0.0, 0.0, 0.0);
+    let s = wait_for("touchdown", Duration::from_secs(30), &rt, |s| s.on_ground);
+    println!("touched down at {:.2} m/s", s.state.velocity.y);
+    assert!(s.state.velocity.length() < 2.5, "landed hard: {}", s.state.velocity);
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(1));
+    let s = rt.snapshot();
+    assert!((s.state.rotation * Vec3::Y).y > 0.95);
+    println!("loop: {:?}", s.stats);
+    assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
+    hub.set_arm_switch(false);
+    wait_for("ESC off", Duration::from_secs(3), &rt, |s| s.motor_commands[0] == 0.0);
 }
 
 /// The plane: arm, take off from the runway, level off, and check it flies
