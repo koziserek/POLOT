@@ -1387,7 +1387,9 @@ fn px4_reports_its_own_arming() {
     let start = polot_runtime::frames::from_geodetic(latitude, longitude, polot_runtime::frames::HOME_ALTITUDE);
     let north_wp = start + Vec3::new(0.0, 5.0, -15.0);
     let s = wait_for_status("the waypoint north", Duration::from_secs(30), &rt, |s| {
-        s.waypoint.is_some_and(|w| w.position.distance(north_wp) < 1.0)
+        // The number comes in its own message, which can trail the
+        // position by a moment.
+        s.waypoint.is_some_and(|w| w.position.distance(north_wp) < 1.0 && w.seq == Some(1))
     });
     assert_eq!(s.waypoint.unwrap().seq, Some(1));
 }
