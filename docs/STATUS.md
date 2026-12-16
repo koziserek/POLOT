@@ -1,9 +1,10 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-16, for release
-0.3 (autonomy: the PX4 autonomy setup, a rangefinder, a realistic GPS, the
-firmware's own arm state, video to QGroundControl), and since for optical
-flow. The README describes how things work;
+0.4: the helicopter (flown by the built-in controller, ArduPilot, PX4 and
+Rotorflight) and optical flow, on top of 0.3's autonomy work (the PX4
+autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
+state, video to QGroundControl). The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 

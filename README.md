@@ -1148,7 +1148,8 @@ the repository and so not in it. Music is looked for in `~/Music`, or where
 `POLOT_MUSIC` points. It brings GStreamer along, so `--video` works
 without setting anything up.
 
-`polot-full` adds two commands. `polot-firmware` builds the firmwares as
+`polot-full` adds two commands. `polot-firmware` builds the firmwares
+(Betaflight, ArduPilot, PX4 and Rotorflight) as
 `scripts/build-*.sh` do, into `~/.local/share/polot/third_party`: this is
 not a Nix build, because ArduPilot's and PX4's build systems fetch their
 submodules and Python packages themselves (some 3 GB, and a good while).

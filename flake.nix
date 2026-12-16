@@ -18,7 +18,7 @@
       # The flight model and its bridge to Godot.
       library = pkgs.rustPlatform.buildRustPackage {
         pname = "polot-godot";
-        version = "0.3.0";
+        version = "0.4.0";
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
@@ -37,7 +37,7 @@
       # written beside them later (the store is read-only).
       game = pkgs.stdenv.mkDerivation {
         pname = "polot";
-        version = "0.3.0";
+        version = "0.4.0";
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [ ./godot ./LICENSE ];
@@ -100,7 +100,7 @@
       firmwareHome = ''''${XDG_DATA_HOME:-$HOME/.local/share}/polot/third_party'';
 
       # Builds Betaflight (as a separate process and in-process), ArduPilot
-      # (copter and plane) and PX4 for the sim, as scripts/build-*.sh do in
+      # (copter, helicopter and plane), PX4 and Rotorflight for the sim, as scripts/build-*.sh do in
       # the source tree. Not a Nix build: ArduPilot's and PX4's own build
       # systems fetch their submodules and Python packages from the network,
       # some 3 GB, and take a good while.
@@ -118,7 +118,7 @@
           cp -r ${./patches} "$work/patches"
           chmod -R u+w "$work"
           if [ $# -eq 0 ]; then
-            set -- betaflight ardupilot px4
+            set -- betaflight ardupilot px4 rotorflight
           fi
           for which in "$@"; do
             echo "=== $which"
@@ -150,7 +150,7 @@
         default = game;
         polot = game;
         polot-full = pkgs.symlinkJoin {
-          name = "polot-full-0.3.0";
+          name = "polot-full-0.4.0";
           paths = [ full firmware game ];
           meta = game.meta // { mainProgram = "polot-full"; };
         };
