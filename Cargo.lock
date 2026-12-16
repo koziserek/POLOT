@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "polot-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glam 0.33.12",
  "parry3d",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "polot-godot"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "godot",
  "polot-core",
@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "polot-runtime"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "evdev",
  "libc",
