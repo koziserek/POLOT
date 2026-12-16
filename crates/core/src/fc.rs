@@ -125,6 +125,8 @@ pub struct BuiltinFc {
     plane_bank: f32,
     /// Whether it was armed on its last step.
     armed: bool,
+    /// The swashplate and tail, on a helicopter.
+    heli: crate::heli::HeliControl,
 }
 
 /// Airspeed the plane's gains are right at, m/s: the surfaces bite with the
@@ -172,7 +174,7 @@ impl BuiltinFc {
     pub fn with_rates(params: DroneParams, rates: Rates) -> Self {
         if params.is_plane() {
             let (rates, pid) = (Rates::default(), RateController::default());
-            return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false };
+            return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false, heli: Default::default() };
         }
         // The rates and gains are the racer's. Another airframe turns as
         // fast as it is built to, and its gains go with how hard its rotors
@@ -185,6 +187,11 @@ impl BuiltinFc {
             axis.max *= slower;
         }
         let mut pid = RateController::default();
+        if params.is_heli() {
+            // The helicopter has a controller of its own; the rates are
+            // the stick curves', scaled as above.
+            return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false, heli: Default::default() };
+        }
         let weaker = racer.authority() / params.authority();
         let quicker = (racer.motor_lag() / params.motor_lag()).min(1.0);
         for (gains, weaker) in pid.gains.iter_mut().zip(weaker.to_array()) {
@@ -192,7 +199,7 @@ impl BuiltinFc {
             gains.i *= weaker * quicker * quicker;
             gains.d *= weaker;
         }
-        Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false }
+        Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false, heli: Default::default() }
     }
 }
 
@@ -200,8 +207,11 @@ impl FlightController for BuiltinFc {
     fn step(&mut self, input: &FcInput) -> Outputs {
         let c = input.controls;
         self.armed = c.armed;
-        if !c.armed {
+        // A helicopter's controls keep working with the motor stopped (its
+        // throttle hold), to land it in autorotation.
+        if !c.armed && !(self.params.is_heli() && !input.on_ground) {
             self.pid.reset();
+            self.heli.reset();
             return Outputs::OFF;
         }
         if self.params.is_plane() {
@@ -232,11 +242,27 @@ impl FlightController for BuiltinFc {
             let most = LEVEL_MAX_TILT.to_radians();
             let quick = 7.0;
             let limit = 5.0;
-            let roll = (quick * (c.roll.clamp(-1.0, 1.0) * most - banked)).clamp(-limit, limit);
+            // A helicopter hangs a little to one side, its rotor leaning
+            // against the tail rotor's push.
+            let trim = self.params.heli.map_or(0.0, |h| h.trim.bank);
+            let roll = (quick * (c.roll.clamp(-1.0, 1.0) * most + trim - banked)).clamp(-limit, limit);
             let pitch = (quick * (c.pitch.clamp(-1.0, 1.0) * most - nosed)).clamp(-limit, limit);
             setpoint.x += levelling * (-pitch - setpoint.x);
             setpoint.z += levelling * (-roll - setpoint.z);
             setpoint.y *= 1.0 - 0.5 * levelling;
+        }
+        if let Some(h) = &self.params.heli {
+            let (motors, surfaces) = self.heli.step(
+                &self.params,
+                h,
+                c,
+                setpoint,
+                input.imu.gyro,
+                input.state,
+                input.on_ground,
+                input.dt,
+            );
+            return Outputs { motors, surfaces };
         }
         let demand = self.pid.update(setpoint, input.imu.gyro, input.dt);
         // The mixer works in thrust; thrust goes roughly with the square of
@@ -245,6 +271,7 @@ impl FlightController for BuiltinFc {
     }
 
     fn reset(&mut self) {
+        self.heli.reset();
         self.plane_trim = 0.0;
         self.plane_bank = 0.0;
         self.pid.reset();

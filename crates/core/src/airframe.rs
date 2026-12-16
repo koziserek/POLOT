@@ -2,6 +2,7 @@
 
 use glam::Vec3;
 
+use crate::heli::Heli;
 use crate::params::{DroneParams, MotorMount, Panel, AILERON, ELEVATOR, RUDDER};
 
 /// Thrust the lower rotor of a coaxial pair keeps, working in the wash of
@@ -32,6 +33,9 @@ pub enum Airframe {
     /// A 1.5 m high-wing trainer with a propeller in the nose, ailerons,
     /// elevator and rudder, on three wheels: 1.8 kg.
     Plane,
+    /// A 700-size model helicopter on 12S: one main rotor of 1.5 m with a
+    /// swashplate, a tail rotor on a boom, skids: 3.8 kg.
+    Heli,
 }
 
 /// How the rotors are arranged, as the autopilots name it. All have a pair
@@ -44,10 +48,13 @@ pub enum Layout {
     DodecaHexaX,
     /// A plane: one motor, ailerons, elevator and rudder.
     Plane,
+    /// A single-rotor helicopter: the ESC with its governor, three
+    /// swashplate servos (120 degrees apart) and the tail pitch servo.
+    Heli,
 }
 
 impl Airframe {
-    pub const ALL: [Airframe; 9] = [
+    pub const ALL: [Airframe; 10] = [
         Airframe::Racer,
         Airframe::Whoop,
         Airframe::Three,
@@ -57,6 +64,7 @@ impl Airframe {
         Airframe::X8,
         Airframe::X12,
         Airframe::Plane,
+        Airframe::Heli,
     ];
 
     /// Short name, for the command line and for file names.
@@ -71,6 +79,7 @@ impl Airframe {
             Airframe::X8 => "x8",
             Airframe::X12 => "x12",
             Airframe::Plane => "plane",
+            Airframe::Heli => "heli",
         }
     }
 
@@ -89,6 +98,7 @@ impl Airframe {
             Airframe::X8 => Layout::OctoQuadX,
             Airframe::X12 => Layout::DodecaHexaX,
             Airframe::Plane => Layout::Plane,
+            Airframe::Heli => Layout::Heli,
         }
     }
 
@@ -103,6 +113,7 @@ impl Airframe {
             Airframe::X8 => x8(),
             Airframe::X12 => x12(),
             Airframe::Plane => plane(),
+            Airframe::Heli => heli(),
         }
     }
 }
@@ -537,6 +548,139 @@ fn plane() -> DroneParams {
     }
 }
 
+fn heli() -> DroneParams {
+    // A 700-size electric model as it is typically built: 690 mm main
+    // blades on a 1.5 m rotor turning at 1800 rpm, 105 mm tail blades
+    // geared 4.5 to 1, a 520 KV motor geared 10.5 to 1 on 12S (2 x 6S
+    // 5000 mAh), a flybarless controller. 3.8 kg flying, on the light side.
+    // The hub stands 0.26 m above the centre of mass, the tail rotor 0.93 m
+    // behind it.
+    let degrees = |d: f32| d.to_radians();
+    let h = Heli {
+        // Clockwise from above, as most model helicopters turn: the body
+        // is pushed nose-left, and the tail rotor pushes the tail left.
+        rotation: 1.0,
+        // Two blades of 62 mm chord: blade area over disc area.
+        solidity: 2.0 * 0.062 / (std::f32::consts::PI * 0.75),
+        // A symmetrical section, less a little for the tips.
+        lift_slope: 5.5,
+        profile_drag: 0.011,
+        stall_lift: 1.1,
+        headspeed: 1800.0 * std::f32::consts::TAU / 60.0,
+        // The ESC's governor: a full signal asks for 2400 rpm, which it
+        // cannot quite reach under load; 75% holds 1800.
+        governor_top: 2400.0 * std::f32::consts::TAU / 60.0,
+        // From rest to the headspeed in about three seconds.
+        spool_rate: 0.25,
+        // Blade grips about 50 mm out and stiff dampers.
+        hub_stiffness: 140.0,
+        // Lock number about 4.5 (heavy blades): 16 / (4.5 x 188 rad/s).
+        flap_time: 0.019,
+        // A full servo throw is 24 degrees of blade pitch, of which the
+        // collective uses half either way and the cyclic up to ten degrees.
+        servo_pitch: degrees(24.0),
+        // CCPM 120: servos left front, right front and behind, as
+        // ArduPilot's H3-120 has them.
+        servo_azimuth: [degrees(-60.0), degrees(60.0), degrees(180.0)],
+        max_cyclic: degrees(10.0),
+        collective_range: degrees(12.0),
+        tail_radius: 0.125,
+        tail_solidity: 2.0 * 0.028 / (std::f32::consts::PI * 0.125),
+        tail_ratio: 4.5,
+        // 25 degrees of tail pitch either way of the 7 at the servo's centre.
+        tail_pitch: degrees(25.0),
+        tail_offset: degrees(7.0),
+        trim: Default::default(),
+    };
+    let mut p = DroneParams {
+        airframe: Airframe::Heli,
+        mass: 3.8,
+        // Long and narrow: about the nose (pitch) and the shaft (yaw) the
+        // boom and tail weigh in; in roll little but the blades do.
+        inertia: Vec3::new(0.30, 0.28, 0.09),
+        motors: vec![
+            // The main rotor's hub, then the tail rotor's.
+            MotorMount { position: Vec3::new(0.0, 0.26, 0.0), reaction: 1.0, efficiency: 1.0, axis: Vec3::Y },
+            MotorMount { position: Vec3::new(0.0, 0.07, 0.93), reaction: 0.0, efficiency: 0.0, axis: Vec3::NEG_X },
+        ],
+        panels: vec![
+            // The horizontal stabiliser halfway down the boom, in the
+            // rotor's wash, and the vertical fin under the tail rotor.
+            Panel {
+                position: Vec3::new(0.0, 0.03, 0.62),
+                normal: Vec3::Y,
+                area: 0.022,
+                aspect: 2.8,
+                incidence: 0.0,
+                stall: 0.3,
+                drag: 0.02,
+                control: None,
+                wash: 0.5,
+            },
+            Panel {
+                position: Vec3::new(0.0, -0.02, 0.9),
+                normal: Vec3::X,
+                area: 0.02,
+                aspect: 1.5,
+                incidence: 0.0,
+                stall: 0.3,
+                drag: 0.02,
+                control: None,
+                wash: 0.0,
+            },
+        ],
+        // Canopy and frame: little from ahead, more from the side and below.
+        drag_area: Vec3::new(0.09, 0.10, 0.025),
+        angular_drag: 0.002,
+        // What the generic sums want of a rotor, as a fixed-pitch rotor
+        // that hovers it at the headspeed would have them.
+        prop_radius: 0.75,
+        thrust_coeff: 1.05e-3,
+        torque_coeff: 0.087,
+        pitch_per_radian: 0.03,
+        rotor_drag_coeff: 0.0,
+        // Two 160 g blades, grips, main gear and tail drive.
+        rotor_inertia: 0.065,
+        // 520 KV through the 10.5:1 gearing, taken at the rotor.
+        motor_kv: 520.0 / 10.5 * std::f32::consts::TAU / 60.0,
+        motor_resistance: 0.03,
+        max_current: 150.0,
+        brake_current: 0.0,
+        // Gears, belt and bearings.
+        rotor_friction: 1.0e-3,
+        cells: 12,
+        capacity_ah: 5.0,
+        battery_resistance: 0.04,
+        wash_thrust_loss: 0.1,
+        wash_turbulence: 0.15,
+        idle: 0.0,
+        max_rate: 360.0,
+        // Two skids 0.26 m apart, then the nose, the head, the tail fin,
+        // the tail rotor and the four quarters of the main rotor.
+        contact_points: vec![
+            Vec3::new(-0.13, -0.22, -0.22),
+            Vec3::new(0.13, -0.22, -0.22),
+            Vec3::new(-0.13, -0.22, 0.18),
+            Vec3::new(0.13, -0.22, 0.18),
+            Vec3::new(0.0, 0.0, -0.45),
+            Vec3::new(0.0, 0.30, 0.0),
+            Vec3::new(0.0, -0.08, 0.95),
+            Vec3::new(-0.13, 0.07, 0.93),
+            Vec3::new(0.0, 0.26, -0.75),
+            Vec3::new(0.0, 0.26, 0.75),
+            Vec3::new(-0.75, 0.26, 0.0),
+            Vec3::new(0.75, 0.26, 0.0),
+        ],
+        collision_radius: 0.02,
+        restitution: 0.1,
+        friction: 0.6,
+        heli: Some(h),
+        ..DroneParams::default()
+    };
+    p.heli = Some(Heli { trim: h.hover(&p), ..h });
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,7 +694,8 @@ mod tests {
             let p = airframe.params();
             let key = airframe.key();
             assert_eq!(p.airframe, airframe);
-            if p.is_plane() {
+            assert_eq!(Airframe::from_key(key), Some(airframe));
+            if p.is_plane() || p.is_heli() {
                 continue;
             }
             assert_eq!(Airframe::from_key(key), Some(airframe));
@@ -581,7 +726,7 @@ mod tests {
         for airframe in Airframe::ALL {
             let key = airframe.key();
             let p = airframe.params();
-            if p.is_plane() {
+            if p.is_plane() || p.is_heli() {
                 continue;
             }
             let mut sim = Sim::new(p.clone());

@@ -26,7 +26,7 @@ use std::process::{Child, Command, Stdio};
 
 use polot_core::{
     DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, Layout, Outputs, PerRotor, Range, Surfaces,
-    AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
+    AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER, SWASH_SERVOS, TAIL_SERVO,
 };
 
 use polot_core::glam::{EulerRot, Quat};
@@ -117,6 +117,133 @@ THR_MIN 0
 THR_SLEWRATE 0
 ";
 
+/// Settings laid over ArduCopter's own for a simulated traditional
+/// helicopter (`copter-heli.parm`), the same way as for the multirotors:
+/// the mode switch, the arm switch on channel 7, nothing that takes the
+/// aircraft away from the pilot. The rotor is started by the motor
+/// interlock on channel 8, which we raise once the firmware has armed.
+const HELI_DEFAULTS: &str = "\
+# The mode switch (channel 5): acro low, loiter for watching, stabilize
+# from its middle up.
+FLTMODE1 1
+FLTMODE2 5
+FLTMODE3 1
+FLTMODE4 0
+FLTMODE5 0
+FLTMODE6 0
+# Arm and disarm on channel 7; the motor interlock (the rotor turning) on
+# channel 8.
+RC7_OPTION 153
+RC8_OPTION 32
+ARMING_SKIPCHK -1
+FS_THR_ENABLE 0
+FS_GCS_ENABLE 0
+FS_EKF_ACTION 0
+FS_CRASH_CHECK 0
+DISARM_DELAY 0
+ACRO_TRAINER 0
+ACRO_OPTIONS 1
+SCHED_LOOP_RATE 400
+ATC_RATE_FF_ENAB 1
+# Outputs 1 to 3 the swashplate servos (CCPM 120: left front, right front,
+# behind), 4 the tail pitch servo, 8 the ESC with its governor.
+SERVO1_FUNCTION 33
+SERVO2_FUNCTION 34
+SERVO3_FUNCTION 35
+SERVO4_FUNCTION 36
+SERVO8_FUNCTION 31
+SERVO4_MIN 1000
+SERVO4_MAX 2000
+SERVO4_TRIM 1500
+SERVO8_MIN 1000
+SERVO8_MAX 2000
+H_SW_TYPE 3
+H_SW_COL_DIR 0
+H_SW_LIN_SVO 0
+H_FLYBAR_MODE 0
+# The tail: a servo, no gyro of its own; the tail rotor is set up to hold
+# the heading in the hover with the servo centred, so no collective to yaw
+# mixing.
+H_TAIL_TYPE 0
+H_COL2YAW 0
+# The ESC's governor holds the headspeed at the setpoint (75%: 1800 rpm).
+H_RSC_MODE 2
+H_RSC_SETPOINT 75
+H_RSC_IDLE 0
+H_RSC_RAMP_TIME 3
+H_RSC_RUNUP_TIME 6
+# The collective as the built-in controller has it: the stick from end to
+# end, straight, in stabilize as in acro.
+IM_STB_COL_1 0
+IM_STB_COL_2 40
+IM_STB_COL_3 60
+IM_STB_COL_4 100
+IM_ACRO_COL_EXP 0
+";
+
+/// The parameters for the helicopter: its collective and cyclic throws
+/// (servo signal per degree of blade pitch, from the airframe), the hover,
+/// and rate gains worked out from how the disc moves the body.
+fn heli_settings(p: &DroneParams, h: &polot_core::Heli) -> String {
+    let mut s = String::from(HELI_DEFAULTS);
+    s.push_str(&rangefinder_settings(p));
+    let mut set = |name: &str, value: f32| {
+        let _ = writeln!(s, "{name} {value}");
+    };
+    set("FRAME_CLASS", 6.0);
+    // A servo signal of +-500 us is +-servo_pitch of blade pitch.
+    let range = h.collective_range;
+    let us = |pitch: f32| 1500.0 + 500.0 * pitch / h.servo_pitch;
+    set("H_COL_MIN", us(-range).round());
+    set("H_COL_MAX", us(range).round());
+    set("H_COL_ANG_MIN", -range.to_degrees());
+    set("H_COL_ANG_MAX", range.to_degrees());
+    set("H_COL_ZERO_THRST", 0.0);
+    set("H_COL_LAND_MIN", -2.0);
+    set("H_COL_HOVER", 0.5 + 0.5 * h.trim.collective / range);
+    // A full roll or pitch output moves the servos by 0.9 of their throw
+    // (ArduPilot's mixer): cap it at the head's most cyclic.
+    let full = 0.9 * h.servo_pitch;
+    set("H_CYC_MAX", (4500.0 * h.max_cyclic / full).round());
+    // The tail rotor pushes the helicopter sideways: it hangs a little to
+    // the right to hold its place (centidegrees).
+    set("ATC_HOVR_ROL_TRM", (h.trim.bank.to_degrees() * 100.0).round());
+    set("ACRO_RP_RATE", p.max_rate);
+    set("ACRO_Y_RATE", 0.75 * p.max_rate);
+    set("INS_GYRO_FILTER", 40.0);
+    // Feed-forward: the disc tilt that the hub's lag takes away at a rate
+    // of turn, in units of full cyclic; then the correction, scaled by the
+    // body's inertia over the hub's stiffness, softer than the built-in
+    // controller's for ArduPilot's slower loop.
+    for (axis, inertia) in [("RLL", p.inertia.z), ("PIT", p.inertia.x)] {
+        let per_unit = full;
+        let kp = 12.0 * inertia / h.hub_stiffness / per_unit;
+        set(&format!("ATC_RAT_{axis}_FF"), h.flap_time / per_unit);
+        set(&format!("ATC_RAT_{axis}_P"), kp);
+        set(&format!("ATC_RAT_{axis}_I"), 6.0 * kp);
+        set(&format!("ATC_RAT_{axis}_D"), 0.0);
+        set(&format!("ATC_RAT_{axis}_IMAX"), 0.4);
+        set(&format!("ATC_RAT_{axis}_ILMI"), 0.0);
+        set(&format!("ATC_RAT_{axis}_FLTT"), 20.0);
+        set(&format!("ATC_RAT_{axis}_FLTE"), 0.0);
+        set(&format!("ATC_RAT_{axis}_FLTD"), 0.0);
+        set(&format!("ATC_ANG_{axis}_P"), 4.5);
+    }
+    set("ATC_RAT_YAW_P", 0.2);
+    set("ATC_RAT_YAW_I", 0.4);
+    set("ATC_RAT_YAW_D", 0.0);
+    set("ATC_RAT_YAW_FF", 0.0);
+    set("ATC_RAT_YAW_IMAX", 0.6);
+    set("ATC_RAT_YAW_FLTT", 20.0);
+    set("ATC_RAT_YAW_FLTE", 0.0);
+    set("ATC_ANG_YAW_P", 4.5);
+    set("ATC_INPUT_TC", 0.15);
+    set("ATC_ACC_R_MAX", 0.0);
+    set("ATC_ACC_P_MAX", 0.0);
+    set("ATC_ACC_Y_MAX", 0.0);
+    s
+}
+
 /// The rangefinder (see `polot_core::Rangefinder`): a lidar of 0.1 to 40 m
 /// looking down, halfway from the centre of mass to the ground, read from
 /// the `rng_1` we send (ArduPilot's simulated type 100). Copter's altitude
@@ -168,6 +295,9 @@ fn frame(layout: Layout) -> (u8, &'static [usize]) {
         Layout::DodecaHexaX => (12, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
         // ArduPlane: aileron, elevator, throttle, rudder.
         Layout::Plane => (0, &[2]),
+        // ArduCopter for a traditional helicopter: its RSC output (the
+        // ESC, on output 8) drives the rotor; the servos are read apart.
+        Layout::Heli => (6, &[7]),
     }
 }
 
@@ -177,6 +307,9 @@ fn frame(layout: Layout) -> (u8, &'static [usize]) {
 pub fn settings_for(p: &DroneParams) -> String {
     if p.is_plane() {
         return plane_settings(p);
+    }
+    if let Some(h) = &p.heli {
+        return heli_settings(p, h);
     }
     let racer = DroneParams::default();
     let weaker = racer.authority() / p.authority();
@@ -246,9 +379,14 @@ pub struct ArduPilotSitl {
     motors: PerRotor,
     /// Which of the firmware's outputs drives each of our rotors.
     outputs: &'static [usize],
-    /// Control surface positions, on a plane.
+    /// Control surface positions, on a plane; the swashplate and tail
+    /// servos on a helicopter.
     surfaces: Surfaces,
     plane: bool,
+    heli: bool,
+    /// When the arm switch went on, by our clock: the helicopter's motor
+    /// interlock follows the firmware's arming.
+    arm_switch_on: Option<f64>,
     /// Steps since the firmware last sent its outputs.
     since_outputs: u32,
     /// Our own clock for the firmware: sim time starts again on a reset.
@@ -266,10 +404,17 @@ impl ArduPilotSitl {
     pub fn launch(config: &ArduPilotConfig) -> io::Result<Self> {
         // A plane is flown by ArduPlane, built beside ArduCopter.
         let plane = config.params.is_plane();
+        // A helicopter by ArduCopter built for one.
+        let heli = config.params.is_heli();
         let (binary, defaults) = if plane {
             (
                 config.binary.with_file_name("arduplane"),
                 config.defaults.with_file_name("arduplane-defaults.parm"),
+            )
+        } else if heli {
+            (
+                config.binary.with_file_name("arducopter-heli"),
+                config.defaults.with_file_name("arducopter-heli-defaults.parm"),
             )
         } else {
             (config.binary.clone(), config.defaults.clone())
@@ -290,7 +435,7 @@ impl ArduPilotSitl {
         let ours = workdir.join("polot.parm");
         if !ours.exists() {
             fs::write(&ours, settings_for(&config.params))?;
-        } else if !plane {
+        } else if !plane && !heli {
             // A file from before the mode switch had modes on it, when every
             // position was acro: give it today's, and leave the rest alone.
             let had = fs::read_to_string(&ours)?;
@@ -348,6 +493,8 @@ impl ArduPilotSitl {
             outputs,
             surfaces: [0.0; MAX_SURFACES],
             plane,
+            heli,
+            arm_switch_on: None,
             since_outputs: 0,
             time: 0.0,
             line: String::with_capacity(512),
@@ -382,6 +529,13 @@ impl ArduPilotSitl {
                     self.surfaces[surface] = ((pwm(output) as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0);
                 }
             }
+            if self.heli {
+                // The swashplate servos on outputs 1 to 3 and the tail's on
+                // 4, each +-500 us about the middle; the ESC on 8.
+                for (surface, output) in SWASH_SERVOS.into_iter().chain([TAIL_SERVO]).zip([0, 1, 2, 3]) {
+                    self.surfaces[surface] = ((pwm(output) as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0);
+                }
+            }
             got = true;
         }
         got
@@ -400,7 +554,21 @@ impl ArduPilotSitl {
         let position = ned(if gps.realistic { s.position + gps.error.with_y(0.0) } else { s.position });
         let velocity = ned(s.velocity);
         let q = attitude_ned(s.rotation);
-        let rc = rc_channels(input);
+        let mut rc = rc_channels(input);
+        if self.heli {
+            // The motor interlock: up once the firmware has armed (it will
+            // not arm with it up), or a few seconds after the switch if it
+            // does not say.
+            let since = match (input.controls.armed, self.arm_switch_on) {
+                (false, _) => None,
+                (true, None) => Some(self.time),
+                (true, Some(t)) => Some(t),
+            };
+            self.arm_switch_on = since;
+            let armed = self.watch.as_ref().and_then(|w| w.status().armed);
+            let waited = since.is_some_and(|t| self.time - t > if armed.is_some() { 0.5 } else { 3.0 });
+            rc[7] = if waited && armed != Some(false) { 2000 } else { 1000 };
+        }
         // Out of its reach the lidar reads beyond its limits.
         let rng = match self.range {
             Range::Measured(d) => d,
@@ -480,6 +648,9 @@ impl FlightController for ArduPilotSitl {
     fn name(&self) -> &str {
         if self.plane {
             return "ArduPilot SITL (ArduPlane)";
+        }
+        if self.heli {
+            return "ArduPilot SITL (ArduCopter heli)";
         }
         "ArduPilot SITL"
     }

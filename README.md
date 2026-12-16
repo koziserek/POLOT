@@ -94,8 +94,9 @@ process, `POLOT_SCHED=default` the loop as well, for comparing.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are eight, and a plane (`crates/core/src/airframe.rs`),
-picked on the start screen or with `-- --drone=<name>`:
+motors and battery. There are eight, a plane and a helicopter
+(`crates/core/src/airframe.rs`), picked on the start screen or with
+`-- --drone=<name>`:
 
 | Name | What | Weight | Thrust to weight |
 | --- | --- | --- | --- |
@@ -108,6 +109,7 @@ picked on the start screen or with `-- --drone=<name>`:
 | `x8` | coaxial quad, eight 15" rotors on four arms | 14 kg | 3.0 |
 | `x12` | coaxial hexa ("6x2"), twelve 15" rotors on six arms | 24 kg | 2.7 |
 | `plane` | 1.5 m high-wing trainer on three wheels, 10" prop, 3S | 1.8 kg | 0.9 |
+| `heli` | 700-size model helicopter, 1.5 m rotor at 1800 rpm, 12S | 3.8 kg | (collective) |
 
 All are estimates of typical builds, as the racer is. Flat out and level
 the 15" craft make 16 to 18 m/s and the hexa 14: a prop's thrust is taken
@@ -151,6 +153,71 @@ and PX4 fly it by rates: the sticks ask for a rate of roll and of pitch, the
 throttle is the motor's and the rudder is the pilot's. The firmwares are on
 their stock plane gains and get an airspeed reading. Race tracks and spawn
 points are laid out for multirotors; a plane needs open ground.
+
+### The helicopter
+
+A 700-size electric model as it is usually built (`crates/core/src/heli.rs`):
+a two-bladed main rotor of 1.5 m turning clockwise seen from above, a
+flybarless head with a CCPM 120 swashplate on three servos, a tail rotor of
+25 cm geared 4.5 to 1 off the main rotor with a fourth servo for its pitch,
+a 520 KV motor geared 10.5 to 1 on 12S, and an ESC whose governor holds the
+headspeed. Its outputs are the ESC's throttle (the first motor signal, which
+asks the governor for a share of 2400 rpm: 75 % is 1800) and the four servos
+(the surfaces channels: swashplate servo 1 left front, 2 right front, 3
+behind, then the tail).
+
+- **Rotors:** both are worked out by blade element and momentum theory with
+  a uniform inflow. Thrust comes from the blade pitch and the air through the
+  disc: the induced flow, which lags the thrust a little (dynamic inflow),
+  climbing and descending, and flying across, which gives translational lift.
+  Torque is the induced and the profile power; the blades stall past a mean
+  lift coefficient of 1.1 and their drag rises steeply. Sinking slowly into
+  its own wake the induced flow follows the measured curve of the vortex ring
+  state (thrust drops and shakes); faster down the rotor is a windmill.
+- **Rotor speed** is a state: the motor drives it through a one-way bearing,
+  the governor's PI loop holding the headspeed against the collective's load
+  (up to 150 A); with the motor off the rotor turns on what the air gives it.
+- **Cyclic:** the disc tilts after the swashplate with a lag of about a
+  third of a rotor turn and is left behind when the body turns, which damps
+  it; tilted, it pulls the body round through the hub's stiffness and the
+  thrust acting 26 cm above the centre of mass. Flying across, it blows back
+  and leans to the advancing side.
+- **Tail rotor** on the boom, 0.93 m behind the shaft, pushing against the
+  main rotor's torque; its power is taken from the main rotor. It pushes the
+  helicopter sideways too, so it hovers banked about 5 degrees right.
+- Fuselage drag, a horizontal stabiliser in the rotor's wash and a vertical
+  fin; two skids, and the rotor's tips can hit things.
+
+It hovers at 2.8 degrees of collective at 1800 rpm, the main rotor taking
+about 570 W (13 A from the pack), and flies at 34 m/s (120 km/h) banked
+forward at the 30 degrees the self-levelling allows, drawing about 2.9 kW. With the motor off and three degrees
+of negative collective it autorotates at about 7 m/s down at 10 m/s forward,
+the rotor at 1230 to 1300 rpm; a flare at 12 m and the collective pulled at
+the bottom put it down at half a metre a second.
+
+**Flying it.** The throttle stick is the collective, straight from -12
+degrees at the bottom to +12 at the top: the middle is zero thrust, and it
+hovers at about 62 %. Below the middle it is pushed down, which is how a
+helicopter descends quickly; keep the stick low on the ground only briefly
+(it pushes into the ground and draws current). On the built-in controller,
+arming starts the governor, which brings the rotor up to speed in about
+three seconds (wait for it before lifting); the controller flies it by
+rates in acro and levels it in angle and horizon, with the hover's bank
+taken into account. Disarming in the air stops the motor but not the
+controls, as a model's throttle hold: lower the collective at once to keep
+the rotor turning, and flare at the bottom.
+
+On ArduPilot (ArduCopter built for a traditional helicopter, `arducopter-heli`,
+by the same script) the arm switch arms, and once the firmware has armed it
+raises the motor interlock on channel 8 (RC8_OPTION 32), which starts the
+rotor: about three seconds of governor ramp. The collective is the same
+straight line from -12 to +12 degrees in stabilize as in acro (H_COL_MIN
+1250, H_COL_MAX 1750, IM_STB_COL_* straight). Stabilize self-levels and
+holds the heading; acro flies by rates; loiter and altitude hold work on the
+GPS and the barometer with the stick in the middle. Disarming in the air
+stops the rotor's drive; autorotation through ArduPilot (the interlock off
+while armed) has not been tried, nor has inverted flight. Betaflight and PX4 do not
+fly it.
 
 ## Collisions
 
@@ -681,7 +748,7 @@ Each needs its own one-off build, which downloads about 1 GB and takes some
 minutes (on NixOS the scripts fetch their tools themselves):
 
 ```sh
-scripts/build-ardupilot.sh    # ArduCopter 4.7.3, and ArduPlane from the same source
+scripts/build-ardupilot.sh    # ArduCopter 4.7.3, and ArduPlane and ArduCopter-heli from the same source
 scripts/build-px4.sh          # PX4 1.18.0
 ```
 

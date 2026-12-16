@@ -323,6 +323,8 @@ func _ready() -> void:
 		model.setup_plane(drone.get_rotor_layout(), drone.get_prop_radius())
 	elif drone.get_airframe() == "whoop":
 		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius())
+	elif drone.is_heli():
+		model.setup_heli(drone.get_rotor_layout(), drone.get_prop_radius())
 	else:
 		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
 	# A bigger airframe is watched from further back.
@@ -621,7 +623,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				drone.set_noclip(not drone.is_noclip())
 				Radio.say("noclip on: nothing is solid" if drone.is_noclip() else "noclip off")
 			KEY_Z:
-				if drone.is_plane():
+				if drone.is_plane() or drone.is_heli():
 					Radio.say("turtle mode is for multirotors")
 				else:
 					drone.set_turtle(not drone.is_turtle())

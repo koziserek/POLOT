@@ -24,6 +24,8 @@ pub struct State {
     pub battery_voltage: f32,
     /// Current being drawn from the battery, A.
     pub battery_current: f32,
+    /// A helicopter's rotor disc, inflow and governor.
+    pub heli: crate::heli::HeliState,
 }
 
 impl Default for State {
@@ -38,6 +40,7 @@ impl Default for State {
             battery_used_ah: 0.0,
             battery_voltage: 0.0,
             battery_current: 0.0,
+            heli: Default::default(),
         }
     }
 }
@@ -165,7 +168,25 @@ impl State {
         // in its wash.
         let mut wash = Vec3::ZERO;
         let mut battery_current = 0.0;
-        for (i, mount) in p.motors.iter().enumerate() {
+        if let Some(h) = &p.heli {
+            let (f, t, current, w) = crate::heli::step(
+                self,
+                p,
+                h,
+                signals[0],
+                surfaces,
+                air_velocity,
+                around.clearance[0],
+                around.turbulence[0],
+                p.open_circuit_voltage(self.battery_used_ah),
+                dt,
+            );
+            force += f;
+            torque += t;
+            battery_current = current;
+            wash = w;
+        }
+        for (i, mount) in p.motors.iter().enumerate().filter(|_| p.heli.is_none()) {
             let w = self.rotor_speed[i];
 
             // --- Motor: current from the voltage left over after back-EMF.

@@ -79,8 +79,11 @@ pub struct DroneParams {
     /// The rotors, at most [`MAX_ROTORS`]. A quad's are in Betaflight's
     /// order: rear-right, front-right, rear-left, front-left.
     pub motors: Vec<MotorMount>,
-    /// Wing, tail and fuselage, on a plane; none on a multirotor.
+    /// Wing, tail and fuselage, on a plane; a helicopter's fins; none on a
+    /// multirotor.
     pub panels: Vec<Panel>,
+    /// The rotor system of a helicopter; `None` for everything else.
+    pub heli: Option<crate::heli::Heli>,
     /// Drag area (Cd·A) of the frame seen along each body axis, m².
     pub drag_area: Vec3,
     /// Rotational drag, N·m per rad/s.
@@ -193,6 +196,7 @@ impl Default for DroneParams {
                 },
             ],
             panels: Vec::new(),
+            heli: None,
             drag_area: Vec3::new(0.010, 0.015, 0.008),
             angular_drag: 0.0005,
 
@@ -284,6 +288,11 @@ impl DroneParams {
 
     /// Throttle stick position (0..1) at which the built-in controller hovers.
     pub fn hover_throttle(&self) -> f32 {
+        if let Some(h) = &self.heli {
+            // The stick sets the collective, from one end of its range to
+            // the other.
+            return (0.5 + 0.5 * h.trim.collective / h.collective_range).clamp(0.0, 1.0);
+        }
         // It commands thrust fractions and sends their square root to the ESCs.
         let fraction = self.hover_signal().powi(2);
         ((fraction - self.idle) / (1.0 - self.idle)).clamp(0.0, 1.0)
@@ -307,7 +316,12 @@ impl DroneParams {
 
     /// Whether it flies on a wing.
     pub fn is_plane(&self) -> bool {
-        !self.panels.is_empty()
+        self.airframe.layout() == crate::airframe::Layout::Plane
+    }
+
+    /// Whether it is a helicopter.
+    pub fn is_heli(&self) -> bool {
+        self.heli.is_some()
     }
 
     /// How many rotors the airframe has.

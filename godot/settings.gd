@@ -18,6 +18,7 @@ const DRONES := {
 	"x8": "Coaxial quad (4x2), 15\" props, 14 kg",
 	"x12": "Coaxial hexa (6x2), 15\" props, 24 kg",
 	"plane": "Plane, 1.5 m trainer, 1.8 kg",
+	"heli": "Helicopter, 700 size, 12S, 3.8 kg",
 }
 const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy"]
 const CONTROLLER_NAMES := {
@@ -65,9 +66,10 @@ static func px4_dir() -> String:
 static func controller_flies(id: String, drone_id: String) -> bool:
 	if id == "betaflight" or id == "betaflight-sitl":
 		return drone_id in ["racer", "whoop", "three", "longrange"]
-	if id == "px4-autonomy":
-		# Its modes and failsafes are set up for multirotors.
-		return drone_id != "plane"
+	if id == "px4-sitl" or id == "px4-autonomy":
+		# Not set up for a helicopter (ArduPilot flies it); the autonomy
+		# setup's modes and failsafes are for multirotors.
+		return drone_id != "heli" and (id == "px4-sitl" or drone_id != "plane")
 	return true
 
 

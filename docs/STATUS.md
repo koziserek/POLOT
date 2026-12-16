@@ -36,6 +36,7 @@ pilot on the sticks.
 | `x8`, coaxial quad, 14 kg | yes | no | yes | yes |
 | `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes |
 | `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes |
+| `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | no |
 
 - Betaflight flies the small quads (racer, whoop, 3", 7") on its stock
   tune. Asked to fly anything else it hands over to the built-in controller
@@ -45,6 +46,12 @@ pilot on the sticks.
   `/`. No failsafe takes the sticks away, except in PX4's autonomy setup
   (`--fc=px4-autonomy`, multirotors only), which has PX4's stock modes and
   failsafes.
+- The helicopter is flown by the built-in controller and by ArduCopter
+  built for a traditional helicopter (`arducopter-heli`, from
+  `scripts/build-ardupilot.sh`), which raises the motor interlock (channel
+  8) itself once the firmware has armed. PX4 is not set up for it: the
+  start screen greys PX4 out, and asked anyway the game falls back to the
+  built-in controller and says why.
 - Every airframe's numbers are estimates of typical builds, not measurements.
 
 ## Running it
@@ -193,10 +200,10 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (58 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the video link budget | pass |
+| Core (64 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the video link budget | pass |
 | Runtime units (28, and 1 ignored) | Frames, MAVLink framing and parsing, PX4's setups, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
-| `autopilots` (25) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; the rangefinder and terrain following; the GPS lost under a roof and found again; the firmware's own arm state | pass |
+| `autopilots` (27) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; the rangefinder and terrain following; the GPS lost under a roof and found again; the firmware's own arm state | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle | pass on a quiet machine |
 
 A firmware flight test arms, climbs, checks each stick turns the aircraft
@@ -209,7 +216,9 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - **By automated flight in the test harness:** everything in the table above.
 - **In the game, by script:** every airframe draws correctly; ArduPilot
   started with the x12 and PX4 with the hexa; the plane flew away off the
-  catapult on the built-in controller, ArduPlane and PX4. The citadel's
+  catapult on the built-in controller, ArduPlane and PX4; the helicopter
+  drew right, spooled up, took off and flew forward on the built-in
+  controller and on ArduCopter-heli. The citadel's
   outer wall: the drone was dropped onto each gallery, the wall-walk, the
   passages through a wall tower and a gate tower, and a tower's top, and
   came to rest where it should. The keys `Y`, `U`, `Z` and `X` were pressed
@@ -228,6 +237,10 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - ArduPilot following the terrain by the rangefinder, and its loiter
   tracking the ground (`SURFTRAK_MODE`), in flight.
 - The whoop on ArduPilot or PX4.
+- The helicopter from the sticks; its autorotation through ArduPilot (the
+  motor interlock off while armed: the bridge has no switch for it); inverted
+  flight; ArduPilot's own governor (`H_RSC_MODE 4`), which would need the
+  rotor speed sent to it.
 
 - Flying ArduPilot, PX4, the big multirotors or the plane from the sticks.
   How they feel is unknown.
@@ -378,6 +391,19 @@ runs is put into passthrough, unless `POLOT_RECEIVER=off`.
 The radio or gamepad is read directly from Linux's input layer
 and needs read access to `/dev/input`. With a radio plugged in, scripted or
 keyboard sticks are ignored.
+
+**The helicopter.** A model of the usual kind, not a validated one: uniform
+inflow, flapping as a first-order lag with no cross-coupling of the axes
+(a real head's pitch-roll coupling is left to the flight controller to
+cancel, and there is none), no retreating blade stall or compressibility,
+the governor an ideal PI loop in the ESC. The power it hovers on (about
+660 W from the pack) is on the low side for a 700 (a light one at a gentle
+headspeed). With the throttle stick low on the ground the collective is
+-12 degrees, which pushes it down and draws some 60 A while the rotor is at
+speed. The sound is the multirotors' synthesis: the main rotor's blade
+passing is a low thump, the tail rotor turns three times faster than the
+sound's top speed and is held at its loudest. Lessons and courses are laid
+out for multirotors; the racing line is not worked out for it.
 
 **Other platforms.** Shelved. The code compiles for Windows, macOS, ARM Linux
 and Android, and a Windows library links, but nothing was run there. Off

@@ -807,7 +807,7 @@ mod tests {
         let mut laps = Vec::new();
         for a in Airframe::ALL {
             let p = a.params();
-            if p.is_plane() {
+            if p.is_plane() || p.is_heli() {
                 continue;
             }
             let line = plan(&p, &world, &gates, Duration::from_secs(2));
@@ -816,6 +816,6 @@ mod tests {
             assert!(line.lap.is_finite() && line.lap > 0.0 && line.blocked == 0, "{a:?}");
             laps.push(line.lap);
         }
-        assert_eq!(laps.len(), Airframe::ALL.len() - 1);
+        assert_eq!(laps.len(), Airframe::ALL.len() - 2);
     }
 }

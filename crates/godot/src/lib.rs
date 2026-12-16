@@ -344,7 +344,7 @@ impl Drone {
     /// `racing_line_ready`. False for a plane, which it does not suit.
     #[func]
     fn plan_racing_line(&mut self, openings: PackedVector3Array, seconds: f32) -> bool {
-        if self.params.is_plane() {
+        if self.params.is_plane() || self.params.is_heli() {
             return false;
         }
         let v = |g: Vector3| Vec3::new(g.x, g.y, g.z);
@@ -529,8 +529,8 @@ impl Drone {
         best
     }
 
-    /// Which airframe to fly: "racer", "whoop", "three", "longrange", "heavy", "hexa", "x8", "x12" or
-    /// "plane". Best
+    /// Which airframe to fly: "racer", "whoop", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane" or
+    /// "heli". Best
     /// called before the node enters the tree; later it restarts the flight
     /// on the built-in controller. False if there is no such airframe.
     #[func]
@@ -639,6 +639,10 @@ impl Drone {
         let Some(setup) = Px4Setup::from_key(&setup.to_string()) else {
             return GString::from(format!("no PX4 setup \"{setup}\": fpv or autonomy").as_str());
         };
+        if self.params.is_heli() {
+            self.start(None);
+            return GString::from("PX4 is not set up for the helicopter here: pick the built-in controller or ArduPilot");
+        }
         self.runtime = None;
         let fc = Px4Sitl::launch(&Px4Config {
             build: build.to_string().into(),
@@ -669,6 +673,13 @@ impl Drone {
     #[func]
     fn is_plane(&self) -> bool {
         self.params.is_plane()
+    }
+
+    /// Whether the airframe is a helicopter. Its surfaces (`get_surfaces`)
+    /// are then the three swashplate servos and the tail pitch servo.
+    #[func]
+    fn is_heli(&self) -> bool {
+        self.params.is_heli()
     }
 
     /// Where the control surfaces are, each -1..1: aileron (positive rolls
