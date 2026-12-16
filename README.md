@@ -1914,6 +1914,63 @@ again afterwards.
 `X` switches noclip on and off: nothing is solid, the ground included, so
 keep flying or it falls for ever. `R` brings it back.
 
+## Benchmark
+
+`godot/tools/bench.gd` measures the frame rate the way the game is flown:
+`main.tscn` on a map, the racer, its on-board camera and the glass-cockpit
+flight display, carried along fixed paths at flying speeds. The drone node
+is pinned to the path every frame (after the sim has moved it and after
+`main.gd` has drawn its displays), so the picture is the game's own FPV
+camera with the craft's model in front of it; the sim keeps running on its
+thread with the craft disarmed at the spawn. Each path is flown once three
+times as fast to warm up (shaders, ground cover, caches) and then once
+measured. Vsync is off.
+
+```sh
+scripts/bench.sh --resolution=3840x2160 -- --map=res://maps/citadel_v2.tscn
+scripts/bench.sh --resolution=2560x1440 --repeat=2 -- --map=res://maps/valley.tscn
+scripts/bench.sh --offscreen -- --map=res://maps/citadel_v2.tscn --path=street --toggle=sun_shadows,grass
+scripts/bench.sh -- --map=res://maps/citadel.tscn --render-scale=0.67 --scaler=fsr2
+```
+
+`bench.sh` options (before `--`): `--resolution=WxH` (3840x2160), `--repeat=N`,
+`--out-dir=` (`bench-results/`), `--offscreen` (draw into a private headless
+Wayland compositor, weston at 1000 Hz, on the same graphics card, so it runs
+beside a desktop in use) and `--godot=` (or `$GODOT`; `$GODOT_ARGS` goes to
+Godot, e.g. `--render-thread separate`). `bench.gd` options (after `--`):
+
+- `--map=` the map; `--path=a,b` some of its paths (default all);
+- `--render-scale=0.67` and `--scaler=fsr2|fsr|bilinear` (FSR 2 by default);
+- `--toggle=a,b` switch things off to see what they cost: `sun_shadows`,
+  `lights`, `light_shadows`, `kits` (everything from the bought packs),
+  `houses`, `clutter`, `trees`, `grass`, `water`, `ssao`, `ssil`, `ssr`,
+  `glow`, `fog`, `vfog`, `sdfgi`, `clouds`, `msaa`, `smaa`, `hud`, `sim`
+  (paused), `lod_off` (every mesh at full detail), `map_scripts` (the map's
+  own `_process`);
+- `--hud=0..3` the flight display (3, glass cockpit, by default);
+- `--warmup-speed=3`, `--shots=<dir>` (five pictures along each path),
+  `--inventory` (no flying: instances, triangles and shadow casters under
+  each part of the map), `--out=` the JSON file (bench.sh sets it).
+
+The paths: on the citadels (generated, simple, fancy and v2 share the plan)
+`street` (the main streets of tiers 1, 2 and 3 at 20 m/s, hopping over the
+walls between them), `walls` (in over the barbican and the main gate, then
+along the outer wall above its towers at 55 to 62 m, 25 m/s), `fields` (low
+over the fields and orchards to the east, 25 m/s) and `keel360` (once round
+in 16 s from above the tip of the keel, the whole city in view); on the
+valley `course` (its race course at 2 m, 16 m/s); on the islands `coast`.
+
+For each path it prints and writes: average fps, 1 % and 0.1 % lows (the
+mean frame time of the slowest 1 % and 0.1 % of frames, as fps), the worst
+frame, `scripts` (every node's `_process` of the frame, from the first to
+the last: the game's scripts, the sim's hand-over), `render-cpu` (the CPU
+time RenderingServer spends culling and recording the frame:
+`get_frame_setup_time_cpu` plus the viewport's measured CPU time), `gpu`
+(the viewport's GPU time, from timestamps), draw calls, primitives and
+objects of the camera's pass and of the shadow passes, the main thread's CPU
+time per frame (from `/proc`), and whether the path is GPU-bound (GPU busy
+more than 85 % of the frame) or CPU-bound (less than 70 %).
+
 ## Test
 
 ```sh

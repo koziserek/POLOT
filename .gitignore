@@ -20,3 +20,4 @@ godot/bistro/
 
 # Builds to hand out (scripts/build-release.sh).
 /dist/
+/bench-results/
