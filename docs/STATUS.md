@@ -27,18 +27,18 @@ pilot on the sticks.
 
 ## What flies what
 
-| Airframe (`--drone=`) | Built-in | Betaflight | ArduPilot | PX4 |
-| --- | --- | --- | --- | --- |
-| `racer`, 5" quad, 0.65 kg | yes | yes | yes | yes |
-| `whoop`, 65 mm, 23 g | yes | yes | not tried | not tried |
-| `three`, 3" quad, 0.22 kg | yes | yes | yes | yes |
-| `longrange`, 7" quad, 0.95 kg | yes | yes | yes | yes |
-| `heavy`, quad on 15" props, 8 kg | yes | no | yes | yes |
-| `hexa`, 10" props, 2.8 kg | yes | no | yes | yes |
-| `x8`, coaxial quad, 14 kg | yes | no | yes | yes |
-| `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes |
-| `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes |
-| `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | yes (its helicopter airframe) |
+| Airframe (`--drone=`) | Built-in | Betaflight | ArduPilot | PX4 | Rotorflight |
+| --- | --- | --- | --- | --- | --- |
+| `racer`, 5" quad, 0.65 kg | yes | yes | yes | yes | no |
+| `whoop`, 65 mm, 23 g | yes | yes | not tried | not tried | no |
+| `three`, 3" quad, 0.22 kg | yes | yes | yes | yes | no |
+| `longrange`, 7" quad, 0.95 kg | yes | yes | yes | yes | no |
+| `heavy`, quad on 15" props, 8 kg | yes | no | yes | yes | no |
+| `hexa`, 10" props, 2.8 kg | yes | no | yes | yes | no |
+| `x8`, coaxial quad, 14 kg | yes | no | yes | yes | no |
+| `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes | no |
+| `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes | no |
+| `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | yes (its helicopter airframe) | yes |
 
 - Betaflight flies the small quads (racer, whoop, 3", 7") on its stock
   tune. Asked to fly anything else it hands over to the built-in controller
@@ -54,6 +54,10 @@ pilot on the sticks.
   8) itself once the firmware has armed, and by PX4 in its own helicopter
   airframe (`CA_AIRFRAME 11`) in both setups: acro from the sticks, and
   position mode, missions' modes and offboard in the autonomy setup.
+- Rotorflight (`--fc=rotorflight-sitl`, from `scripts/build-rotorflight.sh`)
+  flies the helicopter only, in lockstep with the sim (four sensor packets
+  per 1 ms step: its loop runs at 4 kHz), its own electric governor holding
+  1800 rpm. The start screen greys it out for every other airframe.
 - Every airframe's numbers are estimates of typical builds, not measurements.
 
 ## Running it
@@ -67,7 +71,8 @@ POLOT_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
 ```
 
 Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
-`ardupilot-sitl`, `px4-sitl`, `px4-autonomy`. F2 cycles them in flight.
+`ardupilot-sitl`, `px4-sitl`, `px4-autonomy`, `rotorflight-sitl` (heli
+only). F2 cycles them in flight.
 `--gps=ideal|realistic` (PX4 and ArduPilot), `--video[=udp://host:port]`
 (H.264 to QGroundControl, needs GStreamer). Other switches:
 `--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
@@ -88,6 +93,7 @@ One-off firmware builds, all already done on this machine:
 scripts/build-betaflight.sh   # SITL executable and the in-process library
 scripts/build-ardupilot.sh    # ArduCopter 4.7.3 and ArduPlane, about 1 GB
 scripts/build-px4.sh          # PX4 1.18.0, about 1 GB
+scripts/build-rotorflight.sh  # Rotorflight SITL (master, 4.7.0-dev), for the helicopter
 ```
 
 What to expect on the sticks:
@@ -98,6 +104,7 @@ What to expect on the sticks:
 | ArduCopter | about 10 s, then holds the motors still 2 s more | mid-stick hovers | 400 Hz |
 | ArduPlane | about 8 s | straight to the motor | answers every few ms |
 | PX4 | 8 to 50 s, while its estimator settles | straight to the motors | 250 Hz |
+| Rotorflight | about 3 s, then its governor spools the rotor up in 3 s | the collective | 4 kHz, in lockstep |
 
 Arming needs the throttle below 10 %. If a firmware will not arm yet, switch
 off and on again after a few seconds. An armed plane's propeller stays still
@@ -125,6 +132,24 @@ only one firmware runs at a time: their ports are fixed.
 - **Save and reboot** in the configurator restarts the firmware; the
   in-process option boots a fresh copy that reads the new settings.
 - **Start again from scratch:** delete `betaflight/eeprom.bin`.
+
+### Rotorflight
+
+- **Connect:** Rotorflight Configurator, manual connection to
+  `tcp://127.0.0.1:5761`, while the game flies it (MSP API 12.10). It stalls
+  while the game is paused: the firmware's clock is the sim's.
+- **Saved in:** `rotorflight/eeprom.bin`.
+- **What POLOT sets:** `scripts/rotorflight-defaults.cli` and the lines
+  `crates/runtime/src/rotorflight.rs` works out from the airframe (mixer
+  rates and limits, servo throws, tail centre, hover bank, governor
+  headspeed and gearing, rates, PID gains), sent through the CLI on first
+  start and again whenever they change (`rotorflight/polot-defaults.cli`,
+  answers in `provision.log`); the pilot's other changes stay.
+- **Save and reboot** ends the SITL process: pick the controller again (F2).
+- **Ports:** sensors in on UDP 9003, outputs on UDP 9002, CLI and MSP on TCP
+  5761 (configurator) and 5762 (POLOT's sticks and status). Betaflight's
+  SITL uses the same ports: only one runs at a time.
+- **Start again from scratch:** delete `rotorflight/eeprom.bin`.
 
 ### ArduPilot (ArduCopter and ArduPlane)
 
@@ -207,9 +232,10 @@ The firmware tests use fixed ports, so run them one at a time
 | Suite | What it does | Last result |
 | --- | --- | --- |
 | Core (69 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget | pass |
-| Runtime units (32, and 1 ignored) | Frames, MAVLink framing and parsing (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
+| Runtime units (41, and 1 ignored) | Frames, MAVLink framing and parsing (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
 | `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state | pass |
+| `autopilots`, Rotorflight (2) | `rotorflight_flies_the_heli`: arm, spool-up, take-off, each stick (half stick: roll and pitch 175°/s, yaw 128°/s), hover still, every step answered, disarm. `rotorflight_spools_up_and_hovers_the_heli`: the firmware's own arm state and mode, spool-up 3.2 s of sim time, 1800 rpm held (1920 at the top of the spool-up), a hover in angle mode at 2.9° of collective banked 5° right, angle mode holding a bank and a pitch, the configurator's port answering | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
 
 A firmware flight test arms, climbs, checks each stick turns the aircraft
@@ -224,7 +250,9 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   started with the x12 and PX4 with the hexa; the plane flew away off the
   catapult on the built-in controller, ArduPlane and PX4; the helicopter
   drew right, spooled up, took off and flew forward on the built-in
-  controller and on ArduCopter-heli. The citadel's
+  controller, on ArduCopter-heli and on Rotorflight (off-screen on the
+  valley: armed, 1809 rpm after 6 s, 11 m up after 4 s, no missed
+  steps). The citadel's
   outer wall: the drone was dropped onto each gallery, the wall-walk, the
   passages through a wall tower and a gate tower, and a tower's top, and
   came to rest where it should. The keys `Y`, `U`, `Z` and `X` were pressed
@@ -247,6 +275,12 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - The helicopter on PX4 in the game (only in the test harness), in the FPV
   setup's hold mode, and in missions; autorotation on PX4 (disarming is its
   kill switch, which centres the servos too).
+- Rotorflight: an actual Rotorflight Configurator session (only that its
+  port answers MSP was checked), its rescue mode, autorotation (disarming in
+  the air stops the motor; the governor's autorotation bailout is untried),
+  its RPM filter and blackbox, and how its default yaw precompensation and
+  cyclic cross-coupling suit the model; the governor overshoots by about 7 %
+  at the end of the spool-up.
 - The helicopter from the sticks; its autorotation through ArduPilot (the
   motor interlock off while armed: the bridge has no switch for it); inverted
   flight; ArduPilot's own governor (`H_RSC_MODE 4`), which would need the

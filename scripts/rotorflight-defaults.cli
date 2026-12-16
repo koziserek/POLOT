@@ -1,10 +1,13 @@
 # Rotorflight SITL settings for POLOT's helicopter, the counterpart of the
 # DEFAULT_CLI list that crates/runtime/src/betaflight.rs lays over a fresh
-# Betaflight. Not used by POLOT yet: Rotorflight is build only for now.
+# Betaflight. crates/runtime/src/rotorflight.rs sends these lines, then the
+# ones it works out from the airframe (swashplate and tail throws, governor
+# headspeed and gearing, rates and PID gains; see `airframe_settings` there),
+# to the CLI of a fresh or older config, and saves.
 #
-# Feed it to the CLI on TCP 5761 ("#" enters the CLI, then one line each,
-# then "save", which ends the SITL process; start it again on the eeprom.bin
-# it wrote). The SITL has no --config option as Betaflight's has.
+# By hand: "#" on TCP 5761 enters the CLI, then one line each, then "save",
+# which ends the SITL process; start it again on the eeprom.bin it wrote.
+# The SITL has no --config option as Betaflight's has.
 #
 # Rotorflight's channel order is AETRC: roll, pitch, throttle, yaw,
 # collective, then AUX1 (channel 6), AUX2, ... RC arrives as MSP_SET_RAW_RC
@@ -21,20 +24,25 @@ aux 2 2 1 1700 2100 0 0
 set acc_calibration = 0,0,0,-21827
 
 # Mixer: 120 degree CCPM swash on S1-S3, variable-pitch tail on a servo (S4),
-# main motor M1, main rotor turning clockwise seen from above. These are the
-# firmware defaults; set here so the config says what the model expects.
+# main motor M1, main rotor turning clockwise seen from above. S1 is the
+# servo behind the shaft, S2 left front, S3 right front (the pitch direction
+# reversed in the mixer inputs, as for a head with its elevator servo at the
+# back).
 set swash_type = CP120
 set tail_rotor_mode = VARIABLE
 set main_rotor_dir = CW
 
-# Governor: electric, holding the head speed from the rotor rpm the flight
-# model sends in the FDM packet (motor_erpm[0]). With 2 poles (the SITL
-# default) eRPM reads 1:1 as motor rpm; gear ratio 1:1 makes that the head
-# speed. Throttle stick high spools up to gov_headspeed, low spools down.
-# Without the feature the governor is never set up and throttle passes
-# straight through, whatever gov_mode says.
+# Governor: electric, holding the head speed from the motor's electrical rpm
+# the flight model sends in the FDM packet (motor_erpm[0]); the pole count,
+# the gearing and the headspeed come from the airframe. Throttle channel high
+# spools up to gov_headspeed, low spools down. Without the feature the
+# governor is never set up and throttle passes straight through, whatever
+# gov_mode says. The ESC's own governor in the model is asked for the share of
+# its top speed the throttle signal says, so Rotorflight's loop sits on top of
+# it, as with an ESC run in its governor-store mode.
 feature GOVERNOR
 set gov_mode = ELECTRIC
-set motor_poles = 2
-set main_rotor_gear_ratio = 1,1
-set gov_headspeed = 2000
+# Soft start: a second from rest to the handover throttle, four from there
+# to full throttle (in tenths of a second).
+set gov_startup_time = 10
+set gov_spoolup_time = 40

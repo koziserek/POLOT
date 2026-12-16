@@ -14,6 +14,7 @@ pub mod input;
 pub mod mavlink;
 pub mod px4;
 pub mod realtime;
+pub mod rotorflight;
 pub mod sched;
 pub mod sound;
 pub mod video;
@@ -31,6 +32,7 @@ pub use input::{
 };
 pub use px4::{Px4Config, Px4Setup, Px4Sitl};
 pub use realtime::{LoopStats, Runtime, Snapshot};
+pub use rotorflight::{RotorflightConfig, RotorflightSitl};
 pub use sched::Scheduling;
 pub use sound::PropSound;
 
