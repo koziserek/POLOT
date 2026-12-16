@@ -1,4 +1,4 @@
-use glam::{Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 
 use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS};
 
@@ -113,6 +113,33 @@ fn panel_force(panel: &crate::params::Panel, v: Vec3, deflection: f32, air_densi
     0.5 * air_density * speed * speed * panel.area * (across * lift - heading * drag)
 }
 
+/// The body rate `spin` (body frame) after `dt` of turning freely, with
+/// principal moments `inertia` and the rotors' angular momentum `rotors`:
+/// Euler's equations, I dω/dt = -ω × (Iω + h), taken one step of backward
+/// Euler with one Newton iteration (as Box2D and Bullet do it). Taken
+/// forward, as it was, each step adds a little energy, more the faster the
+/// frame turns: a frame left tumbling at a few hundred rad/s, as a hard hit
+/// on a steep slope leaves it, spun up without end and went to NaN within a
+/// second. Taken this way it does not gain energy; it loses a little, the
+/// more the faster it turns.
+fn gyroscopic(spin: Vec3, inertia: Vec3, rotors: Vec3, dt: f32) -> Vec3 {
+    let i = Mat3::from_diagonal(inertia);
+    let momentum = inertia * spin + rotors;
+    let residual = dt * spin.cross(momentum);
+    let jacobian = i + dt * (skew(spin) * i - skew(momentum));
+    let step = jacobian.inverse() * residual;
+    if step.is_finite() {
+        spin - step
+    } else {
+        spin
+    }
+}
+
+/// The matrix that takes `b` to `a × b`.
+fn skew(a: Vec3) -> Mat3 {
+    Mat3::from_cols(Vec3::new(0.0, a.z, -a.y), Vec3::new(-a.z, 0.0, a.x), Vec3::new(a.y, -a.x, 0.0))
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -138,6 +165,24 @@ impl State {
                 .normalize(),
             ..*self
         }
+    }
+
+    /// Every number finite and the rotation a unit quaternion: a state the
+    /// sim can go on from.
+    pub fn is_sound(&self) -> bool {
+        let h = &self.heli;
+        self.position.is_finite()
+            && self.velocity.is_finite()
+            && self.rotation.is_finite()
+            && (self.rotation.length_squared() - 1.0).abs() < 1e-4
+            && self.angular_velocity.is_finite()
+            && self.rotor_speed.iter().all(|w| w.is_finite())
+            && self.accel_body.is_finite()
+            && [self.battery_used_ah, self.battery_voltage, self.battery_current].iter().all(|x| x.is_finite())
+            && h.flap.is_finite()
+            && [h.inflow, h.tail_inflow, h.governor, h.governor_integral, h.collective, h.power]
+                .iter()
+                .all(|x| x.is_finite())
     }
 
     /// Advance the state by `dt` seconds. `signals` are the ESC inputs, 0..1:
@@ -279,8 +324,8 @@ impl State {
         // Airframe drag.
         force -= 0.5 * p.air_density * p.drag_area * air_velocity.length() * air_velocity;
         torque -= p.angular_drag * spin;
-        // Gyroscopic reaction of the spinning rotors to the frame turning.
-        torque -= spin.cross(rotor_momentum);
+        // The gyroscopic reaction of the frame and of its spinning rotors to
+        // the frame turning is taken below, implicitly.
 
         // Wing, tail and fuselage.
         for panel in &p.panels {
@@ -296,11 +341,11 @@ impl State {
 
         self.accel_body = force / p.mass;
         let accel = self.rotation * self.accel_body - Vec3::Y * p.gravity;
-        let ang_accel = (torque - spin.cross(p.inertia * spin)) / p.inertia;
 
         self.velocity += accel * dt;
         self.position += self.velocity * dt;
-        self.angular_velocity += ang_accel * dt;
+        self.angular_velocity =
+            gyroscopic(spin + torque / p.inertia * dt, p.inertia, rotor_momentum, dt);
         self.rotation =
             (self.rotation * Quat::from_scaled_axis(self.angular_velocity * dt)).normalize();
     }
@@ -318,5 +363,56 @@ impl State {
         }
         let k = p.battery_resistance / p.motor_resistance;
         ((open + k * ue) / (1.0 + k * uu)).clamp(0.5 * open, 1.1 * open)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn energy(spin: Vec3, inertia: Vec3) -> f32 {
+        0.5 * (inertia * spin * spin).element_sum()
+    }
+
+    #[test]
+    fn a_tumbling_frame_does_not_spin_itself_up() {
+        // A whoop's, a racer's and a heavy-lift quad's moments; spins from
+        // a gentle tumble to what a hard hit leaves a whoop with, about all
+        // three axes, near the unstable middle one too.
+        for inertia in [
+            Vec3::new(1.2e-5, 2.0e-5, 1.0e-5),
+            Vec3::new(0.0030, 0.0050, 0.0025),
+            Vec3::new(0.12, 0.22, 0.12),
+        ] {
+            for start in [
+                Vec3::new(20.0, 0.1, 15.0),
+                Vec3::new(0.2, 80.0, 0.3),
+                Vec3::new(300.0, -200.0, 250.0),
+                Vec3::new(-2000.0, 1500.0, 800.0),
+            ] {
+                let mut spin = start;
+                let mut e = energy(spin, inertia);
+                for _ in 0..20_000 {
+                    spin = gyroscopic(spin, inertia, Vec3::ZERO, 0.001);
+                    let now = energy(spin, inertia);
+                    assert!(spin.is_finite() && now <= e * (1.0 + 1e-5), "{inertia} {start}: {spin}");
+                    e = now;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_turning_slowly_keeps_its_momentum() {
+        // At flying rates the implicit step changes nothing to speak of:
+        // the angular momentum keeps its size over ten seconds.
+        let inertia = Vec3::new(0.0030, 0.0050, 0.0025);
+        let mut spin = Vec3::new(6.0, 0.5, 4.0);
+        let start = (inertia * spin).length();
+        for _ in 0..10_000 {
+            spin = gyroscopic(spin, inertia, Vec3::ZERO, 0.001);
+        }
+        let end = (inertia * spin).length();
+        assert!((end / start - 1.0).abs() < 0.01, "{start} -> {end}");
     }
 }

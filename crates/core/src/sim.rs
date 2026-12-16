@@ -53,6 +53,9 @@ pub struct Sim {
     hold_trim: f32,
     /// Simulated time since the last reset, s.
     pub time: f64,
+    /// Steps that went wrong (a NaN in the state) and were undone, since
+    /// the sim was made: see `recover`.
+    pub recoveries: u32,
     dt: f32,
     hits: Vec<Hit>,
     disturbances: Disturbances,
@@ -172,6 +175,7 @@ impl Sim {
             rangefinder,
             hold_trim: 0.0,
             time: 0.0,
+            recoveries: 0,
             dt: Self::DT,
             hits: Vec::new(),
             disturbances,
@@ -275,6 +279,7 @@ impl Sim {
             self.time += dt as f64;
             return;
         }
+        let before = self.state;
         let mut around = self.surroundings(dt);
         around.reversed = turtle;
         self.state
@@ -284,7 +289,40 @@ impl Sim {
         } else {
             self.collide(dt);
         }
+        if !self.state.is_sound() {
+            self.recover(before);
+        }
         self.time += dt as f64;
+    }
+
+    /// A step that left the state with a NaN or an infinity in it, or with
+    /// a rotation that is no rotation, is undone: the craft is put back
+    /// where it was before the step, stopped dead, and the step is reported.
+    /// Nothing known does this any more; this is so that whatever might
+    /// cannot freeze the game or go on as NaN.
+    fn recover(&mut self, before: State) {
+        self.recoveries += 1;
+        if self.recoveries.is_power_of_two() {
+            eprintln!(
+                "polot: the flight model went wrong at {:.3} s ({:?}); put back to the last good state, stopped ({} so far)",
+                self.time, self.state, self.recoveries
+            );
+        }
+        self.state = State {
+            velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+            accel_body: before.rotation.inverse() * Vec3::Y * self.params.gravity,
+            heli: crate::heli::HeliState { flap: Vec3::ZERO, ..before.heli },
+            ..before
+        };
+        if !self.state.is_sound() {
+            // Bad before the step too (set so from outside): start afresh
+            // where it was, or at the origin if even that is lost.
+            let at = if before.position.is_finite() { before.position } else { Vec3::ZERO };
+            let time = self.time;
+            self.reset(at, 0.0);
+            self.time = time;
+        }
     }
 
     /// Turtle mode's motor signals: the motors on the side of the airframe
@@ -939,5 +977,137 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A small number generator, so that the random crashes below are the
+    /// same every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, lo: f32, hi: f32) -> f32 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            lo + (hi - lo) * ((self.0 >> 40) as f32 / (1u64 << 24) as f32)
+        }
+    }
+
+    /// Height of the steep mountain below at (x, z), less its roughness: a
+    /// cone rising 3 m for every metre in (72 degrees), 400 m high.
+    fn mountain_height(x: f32, z: f32) -> f32 {
+        (400.0 - 3.0 * (x * x + z * z).sqrt()).max(0.0)
+    }
+
+    /// The steep mountain as a triangle mesh on a 6 m grid, each corner up
+    /// to 3 m off the cone, so that its faces lean every way.
+    fn mountain(dice: &mut Dice) -> World {
+        const N: usize = 50;
+        const STEP: f32 = 6.0;
+        let half = N as f32 * STEP * 0.5;
+        let mut corners = Vec::new();
+        for i in 0..=N {
+            for j in 0..=N {
+                let (x, z) = (i as f32 * STEP - half, j as f32 * STEP - half);
+                corners.push(Vec3::new(x, mountain_height(x, z) + dice.roll(-3.0, 3.0), z));
+            }
+        }
+        let at = |i: usize, j: usize| corners[i * (N + 1) + j];
+        let mut triangles = Vec::new();
+        for i in 0..N {
+            for j in 0..N {
+                let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                triangles.extend([a, c, b, a, d, c]);
+            }
+        }
+        let mut world = World::flat_ground();
+        assert!(world.add_triangles(triangles));
+        world
+    }
+
+    /// Runs `sim` for `steps`, failing on the first step that leaves it
+    /// unsound or that the sim had to undo.
+    fn crash(sim: &mut Sim, steps: u32, what: &str) {
+        for step in 0..steps {
+            sim.step(&Controls::default());
+            assert!(
+                sim.state.is_sound() && sim.recoveries == 0,
+                "{what}, step {step}: {:?}",
+                sim.state
+            );
+        }
+    }
+
+    #[test]
+    fn dropped_from_high_onto_a_steep_mountain_it_stays_sound() {
+        // As it happened: a disarmed craft let go 1200 m up falls at its
+        // terminal speed onto a steep slope and tumbles down it. Every
+        // step, every number stays finite. (The frame spun itself up after
+        // the hit until its rotation went to NaN.)
+        let world = Arc::new(mountain(&mut Dice(1)));
+        let mut dice = Dice(2);
+        for airframe in [crate::Airframe::Racer, crate::Airframe::Whoop, crate::Airframe::Heavy] {
+            // Let go 1200 m up, tilted and turning a little; by the
+            // mountain's height it falls as fast as it ever will.
+            let mut sim = Sim::new(airframe.params());
+            sim.noclip = true;
+            sim.reset(Vec3::new(0.0, 1200.0, 0.0), 0.4);
+            sim.state.rotation = Quat::from_rotation_x(0.5);
+            sim.state.angular_velocity = Vec3::new(0.3, 0.1, -0.2);
+            crash(&mut sim, 30_000, &format!("{airframe:?} falling"));
+            let falling = sim.state;
+            sim.noclip = false;
+            sim.world = world.clone();
+            for drop in 0..20 {
+                // Onto the slope, anywhere round the cone.
+                let (r, around) = (dice.roll(30.0, 110.0), dice.roll(0.0, std::f32::consts::TAU));
+                let (x, z) = (r * around.cos(), r * around.sin());
+                sim.state = State {
+                    position: Vec3::new(x, mountain_height(x, z) + 6.0, z),
+                    rotation: Quat::from_scaled_axis(Vec3::new(dice.roll(-3.0, 3.0), dice.roll(-3.0, 3.0), dice.roll(-3.0, 3.0))) * falling.rotation,
+                    ..falling
+                };
+                // And ten seconds tumbling down the mountain.
+                crash(&mut sim, 10_000, &format!("{airframe:?} at {:.0} m/s, drop {drop}", falling.velocity.length()));
+            }
+        }
+    }
+
+    #[test]
+    fn hundreds_of_random_hard_hits_on_a_steep_mountain_stay_sound() {
+        let mut dice = Dice(12345);
+        let world = Arc::new(mountain(&mut dice));
+        for airframe in crate::Airframe::ALL {
+            for trial in 0..30 {
+                let mut sim = Sim::new(airframe.params());
+                sim.world = world.clone();
+                let (x, z) = (dice.roll(-120.0, 120.0), dice.roll(-120.0, 120.0));
+                sim.reset(Vec3::new(x, mountain_height(x, z) + 4.0, z), 0.0);
+                let tilt = Vec3::new(dice.roll(-3.0, 3.0), dice.roll(-3.0, 3.0), dice.roll(-3.0, 3.0));
+                sim.state.rotation = Quat::from_scaled_axis(tilt);
+                sim.state.velocity =
+                    Vec3::new(dice.roll(-20.0, 20.0), -dice.roll(30.0, 120.0), dice.roll(-20.0, 20.0));
+                sim.state.angular_velocity =
+                    Vec3::new(dice.roll(-30.0, 30.0), dice.roll(-30.0, 30.0), dice.roll(-30.0, 30.0));
+                crash(&mut sim, 2_000, &format!("{airframe:?} trial {trial}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_gone_wrong_is_undone() {
+        let mut sim = airborne();
+        run(&mut sim, 0.1, &Controls::default());
+        let before = sim.state;
+        // Wind of NaN poisons the airframe's drag, and through it everything.
+        sim.wind = Vec3::NAN;
+        sim.step(&Controls::default());
+        assert_eq!(sim.recoveries, 1);
+        assert!(sim.state.is_sound());
+        assert_eq!(sim.state.position, before.position);
+        assert_eq!(sim.state.rotation, before.rotation);
+        assert_eq!(sim.state.velocity, Vec3::ZERO);
+        // With the cause gone it flies on.
+        sim.wind = Vec3::ZERO;
+        run(&mut sim, 0.1, &Controls::default());
+        assert_eq!(sim.recoveries, 1);
+        assert!(sim.state.velocity.y < -0.5);
     }
 }

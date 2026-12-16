@@ -273,6 +273,13 @@ body and one per rotor) and every touching sphere gets an impulse at
 its contact point, so the quad rests on the ground on its own, bounces off hard
 hits and spins when it clips something off-centre.
 
+A hard hit can leave a small craft tumbling at a few thousand degrees a
+second; the frame's gyroscopic torque is integrated implicitly, so it does
+not spin itself up from there. Should a step still leave a NaN or an
+infinity anywhere in the state, the sim undoes it: the craft is put back
+where it was a millisecond before, stopped, and a warning goes to stderr
+(`polot: the flight model went wrong ...`).
+
 Whatever should be solid must be registered with the `Drone` node before it
 enters the scene tree: `add_ground_collider(height)`,
 `add_box_collider(transform, size)` or, for arbitrary geometry,
