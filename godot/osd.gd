@@ -613,9 +613,9 @@ func _glass_corners() -> void:
 		var line := ""
 		match link[0]:
 			"up":
-				line = "VID %s MB/S  %.0f DBM" % [_mbit(), float(video.get("signal_dbm", 0.0))]
+				line = "VID %s MBPS  %.0f DBM" % [_mbit(), float(video.get("signal_dbm", 0.0))]
 			"ideal":
-				line = "VID %s MB/S  IDEAL" % _mbit()
+				line = "VID %s MBPS  IDEAL" % _mbit()
 			"lost":
 				line = "VIDEO LOST"
 			"reacquiring":

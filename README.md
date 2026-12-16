@@ -1694,7 +1694,7 @@ the analog one compactly under the cell voltage (bars and the bitrate, `VID
 LOST` blinking with VIDEO LOST in the middle when it goes, `VID ACQ` while
 it locks on again), the digital one on a plate under the armed state (bars,
 bitrate and signal, the plate red when lost), the glass cockpit under the
-clock (bars, `VID 15 MB/S -78 DBM`, cyan when ideal) with VIDEO LINK LOST or
+clock (bars, `VID 15 MBPS -78 DBM`, cyan when ideal) with VIDEO LINK LOST or
 VIDEO REACQUIRING flashing over the ladder. The bars go green, amber, red as
 the margin falls, so the picture can be seen going before it goes. With the
 video off nothing of it is shown.
