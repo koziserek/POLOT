@@ -410,7 +410,9 @@ impl Flight {
             hub,
             radio,
             link,
-            hover: params.hover_signal(),
+            // The helicopter's pitch curve puts its hover at half thrust
+            // (`heli_settings` in px4.rs).
+            hover: if params.is_heli() { 0.5 } else { params.hover_signal() },
             _dir: dir,
         };
         flight.take_off_in_offboard(5.0);

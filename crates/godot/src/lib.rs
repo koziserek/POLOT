@@ -675,10 +675,6 @@ impl Drone {
         let Some(setup) = Px4Setup::from_key(&setup.to_string()) else {
             return GString::from(format!("no PX4 setup \"{setup}\": fpv or autonomy").as_str());
         };
-        if self.params.is_heli() {
-            self.start(None);
-            return GString::from("PX4 is not set up for the helicopter here: pick the built-in controller or ArduPilot");
-        }
         self.runtime = None;
         let fc = Px4Sitl::launch(&Px4Config {
             build: build.to_string().into(),

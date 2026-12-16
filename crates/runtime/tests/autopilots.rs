@@ -243,6 +243,7 @@ flies! {
     px4_flies_the_hexa: Px4, Hexa;
     px4_flies_the_x8: Px4, X8;
     px4_flies_the_x12: Px4, X12;
+    px4_flies_the_heli: Px4, Heli;
 }
 
 /// The helicopter on ArduCopter: arm, the rotor spun up through the motor
@@ -316,6 +317,80 @@ fn ardupilot_hovers_the_heli_in_loiter_and_lands_it() {
     assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
     hub.set_arm_switch(false);
     wait_for("ESC off", Duration::from_secs(3), &rt, |s| s.motor_commands[0] == 0.0);
+}
+
+/// The helicopter on PX4's autonomy setup: arm in position mode, wait for
+/// PX4 to wind the rotor up, climb on the stick, hold its place with the
+/// sticks centred, and land on the stick (PX4 disarms by itself).
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_hovers_the_heli_in_position_mode() {
+    let _one = exclusive();
+    let params = Airframe::Heli.params();
+    let h = params.heli.unwrap();
+    let dir = Workdir::new("heli-position");
+    let fc = Px4Sitl::launch(&Px4Config {
+        build: third_party().join("px4/build/px4_sitl_default"),
+        workdir: dir.0.clone(),
+        params: params.clone(),
+        setup: Px4Setup::Autonomy,
+    })
+    .expect("launch PX4");
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(Sim::with_fc(params.clone(), Box::new(fc)), hub.clone(), Vec3::Y * params.stance(), 0.0);
+    // The autonomy setup's first mode-switch position: position mode.
+    rt.set_mode(FlightMode::Acro);
+    println!("--- {} autonomy flying the heli", rt.fc_name());
+    let mut telemetry = Telemetry::open(Firmware::Px4);
+    let start = Instant::now();
+    while telemetry.listen().position_known != Some(true) {
+        assert!(start.elapsed() < Duration::from_secs(90), "never had a position: {:?}", telemetry.heard);
+        sleep(Duration::from_millis(50));
+    }
+    println!("position known after {:.1?}", start.elapsed());
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    arm(&rt, &hub, 1);
+    wait_for_status("position mode", Duration::from_secs(5), &rt, |s| s.mode == "POSITION");
+    spool_up(&rt, &h);
+    // Up at most 3 m/s on the stick, then centred.
+    hub.set_sticks(0.8, 0.0, 0.0, 0.0);
+    let s = wait_for("climb to 6 m", Duration::from_secs(20), &rt, |s| s.state.position.y > 6.0);
+    let up = s.state.rotation * Vec3::Y;
+    println!("  up {up}, drifted {:.1} m", s.state.position.with_y(0.0).length());
+    assert!(up.y > 0.97, "tipped over during takeoff: up = {up}");
+    hub.set_sticks(0.5, 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(4));
+    let start = rt.snapshot().state.position;
+    let (mut furthest, mut collective) = (0.0f32, Vec::new());
+    for _ in 0..100 {
+        sleep(Duration::from_millis(100));
+        let s = rt.snapshot();
+        furthest = furthest.max((s.state.position - start).length());
+        collective.push(s.state.heli.collective.to_degrees());
+    }
+    let s = rt.snapshot();
+    let mean = collective.iter().sum::<f32>() / collective.len() as f32;
+    println!(
+        "position hold: furthest {furthest:.2} m in 10 s, at {:.1} m up, collective {mean:.2} deg, {:.0} rpm, rates {}",
+        s.state.position.y,
+        s.state.rotor_speed[0] * 60.0 / std::f32::consts::TAU,
+        mean_rates(&rt),
+    );
+    assert!(furthest < 2.0, "wandered {furthest} m");
+    assert!(s.state.position.y > 4.0);
+
+    // Down on the stick; PX4 disarms two seconds after landing.
+    hub.set_sticks(0.2, 0.0, 0.0, 0.0);
+    let s = wait_for("touchdown", Duration::from_secs(30), &rt, |s| s.on_ground);
+    println!("touched down at {:.2} m/s", s.state.velocity.y);
+    assert!(s.state.velocity.length() < 2.0, "landed hard: {}", s.state.velocity);
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    wait_for_status("disarmed after landing", Duration::from_secs(10), &rt, |s| s.armed == Some(false));
+    let s = rt.snapshot();
+    assert!((s.state.rotation * Vec3::Y).y > 0.95);
+    println!("loop: {:?}", s.stats);
+    assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
+    hub.set_arm_switch(false);
 }
 
 /// The plane: arm, take off from the runway, level off, and check it flies

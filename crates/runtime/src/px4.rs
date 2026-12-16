@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use polot_core::{
     DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, FlowReading, GpsReading, Outputs, PerRotor, Range, Surfaces, AILERON,
-    ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER,
+    ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER, SWASH_SERVOS, TAIL_SERVO,
 };
 
 use polot_core::glam::Vec3;
@@ -324,6 +324,10 @@ pub fn settings_for_setup(p: &DroneParams, setup: Px4Setup) -> Vec<(String, Stri
         set("FW_AIRSPD_MAX".into(), 24.0);
         return out;
     }
+    if let Some(h) = &p.heli {
+        heli_settings(p, h, setup, &mut out);
+        return with_overrides(out);
+    }
     let racer = DroneParams::default();
     let weaker = racer.authority() / p.authority();
     let quicker = (racer.motor_lag() / p.motor_lag()).min(1.0);
@@ -369,18 +373,129 @@ pub fn settings_for_setup(p: &DroneParams, setup: Px4Setup) -> Vec<(String, Stri
     // values, said outright so that nothing tried earlier lingers. (A climb
     // limit of 15 m/s was tried for a fast mission: it shot 15 m over the
     // head of every ramp.)
-    for (name, value) in [
-        ("MPC_Z_VEL_MAX_UP", 3.0),
-        ("MPC_Z_V_AUTO_UP", 3.0),
-        ("MPC_Z_VEL_MAX_DN", 1.5),
-        ("MPC_Z_V_AUTO_DN", 1.5),
-        ("MPC_ACC_HOR", 3.0),
-        ("MPC_JERK_AUTO", 4.0),
-        ("THR_MDL_FAC", 0.0),
-    ] {
-        set(name.into(), value);
+    for (name, value) in AUTO_LIMITS {
+        set(name.to_string(), *value);
     }
-    // Anything else, or anything otherwise: `POLOT_PX4_SET=NAME=value,NAME=value`.
+    with_overrides(out)
+}
+
+/// PX4's own limits for flying by itself, see `settings_for_setup`.
+const AUTO_LIMITS: &[(&str, f32)] = &[
+    ("MPC_Z_VEL_MAX_UP", 3.0),
+    ("MPC_Z_V_AUTO_UP", 3.0),
+    ("MPC_Z_VEL_MAX_DN", 1.5),
+    ("MPC_Z_V_AUTO_DN", 1.5),
+    ("MPC_ACC_HOR", 3.0),
+    ("MPC_JERK_AUTO", 4.0),
+    ("THR_MDL_FAC", 0.0),
+];
+
+/// The helicopter in PX4's own helicopter airframe (its control allocator's
+/// `ActuatorEffectivenessHelicopter`, the tail on a servo), flown by the
+/// multicopter rate, attitude and position controllers as any multirotor:
+/// - the ESC on output 1 (`Motor 1`), held at the governor's headspeed
+///   signal by a flat throttle curve once PX4 has wound it up over
+///   `COM_SPOOLUP_TIME`;
+/// - the tail servo on output 2 (`Servo 1`), the swashplate's three on 3
+///   to 5 (`Servo 2..4`), in PX4's order: servo 1 is the tail;
+/// - the thrust setpoint (in acro the throttle stick) to the collective by
+///   the pitch curve: in the FPV setup from -12 to +12 degrees with zero at
+///   mid-stick, as on the built-in controller; in the autonomy setup from
+///   zero, the hover at half, so that thrust goes about with the setpoint
+///   as PX4's position controller takes it to.
+fn heli_settings(p: &DroneParams, h: &polot_core::Heli, setup: Px4Setup, out: &mut Vec<(String, String)>) {
+    let mut set = |name: String, value: f32| out.push((name, value.to_string()));
+    set("CA_AIRFRAME".into(), 11.0);
+    set("MAV_TYPE".into(), 4.0);
+    // The swashplate: PX4 measures its servos' angles clockwise from the
+    // nose seen from above, as we do; a positive output raises the servo,
+    // and with it the blades' pitch, by `servo_pitch` for a full one. A
+    // roll torque of one is then one `servo_pitch` of cyclic to the right,
+    // a pitch torque of one as much to the back (`px4_mixes_the_swashplate_as_the_model_unmixes_it`).
+    set("CA_SP0_COUNT".into(), 3.0);
+    for (i, azimuth) in h.servo_azimuth.iter().enumerate() {
+        set(format!("CA_SP0_ANG{i}"), azimuth.to_degrees().rem_euclid(360.0).round());
+        set(format!("CA_SP0_ARM_L{i}"), 1.0);
+        set(format!("CA_SV_CS{i}_TRIM"), 0.0);
+    }
+    set("CA_MAX_SVO_THROW".into(), 0.0);
+    for (output, function) in [101.0, 201.0, 202.0, 203.0, 204.0, 0.0, 0.0, 0.0, 0.0].into_iter().enumerate() {
+        set(format!("PWM_MAIN_FUNC{}", output + 1), function);
+    }
+    set("PWM_MAIN_REV".into(), 0.0);
+    // The ESC's governor holds the headspeed whatever the collective.
+    let governed = h.governed_signal();
+    let unit = h.servo_pitch;
+    for i in 0..5 {
+        set(format!("CA_HELI_THR_C{i}"), governed);
+        let at = i as f32 / 4.0;
+        let pitch = match setup {
+            Px4Setup::Fpv => (2.0 * at - 1.0) * h.collective_range,
+            Px4Setup::Autonomy => 2.0 * at * h.trim.collective,
+        };
+        set(format!("CA_HELI_PITCH_C{i}"), pitch / unit);
+    }
+    // The tail's pitch against the rotor's torque: what it takes with the
+    // blades flat, from the throttle (which is constant once spooled up),
+    // and what more the hover's collective takes.
+    let flat = h.hover(&DroneParams { mass: 1e-3, ..p.clone() }).tail;
+    set("CA_HELI_YAW_CCW".into(), if h.rotation < 0.0 { 1.0 } else { 0.0 });
+    set("CA_HELI_YAW_CP_O".into(), 0.0);
+    set("CA_HELI_YAW_CP_S".into(), (h.trim.tail - flat) / (h.trim.collective / unit));
+    set("CA_HELI_YAW_TH_S".into(), flat / governed);
+    // Wound up over a second more than the ESC's own soft start takes;
+    // position mode takes off only after it.
+    set("COM_SPOOLUP_TIME".into(), (governed / h.spool_rate + 1.0).ceil());
+    set("MPC_MANTHR_MIN".into(), 0.0);
+
+    set("MC_ACRO_R_MAX".into(), p.max_rate);
+    set("MC_ACRO_P_MAX".into(), p.max_rate);
+    set("MC_ACRO_Y_MAX".into(), 0.75 * p.max_rate);
+    // A torque of one is a full `servo_pitch` of cyclic. Feed-forward: the
+    // disc tilt that the hub's lag takes away at a rate of turn; then the
+    // correction, scaled by the body's inertia over the hub's stiffness (as
+    // the built-in controller and ArduPilot's tune, see `heli.rs`).
+    for (axis, inertia) in [("ROLL", p.inertia.z), ("PITCH", p.inertia.x)] {
+        let kp = 15.0 * inertia / h.hub_stiffness / unit;
+        set(format!("MC_{axis}RATE_K"), 1.0);
+        set(format!("MC_{axis}RATE_P"), kp);
+        set(format!("MC_{axis}RATE_I"), 5.0 * kp);
+        set(format!("MC_{axis}RATE_D"), 0.0);
+        set(format!("MC_{axis}RATE_FF"), h.flap_time / unit);
+    }
+    // The integral up to six degrees of cyclic.
+    set("MC_RR_INT_LIM".into(), 0.25);
+    set("MC_PR_INT_LIM".into(), 0.25);
+    // The tail: a torque of one is a full tail servo.
+    set("MC_YAWRATE_K".into(), 1.0);
+    set("MC_YAWRATE_P".into(), 0.25);
+    set("MC_YAWRATE_I".into(), 1.0);
+    set("MC_YAWRATE_D".into(), 0.0);
+    set("MC_YAWRATE_FF".into(), 0.0);
+    set("MC_YR_INT_LIM".into(), 0.8);
+    set("MC_YAW_TQ_CUTOFF".into(), 10.0);
+    set("IMU_GYRO_CUTOFF".into(), 40.0);
+
+    // Where it hovers, for hold, position and missions. In the FPV setup
+    // the pitch curve puts no thrust at half the setpoint, so a change of
+    // setpoint changes the thrust some five times as much as PX4 takes it
+    // to: its climb-rate loop gets the least gain it allows.
+    match setup {
+        Px4Setup::Fpv => {
+            set("MPC_THR_HOVER".into(), p.hover_throttle());
+            set("MPC_Z_VEL_P_ACC".into(), 2.0);
+            set("MPC_Z_VEL_I_ACC".into(), 0.4);
+        }
+        Px4Setup::Autonomy => set("MPC_THR_HOVER".into(), 0.5),
+    }
+    set("NAV_MC_ALT_RAD".into(), 3.0);
+    for (name, value) in AUTO_LIMITS {
+        set(name.to_string(), *value);
+    }
+}
+
+/// Anything else, or anything otherwise: `POLOT_PX4_SET=NAME=value,NAME=value`.
+fn with_overrides(mut out: Vec<(String, String)>) -> Vec<(String, String)> {
     if let Ok(more) = std::env::var("POLOT_PX4_SET") {
         for pair in more.split(',') {
             if let Some((name, value)) = pair.split_once('=') {
@@ -417,6 +532,9 @@ pub struct Px4Sitl {
     /// Control surface positions, on a plane.
     surfaces: Surfaces,
     plane: bool,
+    /// A helicopter: its ESC on output 1, the tail servo on 2, the
+    /// swashplate's on 3 to 5 (`heli_settings`).
+    heli: bool,
     /// Our own clock for the firmware: sim time starts again on a reset.
     time: f64,
     steps: u64,
@@ -561,9 +679,11 @@ impl Px4Sitl {
             link_to: None,
             pending: Vec::with_capacity(4096),
             motors: [0.0; MAX_ROTORS],
-            rotors: config.params.rotors(),
+            // A helicopter's tail rotor is geared to the main one.
+            rotors: if config.params.is_heli() { 1 } else { config.params.rotors() },
             surfaces: [0.0; MAX_SURFACES],
             plane: config.params.is_plane(),
+            heli: config.params.is_heli(),
             time: 1.0,
             steps: 0,
             sequence: 0,
@@ -637,6 +757,13 @@ impl Px4Sitl {
                 }
                 if self.plane {
                     for (surface, output) in [(AILERON, 1), (ELEVATOR, 2), (RUDDER, 3)] {
+                        let signal = control(output);
+                        self.surfaces[surface] = if signal.is_finite() { signal.clamp(-1.0, 1.0) } else { 0.0 };
+                    }
+                }
+                if self.heli {
+                    // Each servo -1..1 about its middle, as ours.
+                    for (surface, output) in [TAIL_SERVO].into_iter().chain(SWASH_SERVOS).zip(1..) {
                         let signal = control(output);
                         self.surfaces[surface] = if signal.is_finite() { signal.clamp(-1.0, 1.0) } else { 0.0 };
                     }
@@ -1119,6 +1246,64 @@ mod tests {
         // Still the airframe's own geometry and hover.
         assert_eq!(value(&s, "CA_ROTOR_COUNT"), "6");
         assert_eq!(value(&s, "MPC_THR_HOVER"), value(&settings_for(&p), "MPC_THR_HOVER"));
+    }
+
+    /// PX4's helicopter mixing (`ActuatorEffectivenessHelicopter::updateSetpoint`)
+    /// worked through with the settings given to it, unmixed by the model.
+    #[test]
+    fn px4_mixes_the_swashplate_as_the_model_unmixes_it() {
+        let p = polot_core::Airframe::Heli.params();
+        let h = p.heli.unwrap();
+        for setup in [Px4Setup::Fpv, Px4Setup::Autonomy] {
+            let s = settings_for_setup(&p, setup);
+            let num = |name: &str| value(&s, name).parse::<f32>().unwrap_or_else(|_| panic!("{name}"));
+            assert_eq!(num("CA_AIRFRAME"), 11.0);
+            // Outputs: the ESC, the tail servo, the three swashplate servos.
+            let functions: Vec<f32> = (1..=5).map(|i| num(&format!("PWM_MAIN_FUNC{i}"))).collect();
+            assert_eq!(functions, [101.0, 201.0, 202.0, 203.0, 204.0]);
+            let curve = |name: &str, thrust: f32| {
+                let points: Vec<f32> = (0..5).map(|i| num(&format!("{name}{i}"))).collect();
+                let at = (thrust.clamp(0.0, 1.0) * 4.0).min(3.999);
+                let i = at as usize;
+                points[i] + (points[i + 1] - points[i]) * (at - i as f32)
+            };
+            let mix = |thrust: f32, roll: f32, pitch: f32, yaw: f32| {
+                let collective = curve("CA_HELI_PITCH_C", thrust);
+                let throttle = curve("CA_HELI_THR_C", thrust);
+                let servos: [f32; 3] = std::array::from_fn(|i| {
+                    let a = num(&format!("CA_SP0_ANG{i}")).to_radians();
+                    collective + pitch * a.cos() - roll * a.sin()
+                });
+                let tail = yaw
+                    + (collective - num("CA_HELI_YAW_CP_O")).abs() * num("CA_HELI_YAW_CP_S")
+                    + throttle * num("CA_HELI_YAW_TH_S");
+                (throttle, servos, tail)
+            };
+            let hover = num("MPC_THR_HOVER");
+            let (throttle, servos, tail) = mix(hover, 0.0, 0.0, 0.0);
+            let (collective, forward, right) = h.unmix(servos);
+            println!("{setup:?}: hover at {hover:.3}: collective {:.2} deg, tail {tail:.3}", collective.to_degrees());
+            assert!((throttle - h.governed_signal()).abs() < 1e-6);
+            assert!((collective - h.trim.collective).abs() < 0.05f32.to_radians(), "{setup:?}: {collective}");
+            assert!(forward.abs() < 1e-5 && right.abs() < 1e-5);
+            assert!((tail - h.trim.tail).abs() < 0.01, "{setup:?}: tail {tail}, wanted {}", h.trim.tail);
+            // A roll torque tilts the disc right, a pitch torque back (nose up).
+            let (_, servos, _) = mix(hover, 0.1, 0.0, 0.0);
+            let (c, forward, right) = h.unmix(servos);
+            assert!((c - collective).abs() < 1e-5 && forward.abs() < 1e-5, "{c} {forward}");
+            assert!((right - 0.1 * h.servo_pitch).abs() < 1e-4, "{right}");
+            let (_, servos, _) = mix(hover, 0.0, 0.1, 0.0);
+            let (c, forward, right) = h.unmix(servos);
+            assert!((c - collective).abs() < 1e-5 && right.abs() < 1e-5, "{c} {right}");
+            assert!((forward + 0.1 * h.servo_pitch).abs() < 1e-4, "{forward}");
+        }
+        // In the FPV setup mid-stick is flat pitch, the ends the built-in
+        // controller's range, and hover where the built-in one hovers.
+        let s = settings_for(&p);
+        let num = |name: &str| value(&s, name).parse::<f32>().unwrap();
+        assert!(num("CA_HELI_PITCH_C2").abs() < 1e-6);
+        assert!((num("CA_HELI_PITCH_C4") * h.servo_pitch - h.collective_range).abs() < 1e-5);
+        assert!((num("MPC_THR_HOVER") - p.hover_throttle()).abs() < 1e-6);
     }
 
     /// PX4 renames parameters between versions, and one it does not know is

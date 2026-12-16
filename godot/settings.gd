@@ -67,9 +67,9 @@ static func controller_flies(id: String, drone_id: String) -> bool:
 	if id == "betaflight" or id == "betaflight-sitl":
 		return drone_id in ["racer", "whoop", "three", "longrange"]
 	if id == "px4-sitl" or id == "px4-autonomy":
-		# Not set up for a helicopter (ArduPilot flies it); the autonomy
-		# setup's modes and failsafes are for multirotors.
-		return drone_id != "heli" and (id == "px4-sitl" or drone_id != "plane")
+		# The autonomy setup's modes and failsafes are for multirotors and
+		# the helicopter, not the plane.
+		return id == "px4-sitl" or drone_id != "plane"
 	return true
 
 

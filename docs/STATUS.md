@@ -38,7 +38,7 @@ pilot on the sticks.
 | `x8`, coaxial quad, 14 kg | yes | no | yes | yes |
 | `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes |
 | `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes |
-| `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | no |
+| `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | yes (its helicopter airframe) |
 
 - Betaflight flies the small quads (racer, whoop, 3", 7") on its stock
   tune. Asked to fly anything else it hands over to the built-in controller
@@ -46,14 +46,14 @@ pilot on the sticks.
   to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
 - Every firmware flies by rates (acro) by default, with angle and horizon on
   `/`. No failsafe takes the sticks away, except in PX4's autonomy setup
-  (`--fc=px4-autonomy`, multirotors only), which has PX4's stock modes and
+  (`--fc=px4-autonomy`, multirotors and the helicopter), which has PX4's stock modes and
   failsafes.
 - The helicopter is flown by the built-in controller and by ArduCopter
   built for a traditional helicopter (`arducopter-heli`, from
   `scripts/build-ardupilot.sh`), which raises the motor interlock (channel
-  8) itself once the firmware has armed. PX4 is not set up for it: the
-  start screen greys PX4 out, and asked anyway the game falls back to the
-  built-in controller and says why.
+  8) itself once the firmware has armed, and by PX4 in its own helicopter
+  airframe (`CA_AIRFRAME 11`) in both setups: acro from the sticks, and
+  position mode, missions' modes and offboard in the autonomy setup.
 - Every airframe's numbers are estimates of typical builds, not measurements.
 
 ## Running it
@@ -158,7 +158,8 @@ only one firmware runs at a time: their ports are fixed.
   QGroundControl to one of those lasts until the game is restarted. Changes
   to any other parameter are kept.
 - **To change one of POLOT's for good:** edit `PARAMS` or `settings_for`
-  in `crates/runtime/src/px4.rs` and rebuild.
+  in `crates/runtime/src/px4.rs` and rebuild (the helicopter's are in
+  `heli_settings` there).
 - **The autonomy setup** keeps its parameters apart, in `px4/<drone>-autonomy/`,
   and is given `AUTONOMY_PARAMS` (stock modes, failsafes on, height from the
   barometer, terrain following in position mode) instead of the acro ones.
@@ -183,6 +184,9 @@ sticks in `Sim::tutored`. Two unit tests cover them.
   hard the rotors can turn the airframe and how much more slowly its motors
   answer (`DroneParams::authority`, `motor_lag`). Not adjusted by hand.
 - **Plane:** both firmwares' stock plane gains, untouched.
+- **Helicopter on PX4:** worked out from the model (feed-forward from the
+  hub's lag, P and I from the inertia over the hub's stiffness, as for
+  ArduPilot), not adjusted by hand; it flew the tests at the first try.
 
 Expect to retune all of them once they are flown by hand.
 
@@ -203,10 +207,10 @@ The firmware tests use fixed ports, so run them one at a time
 | Suite | What it does | Last result |
 | --- | --- | --- |
 | Core (69 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget | pass |
-| Runtime units (31, and 1 ignored) | Frames, MAVLink framing and parsing (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
+| Runtime units (32, and 1 ignored) | Frames, MAVLink framing and parsing (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; the ignored one streams through GStreamer | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
-| `autopilots` (28) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state | pass |
-| `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle | pass on a quiet machine |
+| `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state | pass |
+| `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
 
 A firmware flight test arms, climbs, checks each stick turns the aircraft
 the right way, checks it holds still with the sticks centred, checks the sim
@@ -240,6 +244,9 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - ArduPilot following the terrain by the rangefinder, and its loiter
   tracking the ground (`SURFTRAK_MODE`), in flight.
 - The whoop on ArduPilot or PX4.
+- The helicopter on PX4 in the game (only in the test harness), in the FPV
+  setup's hold mode, and in missions; autorotation on PX4 (disarming is its
+  kill switch, which centres the servos too).
 - The helicopter from the sticks; its autorotation through ArduPilot (the
   motor interlock off while armed: the bridge has no switch for it); inverted
   flight; ArduPilot's own governor (`H_RSC_MODE 4`), which would need the

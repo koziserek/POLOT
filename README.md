@@ -216,8 +216,46 @@ straight line from -12 to +12 degrees in stabilize as in acro (H_COL_MIN
 holds the heading; acro flies by rates; loiter and altitude hold work on the
 GPS and the barometer with the stick in the middle. Disarming in the air
 stops the rotor's drive; autorotation through ArduPilot (the interlock off
-while armed) has not been tried, nor has inverted flight. Betaflight and PX4 do not
-fly it.
+while armed) has not been tried, nor has inverted flight. Betaflight does
+not fly it.
+
+On PX4 (both setups) it is PX4's own helicopter airframe (`CA_AIRFRAME 11`,
+tail on a servo: `heli_settings` in `crates/runtime/src/px4.rs`), flown by
+PX4's multicopter rate, attitude and position controllers. The ESC is on
+output 1, the tail servo on 2 and the swashplate's on 3 to 5 (PX4 counts the
+tail as its first servo); the swashplate is given as three servos at 300, 60
+and 180 degrees, so that a roll or pitch torque of one is a full servo
+throw (24 degrees) of cyclic. A flat throttle curve (`CA_HELI_THR_C*` 0.75)
+asks the ESC's governor for 1800 rpm, which PX4 winds up to over
+`COM_SPOOLUP_TIME` = 4 s after arming (wait for it before lifting). The
+throttle stick goes through the collective curve (`CA_HELI_PITCH_C*`): in
+the FPV setup the same straight line from -12 to +12 degrees as on the
+built-in controller, hovering at 62 % stick; in the autonomy setup from zero
+at the bottom to twice the hover's 2.8 degrees at the top, so that the hover
+is at half thrust (`MPC_THR_HOVER` 0.5) and thrust goes with the setpoint as
+PX4's position controller expects. The tail is held against the rotor's
+torque by PX4's yaw compensation from the throttle and the collective
+(`CA_HELI_YAW_TH_S`, `CA_HELI_YAW_CP_S`, worked out from the model), the rate
+loop doing the rest. The rate gains are worked out as for ArduPilot: a large
+feed-forward (`MC_ROLLRATE_FF`/`MC_PITCHRATE_FF` 0.045, the cyclic the hub's
+lag takes away at a rate of turn) and small P and I (roll 0.023/0.12, pitch
+0.077/0.38); the yaw torque filter is opened up to 10 Hz. Disarming (PX4's
+kill switch, as for every airframe here) stops the motor and centres the servos too: no
+throttle-hold autorotation on PX4. In the FPV setup's hold mode the climb
+loop has the least gain PX4 allows, since there half the setpoint is no
+thrust at all; hold there has not been flown.
+
+Flown by the tests: in the FPV setup (`px4_flies_the_heli`) it arms in
+about 7 s, takes off and turns 3.2 rad/s in roll and pitch at half stick
+(3.1 asked) and 2.2 in yaw (2.4 asked), and holds still with the sticks
+centred. In the autonomy setup (`px4_hovers_the_heli_in_position_mode`) it
+climbs on the stick in position mode, holds its place within 0.09 m for
+ten seconds at 2.8 degrees of collective, and lands, PX4 disarming it
+after. An offboard program (`OFFBOARD_FRAME=heli` with the
+`px4_offboard_setpoints_and_failsafes` test) flies it to position setpoints
+within 0.16 to 0.28 m, to velocity setpoints within 0.18 m/s, to attitude
+setpoints within a degree or two, and through the hold and radio-loss
+failsafes back home to a landing 0.07 m from where it took off.
 
 ## Collisions
 
@@ -720,7 +758,7 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)).
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
-| PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors only. | 1 ms, loop at 250 Hz |
+| PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors and the helicopter. | 1 ms, loop at 250 Hz |
 
 Both Betaflight options need a one-off build (git, make, gcc, python3, openssl;
 on NixOS the script fetches them itself):
@@ -1279,7 +1317,8 @@ much as it comes; only what differs from stock, or matters, is set
 (`AUTONOMY_PARAMS` in `crates/runtime/src/px4.rs`), on top of the same
 airframe geometry, gains and hover throttle as the FPV setup. It keeps its
 saved parameters apart from the FPV setup's (`px4/<drone>-autonomy/` under
-Godot's user data), so neither leaks into the other. Multirotors only.
+Godot's user data), so neither leaks into the other. Multirotors and the
+helicopter (see [The helicopter](#the-helicopter)), not the plane.
 
 The `/` key steps the radio's six-way mode switch (channel 6) through four
 positions, each safe to pass through; the other two are for ground stations
