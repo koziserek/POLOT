@@ -2,10 +2,12 @@
 //! from. Queried by the sim every step, so it lives in the core and never
 //! touches the game engine's physics.
 
+use std::sync::Arc;
+
 use glam::{Quat, Vec3};
 use parry3d::bounding_volume::Aabb;
 use parry3d::math::Pose;
-use parry3d::query::{self, Ray, RayCast};
+use parry3d::query::{self, Ray, RayCast, ShapeCastOptions};
 use parry3d::shape::{Ball, Cuboid, HalfSpace, Shape, TriMesh};
 
 /// Where a sphere touches the world.
@@ -17,8 +19,11 @@ pub struct Hit {
     pub depth: f32,
 }
 
+/// Shapes are shared, so that a copy of a world (one map with each of its
+/// race tracks, say) costs little.
+#[derive(Clone)]
 struct Solid {
-    shape: Box<dyn Shape>,
+    shape: Arc<dyn Shape>,
     pose: Pose,
     /// World-space bounds for a cheap first rejection; `None` for unbounded shapes.
     bounds: Option<Aabb>,
@@ -36,6 +41,7 @@ pub struct Seen {
     pub texture: f32,
 }
 
+#[derive(Clone)]
 pub struct World {
     solids: Vec<Solid>,
     /// Surfaces that are seen but not solid: water, which the craft falls
@@ -78,7 +84,7 @@ impl World {
     /// Infinite level ground at the given height.
     pub fn add_ground(&mut self, height: f32) {
         self.solids.push(Solid {
-            shape: Box::new(HalfSpace::new(Vec3::Y)),
+            shape: Arc::new(HalfSpace::new(Vec3::Y)),
             pose: Pose::from_translation(Vec3::new(0.0, height, 0.0)),
             bounds: None,
             texture: self.texture,
@@ -88,7 +94,7 @@ impl World {
     /// Endless still water at the given height: seen, not solid.
     pub fn add_water_level(&mut self, height: f32) {
         self.water.push(Solid {
-            shape: Box::new(HalfSpace::new(Vec3::Y)),
+            shape: Arc::new(HalfSpace::new(Vec3::Y)),
             pose: Pose::from_translation(Vec3::new(0.0, height, 0.0)),
             bounds: None,
             texture: Self::WATER,
@@ -102,7 +108,7 @@ impl World {
             return false;
         };
         let bounds = Some(mesh.compute_aabb(&Pose::IDENTITY));
-        self.water.push(Solid { shape: Box::new(mesh), pose: Pose::IDENTITY, bounds, texture: Self::WATER });
+        self.water.push(Solid { shape: Arc::new(mesh), pose: Pose::IDENTITY, bounds, texture: Self::WATER });
         true
     }
 
@@ -119,7 +125,7 @@ impl World {
     /// A solid box with the given full `size`, centred on `center`.
     pub fn add_box(&mut self, center: Vec3, rotation: Quat, size: Vec3) {
         self.add_bounded(
-            Box::new(Cuboid::new(size * 0.5)),
+            Arc::new(Cuboid::new(size * 0.5)),
             Pose::from_parts(center, rotation),
         );
     }
@@ -129,14 +135,14 @@ impl World {
     pub fn add_triangles(&mut self, vertices: Vec<Vec3>) -> bool {
         match Self::mesh(vertices) {
             Some(mesh) => {
-                self.add_bounded(Box::new(mesh), Pose::IDENTITY);
+                self.add_bounded(Arc::new(mesh), Pose::IDENTITY);
                 true
             }
             None => false,
         }
     }
 
-    fn add_bounded(&mut self, shape: Box<dyn Shape>, pose: Pose) {
+    fn add_bounded(&mut self, shape: Arc<dyn Shape>, pose: Pose) {
         let bounds = Some(shape.compute_aabb(&pose));
         self.solids.push(Solid {
             shape,
@@ -258,6 +264,29 @@ impl World {
         count
     }
 
+    /// Whether a ball of `radius` moved straight from `a` to `b` touches
+    /// anything solid on the way (or at its start): the whole of the way,
+    /// not points along it.
+    pub fn sweep_blocked(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
+        let ball = Ball::new(radius);
+        let pose = Pose::from_translation(a);
+        let reach = Vec3::splat(radius);
+        let (lo, hi) = (a.min(b) - reach, a.max(b) + reach);
+        let mut options = ShapeCastOptions::with_max_time_of_impact(1.0);
+        options.stop_at_penetration = true;
+        self.solids.iter().any(|solid| {
+            if let Some(bounds) = &solid.bounds {
+                if hi.cmplt(bounds.mins).any() || lo.cmpgt(bounds.maxs).any() {
+                    return false;
+                }
+            }
+            matches!(
+                query::cast_shapes(&pose, b - a, &ball, &solid.pose, Vec3::ZERO, solid.shape.as_ref(), options),
+                Ok(Some(_))
+            )
+        })
+    }
+
     /// Every obstacle a sphere overlaps, appended to `hits`.
     pub fn sphere_hits(&self, center: Vec3, radius: f32, hits: &mut Vec<Hit>) {
         let ball = Ball::new(radius);
@@ -280,5 +309,23 @@ impl World {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_swept_ball_touches_a_mesh_on_the_way() {
+        let mut w = World::default();
+        w.add_triangles(vec![Vec3::new(-10.0, 0.0, -10.0), Vec3::new(10.0, 0.0, -10.0), Vec3::new(0.0, 0.0, 10.0)]);
+        // Along it, closer than the radius (either side), and clear above.
+        assert!(w.sweep_blocked(Vec3::new(-1.0, 0.1, 0.0), Vec3::new(1.0, 0.1, 0.0), 0.3));
+        assert!(w.sweep_blocked(Vec3::new(-1.0, -0.1, 0.0), Vec3::new(1.0, -0.1, 0.0), 0.3));
+        assert!(!w.sweep_blocked(Vec3::new(-1.0, 0.4, 0.0), Vec3::new(1.0, 0.4, 0.0), 0.3));
+        // Coming down onto it: only if it gets near enough.
+        assert!(!w.sweep_blocked(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.5, 0.0), 0.3));
+        assert!(w.sweep_blocked(Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.2, 0.0), 0.3));
     }
 }

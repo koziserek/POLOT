@@ -1,7 +1,9 @@
 //! Godot 4 bindings: a `Drone` node that shows a quad simulated on its own
 //! real-time thread.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use polot_core::glam::{Quat, Vec3};
@@ -33,9 +35,35 @@ unsafe impl ExtensionLibrary for PolotExtension {
         // it closed.
         if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
             polot_runtime::stop_device_readers();
+            stop_planners();
         }
     }
 }
+
+/// Racing lines being worked out, each on a thread of its own: told to
+/// stop and waited for as the library is unloaded, like the stick readers
+/// (a planner still running then would crash the game as it closes).
+static PLANNERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+static PLANNERS_STOP: AtomicBool = AtomicBool::new(false);
+
+fn spawn_planner(work: impl FnOnce(&'static AtomicBool) + Send + 'static) {
+    let thread = std::thread::spawn(move || work(&PLANNERS_STOP));
+    let mut planners = PLANNERS.lock().unwrap();
+    planners.retain(|t| !t.is_finished());
+    planners.push(thread);
+}
+
+fn stop_planners() {
+    PLANNERS_STOP.store(true, Ordering::Relaxed);
+    let planners: Vec<_> = PLANNERS.lock().unwrap().drain(..).collect();
+    for t in planners {
+        let _ = t.join();
+    }
+}
+
+/// A racing line asked for with `plan_racing_line_for`: the line once
+/// found, and how long it took (s).
+type PlanJob = Arc<Mutex<Option<(Line, f32)>>>;
 
 /// A simulated quadcopter.
 ///
@@ -72,6 +100,8 @@ struct Drone {
     /// A racing line being worked out on a thread of its own, and then the
     /// line found.
     racing_line: Option<Arc<Mutex<Option<Line>>>>,
+    /// Racing lines asked for any airframe (`plan_racing_line_for`).
+    plan_jobs: Vec<PlanJob>,
     base: Base<Node3D>,
 }
 
@@ -118,6 +148,7 @@ impl INode3D for Drone {
             wind: Vec3::ZERO,
             gps: GpsMode::Ideal,
             racing_line: None,
+            plan_jobs: Vec::new(),
             base,
         }
     }
@@ -182,6 +213,21 @@ impl INode3D for Drone {
 }
 
 impl Drone {
+    /// Gates as `plan_racing_line` takes them: four vectors each.
+    fn openings(openings: &PackedVector3Array) -> Vec<Opening> {
+        let v = |g: Vector3| Vec3::new(g.x, g.y, g.z);
+        openings
+            .as_slice()
+            .chunks_exact(4)
+            .map(|c| Opening {
+                center: v(c[0]),
+                normal: v(c[1]),
+                half_u: v(c[2]),
+                half_v: v(c[3]),
+            })
+            .collect()
+    }
+
     /// Add a player for the prop sound. None if Godot gives no audio stream.
     fn start_sound(&mut self) -> Option<Sound> {
         let rate = AudioServer::singleton().get_mix_rate();
@@ -369,13 +415,11 @@ impl Drone {
         self.building.as_mut().map(|w| w.light = light.clamp(0.0, 1.0)).is_some()
     }
 
-    /// Before the sim starts: is a ball of `radius` at `center` clear of
-    /// everything solid added so far? For laying out race tracks.
+    /// Is a ball of `radius` at `center` clear of everything solid (added
+    /// so far, before the sim starts)? For laying out race tracks.
     #[func]
     fn space_is_free(&self, center: Vector3, radius: f32) -> bool {
-        let Some(world) = self.building.as_ref() else {
-            return true;
-        };
+        let world = self.building.as_ref().unwrap_or(&self.world);
         let mut hits = Vec::new();
         world.sphere_hits(Vec3::new(center.x, center.y, center.z), radius, &mut hits);
         hits.is_empty()
@@ -392,26 +436,116 @@ impl Drone {
         if self.params.is_plane() || self.params.is_heli() {
             return false;
         }
-        let v = |g: Vector3| Vec3::new(g.x, g.y, g.z);
-        let gates: Vec<Opening> = openings
-            .as_slice()
-            .chunks_exact(4)
-            .map(|c| Opening {
-                center: v(c[0]),
-                normal: v(c[1]),
-                half_u: v(c[2]),
-                half_v: v(c[3]),
-            })
-            .collect();
+        let gates = Self::openings(&openings);
         let slot = Arc::new(Mutex::new(None));
         self.racing_line = Some(slot.clone());
         let params = self.params.clone();
         let world = self.world.clone();
         let budget = Duration::from_secs_f32(seconds.max(0.5));
-        std::thread::spawn(move || {
-            let line = racing_line::plan(&params, &world, &gates, budget);
+        spawn_planner(move |stop| {
+            let line = racing_line::plan_with(&params, &world, &gates, budget, 0.0, stop);
             *slot.lock().unwrap() = Some(line);
         });
+        true
+    }
+
+    /// For working out racing lines ahead of time (tools/precompute_racing_lines.gd),
+    /// on a drone that never enters the tree: the line for `airframe`
+    /// through `openings` (as `plan_racing_line`), keeping `margin` m more
+    /// than the craft's room from everything. Everything solid added so far
+    /// is taken as the world, and nothing can be added after. Returns the
+    /// job's number for `racing_line_job`, or -1 for an unknown airframe,
+    /// a plane or a helicopter.
+    #[func]
+    fn plan_racing_line_for(&mut self, airframe: GString, openings: PackedVector3Array, seconds: f32, margin: f32) -> i64 {
+        let Some(params) = Airframe::from_key(&airframe.to_string()).map(|a| a.params()) else {
+            return -1;
+        };
+        if params.is_plane() || params.is_heli() {
+            return -1;
+        }
+        if let Some(building) = self.building.take() {
+            self.world = Arc::new(building);
+        }
+        let gates = Self::openings(&openings);
+        let job: PlanJob = Arc::new(Mutex::new(None));
+        self.plan_jobs.push(job.clone());
+        let world = self.world.clone();
+        let budget = Duration::from_secs_f32(seconds.max(0.5));
+        spawn_planner(move |stop| {
+            let began = Instant::now();
+            let line = racing_line::plan_with(&params, &world, &gates, budget, margin, stop);
+            *job.lock().unwrap() = Some((line, began.elapsed().as_secs_f32()));
+        });
+        self.plan_jobs.len() as i64 - 1
+    }
+
+    /// A job of `plan_racing_line_for`: empty while it is being worked out,
+    /// then `points` (x, y, z, speed), `lap` (s), `blocked` (places not
+    /// clear), `stuck` (where) and `seconds` (how long it took).
+    #[func]
+    fn racing_line_job(&self, job: i64) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Some(slot) = usize::try_from(job).ok().and_then(|j| self.plan_jobs.get(j)) else {
+            return out;
+        };
+        if let Some((line, seconds)) = slot.lock().unwrap().as_ref() {
+            let mut points = PackedVector4Array::new();
+            for (p, speed) in &line.points {
+                points.push(Vector4::new(p.x, p.y, p.z, *speed));
+            }
+            let mut stuck = PackedVector3Array::new();
+            for p in &line.stuck {
+                stuck.push(Vector3::new(p.x, p.y, p.z));
+            }
+            out.set("points", &points.to_variant());
+            out.set("lap", &line.lap.to_variant());
+            out.set("blocked", &(line.blocked as i64).to_variant());
+            out.set("stuck", &stuck.to_variant());
+            out.set("seconds", &seconds.to_variant());
+        }
+        out
+    }
+
+    /// Where the closed line through `points` (x, y, z) is not clear of
+    /// everything solid by the room `airframe` needs, looked at every 0.1 m
+    /// (`racing_line::check`). On a drone that has entered the tree, or that
+    /// was handed to `plan_racing_line_for`.
+    #[func]
+    fn check_racing_line(&self, airframe: GString, points: PackedVector4Array) -> PackedVector3Array {
+        let mut out = PackedVector3Array::new();
+        let Some(params) = Airframe::from_key(&airframe.to_string()).map(|a| a.params()) else {
+            return out;
+        };
+        let line: Vec<Vec3> = points.as_slice().iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
+        let world = self.building.as_ref().unwrap_or(&self.world);
+        for p in racing_line::check(world, &line, racing_line::clearance(&params), 0.1) {
+            out.push(Vector3::new(p.x, p.y, p.z));
+        }
+        out
+    }
+
+    /// The room round its middle `airframe` is kept, m (`racing_line::clearance`).
+    #[func]
+    fn racing_line_clearance(airframe: GString) -> f32 {
+        Airframe::from_key(&airframe.to_string()).map_or(0.0, |a| racing_line::clearance(&a.params()))
+    }
+
+    /// The racing line planner's version (`racing_line::VERSION`).
+    #[func]
+    fn racing_line_version() -> i64 {
+        racing_line::VERSION as i64
+    }
+
+    /// Before the sim starts: take everything solid `other` has been given
+    /// so far as this drone's own (shared, so it costs little). For laying
+    /// out one map with each of its tracks in turn.
+    #[func]
+    fn copy_colliders_from(&mut self, other: Gd<Drone>) -> bool {
+        let Some(world) = other.bind().building.clone() else {
+            return false;
+        };
+        self.building = Some(world);
         true
     }
 

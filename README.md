@@ -664,10 +664,15 @@ and size of its opening.
 
 F3 shows the fastest line round the course for the drone being flown: a
 narrow glowing magenta line through every gate. F3 again hides it. The
-first time on a course with a drone it is worked out, which takes up to 40
-seconds while you fly on; after that it is kept (`racing_lines.cfg` in
-Godot's user data folder, per course and drone) and shows at once. The
-radio line gives the lap time the model reckons and the top speed on it.
+lines of the tracks that come with the game (every map's own course and
+lesson, every track laid out by rule in every gate size, for every
+multirotor) are worked out ahead of time and shipped in
+`godot/racing_lines.res`, so they show at once. Any other course (a scenery
+pack's, or one changed since) is worked out the first time, which takes up
+to 40 seconds while you fly on; after that it is kept (`racing_lines.cfg`
+in Godot's user data folder, per course and drone). The radio line gives
+the lap time the model reckons, the top speed on it, and whether the line
+was shipped, worked out before or just now.
 
 It is worked out in `crates/core/src/racing_line.rs`, on a thread of its
 own:
@@ -688,7 +693,12 @@ own:
 - A search then moves the points to shorten the lap. A line's lap time is
   the fastest each bend allows, then as hard as the drone can speed up out
   of it and brake into the next, with gravity on the climbs and dives;
-  points inside anything solid cost time, so the line keeps clear.
+  every stretch of it that is not clear costs time, so the line keeps
+  clear. A ball the drone's size is swept along the whole line for this,
+  not only set down at points of it, so that nothing between two points
+  (a pole, a step, a sign with no thickness, the inside of a thick wall)
+  is missed. Where the search settles with the line still through
+  something, it starts again from a clear way round that stretch.
 
 The craft is treated as a point that can turn its thrust any way at once:
 how long it takes to tip from one attitude to another, wind, ground effect
@@ -696,6 +706,48 @@ and the battery sagging are left out, so the lap times are a little faster
 than anyone flies. Where the line could not keep clear of something (a
 tunnel too tight for a big craft), the radio line says so. The plane has
 no racing line.
+
+Whether a line is clear is looked at again once it is found, another way:
+every 0.1 m along it for a ball the craft's size (its arms, its props and
+3 cm more, so whatever its attitude), and between each two looks for a
+surface crossed.
+
+The shipped lines are worked out by a tool that builds each map and lays
+out each track exactly as the game does (with the solid gates, whose
+openings are those of the light ones too), plans the lines twenty at a
+time keeping 5 cm more than the craft's room, and keeps only those found
+clear by the close look: one that is not is planned again 0.15 m and then
+0.3 m further from everything, and left out if it still touches something
+(the game then works it out itself). A craft wider than a course's
+narrowest opening (the coaxial hexa in the 1.5 m gates, the four big craft
+in the bistro's whoop course) gets no shipped line either. Maps can share a
+course (the citadel's three looks do, and the citadel with and without its
+bought kits mostly does): its line is checked on each, and left out if it
+is not clear on all of them. The game ships 1267 lines; what is left out
+and why is listed when the file is made.
+
+After a change to the planner (bump `racing_line::VERSION` and `VERSION` in
+`racing_line.gd`; `tests/racing_lines_test.gd` fails until the file is
+made again), or to a map or the tracks, make it again (an hour or two on
+a 24-core machine; it can be stopped and run again, and goes on where it
+was):
+
+```sh
+cd godot
+T="godot --headless --path . -s tools/precompute_racing_lines.gd --"
+$T --work=/tmp/lines                                            # plan
+POLOT_NO_KITS=1 $T --work=/tmp/lines --world=nokits --maps=citadel,citadel_fancy
+$T --work=/tmp/lines --verify                                   # every line on every map it is for
+POLOT_NO_KITS=1 $T --work=/tmp/lines --world=nokits --maps=citadel,citadel_fancy --verify
+$T --work=/tmp/lines --pack                                     # writes racing_lines.res
+```
+
+The citadel is built from the bought kits where they are installed and
+draws its own houses where they are not, so it is done in both (the second
+and fourth lines; without the kits installed, leave them out and the file
+will lack the lines of the kits' citadel). `--maps=`, `--tracks=`,
+`--sizes=`, `--drones=`, `--budget=` and `--jobs=` narrow it down;
+`--retry` plans again what was left out as not clear.
 
 ### Scenery packs
 
@@ -1798,6 +1850,7 @@ cargo test --release -p polot-runtime --test autopilots -- --ignored --nocapture
 cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocapture --test-threads=1   # PX4's autonomy setup flown by an offboard program
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 godot --headless --path godot -s tests/flight_director_test.gd  # the flight director's guidance
+godot --headless --path godot -s tests/racing_lines_test.gd     # the shipped racing lines are from this planner
 ```
 
 ## Licence

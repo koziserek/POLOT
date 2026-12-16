@@ -15,6 +15,7 @@
 //! effect, the battery sagging. Lap times are what the model allows, a
 //! little faster than anyone flies.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec3};
@@ -22,6 +23,12 @@ use glam::{Quat, Vec3};
 use crate::dynamics::{State, Surroundings};
 use crate::params::{DroneParams, MAX_ROTORS, MAX_SURFACES};
 use crate::world::World;
+
+/// The planner's version: bump it whenever a change to the planner would
+/// give a different line, so that lines worked out before (kept by the
+/// game, and the ones it ships, `godot/racing_lines.res`) are not used.
+/// `godot/racing_line.gd` has the same number, and a test holds them equal.
+pub const VERSION: u32 = 6;
 
 /// A gate's opening: its middle, the way it is flown through (either way
 /// counts), and half its width and half its height as vectors across it.
@@ -208,10 +215,46 @@ fn force_at(p: &DroneParams, speed: f32, phi: f32, signal: f32) -> glam::Vec2 {
 pub struct Line {
     pub points: Vec<(Vec3, f32)>,
     pub lap: f32,
-    /// Points of the line inside something solid: 0 for a clean line.
+    /// Places the line is not clear by the craft's room (`clearance`),
+    /// found by `check`: 0 for a clean line.
     pub blocked: u32,
     /// Where those are.
     pub stuck: Vec<Vec3>,
+}
+
+/// Where the closed line through `points` is not clear: looked at every
+/// `step` m along it (no more than the radius, so that nothing as thin as a
+/// sheet slips between two looks) for a ball of `radius`, and each stretch
+/// between two looks for a surface crossed (a thick wall's inside is never
+/// near a surface). One place per look that fails.
+pub fn check(world: &World, points: &[Vec3], radius: f32, step: f32) -> Vec<Vec3> {
+    let step = step.min(radius).max(0.01);
+    let n = points.len();
+    let mut out = Vec::new();
+    let mut hits = Vec::new();
+    for i in 0..n {
+        let (a, b) = (points[i], points[(i + 1) % n]);
+        let length = a.distance(b);
+        let count = ((length / step).ceil() as usize).max(1);
+        let mut last = a;
+        for s in 0..count {
+            let q = a.lerp(b, s as f32 / count as f32);
+            hits.clear();
+            world.sphere_hits(q, radius, &mut hits);
+            if !hits.is_empty() || crosses(world, last, q) {
+                out.push(q);
+            }
+            last = q;
+        }
+    }
+    out
+}
+
+/// Whether the straight way from `a` to `b` goes through a surface.
+fn crosses(world: &World, a: Vec3, b: Vec3) -> bool {
+    let d = b - a;
+    let length = d.length();
+    length > 1e-4 && world.ray_blocked(a, d / length, length)
 }
 
 /// Room the craft needs round its middle, m.
@@ -246,6 +289,9 @@ struct Planner<'a> {
 
 /// Penalty per blocked sample, s.
 const BLOCKED: f32 = 5.0;
+/// How far out in a gate's opening its point may go, as the argument of
+/// tanh: 0.987 of the way to the edge (kept the craft's room inside it).
+const GATE_REACH: f32 = 2.5;
 /// Farthest a free point may move from where it started, m.
 const WANDER: f32 = 25.0;
 
@@ -333,10 +379,9 @@ impl<'a> Planner<'a> {
             if self.cache[j].is_none() {
                 let seg = self.segment(&k, j);
                 let mut b = 0;
-                for &q in &seg {
-                    hits.clear();
-                    self.world.sphere_hits(q, self.radius, &mut hits);
-                    if !hits.is_empty() {
+                for (s, &q) in seg.iter().enumerate() {
+                    let next = seg.get(s + 1).copied().unwrap_or(k[(j + 1) % k.len()]);
+                    if self.blocked_at(q, next, &mut hits) {
                         b += 1;
                     }
                 }
@@ -347,6 +392,105 @@ impl<'a> Planner<'a> {
             blocked += b;
         }
         (all, blocked)
+    }
+
+    /// Whether the craft's room is not clear anywhere on the way from the
+    /// sample `q` to the next: swept, not only looked at in the samples,
+    /// which are far enough apart for a pole, a step or the inside of a
+    /// thick wall to lie between two of them.
+    fn blocked_at(&self, q: Vec3, next: Vec3, hits: &mut Vec<crate::world::Hit>) -> bool {
+        hits.clear();
+        self.world.sphere_hits(q, self.radius, hits);
+        !hits.is_empty() || self.world.sweep_blocked(q, next, self.radius)
+    }
+
+    /// Where the search has settled with the line still through something
+    /// (a corner of a house cut between two free points, which no move of
+    /// one point at a time gets out of): a new start, with each stretch
+    /// that is not clear replaced by free points along a clear way round it
+    /// (`route`), from the clear sample before it to the one after. None if
+    /// no stretch could be.
+    fn unstuck(&self) -> Option<Planner<'a>> {
+        let k = self.points();
+        let nk = k.len();
+        let mut hits = Vec::new();
+        // Every sample: its segment, where it is, and whether it is blocked.
+        let mut flat: Vec<(usize, Vec3, bool)> = Vec::new();
+        for j in 0..nk {
+            let seg = self.segment(&k, j);
+            for (s, &q) in seg.iter().enumerate() {
+                let next = seg.get(s + 1).copied().unwrap_or(k[(j + 1) % nk]);
+                flat.push((j, q, self.blocked_at(q, next, &mut hits)));
+            }
+        }
+        let m = flat.len();
+        let start = flat.iter().position(|f| !f.2)?;
+        let mut removed = vec![false; nk];
+        let mut inserted: Vec<Vec<Vec3>> = vec![Vec::new(); nk];
+        let mut changed = false;
+        let mut i = 0;
+        while i < m {
+            let at = (start + i) % m;
+            if !flat[at].2 {
+                i += 1;
+                continue;
+            }
+            // A run of blocked samples, between two clear ones.
+            let mut end = i;
+            while end < m && flat[(start + end) % m].2 {
+                end += 1;
+            }
+            let before = flat[(start + i + m - 1) % m];
+            let after = flat[(start + end) % m];
+            i = end + 1;
+            // The knots in between, which the way round replaces: never a gate.
+            let mut inside = Vec::new();
+            let mut j = before.0;
+            while j != after.0 {
+                j = (j + 1) % nk;
+                inside.push(j);
+            }
+            if inside.iter().any(|&j| matches!(self.knots[j], Knot::Gate(_))) {
+                continue;
+            }
+            let Some(way) = route(self.world, self.radius, before.1, after.1) else {
+                continue;
+            };
+            let mut new = Vec::new();
+            for w in way.windows(2) {
+                let pieces = ((w[0].distance(w[1]) / 8.0).round() as usize).max(1);
+                for s in 1..=pieces {
+                    new.push(w[0].lerp(w[1], s as f32 / pieces as f32));
+                }
+            }
+            new.pop();
+            if new.is_empty() {
+                continue;
+            }
+            for &j in &inside {
+                removed[j] = true;
+            }
+            inserted[before.0].extend(new);
+            changed = true;
+        }
+        if !changed {
+            return None;
+        }
+        // The knots again, as legs after each gate.
+        let mut legs: Vec<Vec<Vec3>> = vec![Vec::new(); self.gates.len()];
+        let mut leg = 0;
+        for j in 0..nk {
+            match self.knots[j] {
+                Knot::Gate(g) => leg = g,
+                Knot::Free(..) if !removed[j] => legs[leg].push(k[j]),
+                Knot::Free(..) => {}
+            }
+            legs[leg].extend_from_slice(&inserted[j]);
+        }
+        let mut next = Planner::new(self.gates.clone(), legs, self.env, self.world, self.radius);
+        next.spacing = self.spacing;
+        next.x[..2 * self.gates.len()].copy_from_slice(&self.x[..2 * self.gates.len()]);
+        Some(next)
     }
 
     /// Lap time plus penalties.
@@ -380,10 +524,18 @@ impl<'a> Planner<'a> {
 /// found on a grid: the points where it turns, or None if there is none
 /// within the search's reach.
 pub fn route(world: &World, radius: f32, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+    let cell = (from.distance(to) / 60.0).clamp(1.0, 3.0);
+    route_on(world, radius, from, to, cell, 60_000)
+        // A grid that fine for a long way: through a tunnel or a gateway
+        // narrower than the coarse cells.
+        .or_else(|| if cell > 1.0 { route_on(world, radius, from, to, 1.0, 600_000) } else { None })
+}
+
+/// `route` on cells of `cell` m, looking at no more than `most` of them.
+fn route_on(world: &World, radius: f32, from: Vec3, to: Vec3, cell: f32, most: usize) -> Option<Vec<Vec3>> {
     use std::cmp::Reverse;
     use std::collections::{BinaryHeap, HashMap};
     let span = from.distance(to);
-    let cell = (span / 60.0).clamp(1.0, 3.0);
     let lo = from.min(to) - Vec3::new(30.0, 12.0, 30.0);
     let hi = from.max(to) + Vec3::new(30.0, 25.0, 30.0);
     let size = ((hi - lo) / cell).ceil().as_ivec3();
@@ -419,7 +571,7 @@ pub fn route(world: &World, radius: f32, from: Vec3, to: Vec3) -> Option<Vec<Vec
             break;
         }
         expanded += 1;
-        if expanded > 60_000 {
+        if expanded > most {
             return None;
         }
         let here = cost[&c];
@@ -433,7 +585,7 @@ pub fn route(world: &World, radius: f32, from: Vec3, to: Vec3) -> Option<Vec<Vec
                     let next = c + d;
                     // The first cells may touch the gate it leaves.
                     let near_start = (next - start).abs().max_element() <= 1;
-                    if !near_start && !clear(next, &mut hits) {
+                    if !near_start && (!clear(next, &mut hits) || crosses(world, at(c), at(next))) {
                         continue;
                     }
                     let g = here + d.as_vec3().length() * cell;
@@ -463,11 +615,12 @@ pub fn route(world: &World, radius: f32, from: Vec3, to: Vec3) -> Option<Vec<Vec
         while j > i + 1 {
             let (a, b) = (path[i], path[j]);
             let steps = (a.distance(b) / (0.5 * cell)).ceil() as usize;
-            let ok = (1..steps).all(|s| {
-                hits.clear();
-                world.sphere_hits(a.lerp(b, s as f32 / steps as f32), radius, &mut hits);
-                hits.is_empty()
-            });
+            let ok = !crosses(world, a, b)
+                && (1..steps).all(|s| {
+                    hits.clear();
+                    world.sphere_hits(a.lerp(b, s as f32 / steps as f32), radius, &mut hits);
+                    hits.is_empty()
+                });
             if ok {
                 break;
             }
@@ -590,9 +743,16 @@ pub fn profile(points: &[Vec3], env: &Envelope) -> (Vec<f32>, f32) {
 /// again, for the craft `p` among the solids of `world`. Searches for at
 /// most `budget`.
 pub fn plan(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration) -> Line {
+    plan_with(p, world, gates, budget, 0.0, &AtomicBool::new(false))
+}
+
+/// `plan`, keeping `margin` m more than the craft's room from everything,
+/// and giving up (with the best line so far) as soon as `stop` is set.
+pub fn plan_with(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration, margin: f32, stop: &AtomicBool) -> Line {
     let began = Instant::now();
+    let out_of_time = || began.elapsed() >= budget || stop.load(Ordering::Relaxed);
     let env = Envelope::measure(p);
-    let radius = clearance(p);
+    let radius = clearance(p) + margin.max(0.0);
     // Keep the middle of the craft its own size inside each opening.
     let gates: Vec<Opening> = gates
         .iter()
@@ -618,7 +778,7 @@ pub fn plan(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration)
     let mut hits = Vec::new();
     let mut blocked_between = |a: Vec3, b: Vec3| {
         let steps = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
-        (1..steps).any(|s| {
+        crosses(world, a, b) || (1..steps).any(|s| {
             hits.clear();
             world.sphere_hits(a.lerp(b, s as f32 / steps as f32), radius, &mut hits);
             !hits.is_empty()
@@ -626,6 +786,9 @@ pub fn plan(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration)
     };
     let mut legs = Vec::with_capacity(n);
     for i in 0..n {
+        if stop.load(Ordering::Relaxed) {
+            return Line::default();
+        }
         let (a, b) = (gates[i].center, gates[(i + 1) % n].center);
         let mut corners = vec![a, b];
         let mut every = 25.0;
@@ -654,29 +817,71 @@ pub fn plan(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration)
     planner.spacing = (length / 1200.0).max(0.75);
     planner.cache.iter_mut().for_each(|c| *c = None);
     let (mut best, mut line) = planner.cost();
+    let mut restarts = 0;
+    loop {
+        search(&mut planner, &mut best, &mut line, &out_of_time);
+        // Settled with the line still through something: start again from
+        // a way round each such stretch, keeping the better of the two.
+        if line.blocked == 0 || out_of_time() || restarts >= 4 {
+            break;
+        }
+        restarts += 1;
+        let Some(mut next) = planner.unstuck() else {
+            break;
+        };
+        let (c, l) = next.cost();
+        let (mut next_best, mut next_line) = (c, l);
+        search(&mut next, &mut next_best, &mut next_line, &out_of_time);
+        if next_best >= best {
+            break;
+        }
+        (planner, best, line) = (next, next_best, next_line);
+    }
+    // What the craft itself needs, without the margin: looked at closely.
+    let points: Vec<Vec3> = line.points.iter().map(|q| q.0).collect();
+    line.stuck = check(world, &points, clearance(p), 0.1);
+    line.blocked = line.stuck.len() as u32;
+    line
+}
+
+/// The pattern search: each parameter in turn moved a step either way, kept
+/// if that is better; the steps halved once nothing is, until they are
+/// small. `best` and `line` are the planner's cost and line as it is.
+fn search(planner: &mut Planner, best: &mut f32, line: &mut Line, out_of_time: &dyn Fn() -> bool) {
+    let n = planner.gates.len();
     let params = planner.x.len();
     let mut steps: Vec<f32> = (0..params)
         .map(|i| if i < 2 * n { 0.6 } else { 3.0 })
         .collect();
-    while began.elapsed() < budget {
+    while !out_of_time() {
         let mut better = false;
         for param in 0..params {
             for sign in [1.0, -1.0] {
                 let old = planner.x[param];
-                planner.x[param] = old + sign * steps[param];
+                let mut new = old + sign * steps[param];
+                if param < 2 * n {
+                    // A point in a gate's opening goes as tanh of this: far
+                    // out, a step would hardly move it, and it could not come
+                    // back from an edge.
+                    new = new.clamp(-GATE_REACH, GATE_REACH);
+                }
+                if new == old {
+                    continue;
+                }
+                planner.x[param] = new;
                 let knot = planner.owner[param];
                 planner.forget(knot);
                 let (c, l) = planner.cost();
-                if c < best - 1e-4 {
-                    best = c;
-                    line = l;
+                if c < *best - 1e-4 {
+                    *best = c;
+                    *line = l;
                     better = true;
                     break;
                 }
                 planner.x[param] = old;
                 planner.forget(knot);
             }
-            if began.elapsed() >= budget {
+            if out_of_time() {
                 break;
             }
         }
@@ -689,18 +894,6 @@ pub fn plan(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration)
             }
         }
     }
-    let mut hits = Vec::new();
-    line.stuck = line
-        .points
-        .iter()
-        .map(|p| p.0)
-        .filter(|&q| {
-            hits.clear();
-            world.sphere_hits(q, radius, &mut hits);
-            !hits.is_empty()
-        })
-        .collect();
-    line
 }
 
 #[cfg(test)]
@@ -801,6 +994,24 @@ mod tests {
     }
 
     #[test]
+    fn the_line_does_not_go_through_a_sheet() {
+        // A sheet with no thickness (an awning, a sign) across the straight
+        // from gate 0 to gate 1, which samples either side of it would miss.
+        let mut world = World::flat_ground();
+        let gates = ring(30.0, 6);
+        let mid = (gates[0].center + gates[1].center) * 0.5;
+        let along = (gates[1].center - gates[0].center).normalize();
+        let across = along.cross(Vec3::Y).normalize() * 6.0;
+        let (a, b) = (mid - across, mid + across);
+        let up = Vec3::Y * 8.0;
+        world.add_triangles(vec![a, b, b + up, a, b + up, a + up]);
+        let line = plan(&Airframe::Whoop.params(), &world, &gates, Duration::from_secs(8));
+        assert_eq!(line.blocked, 0, "lap {}", line.lap);
+        let points: Vec<Vec3> = line.points.iter().map(|q| q.0).collect();
+        assert!(check(&world, &points, clearance(&Airframe::Whoop.params()), 0.05).is_empty());
+    }
+
+    #[test]
     fn every_multirotor_gets_a_line_of_its_own() {
         let world = World::flat_ground();
         let gates = ring(30.0, 6);
@@ -817,5 +1028,60 @@ mod tests {
             laps.push(line.lap);
         }
         assert_eq!(laps.len(), Airframe::ALL.len() - 2);
+    }
+
+    #[test]
+    fn the_check_finds_a_wall_crossed_between_two_points() {
+        // A wall 6 m thick; the line's points either side of it and in its
+        // middle are all far from any of its faces.
+        let mut world = World::default();
+        world.add_triangles(vec![
+            Vec3::new(-3.0, -10.0, -10.0), Vec3::new(-3.0, 10.0, -10.0), Vec3::new(-3.0, 0.0, 10.0),
+            Vec3::new(3.0, -10.0, -10.0), Vec3::new(3.0, 10.0, -10.0), Vec3::new(3.0, 0.0, 10.0),
+        ]);
+        let points = [Vec3::new(-6.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 30.0)];
+        let mut hits = Vec::new();
+        for q in points {
+            world.sphere_hits(q, 0.3, &mut hits);
+        }
+        assert!(hits.is_empty(), "no point touches the wall");
+        assert!(!check(&world, &points, 0.3, 0.1).is_empty());
+        // A ball swept along sees the wall too, and a pole between two
+        // points of a line that miss it.
+        assert!(world.sweep_blocked(points[0], points[2], 0.3));
+        let mut pole = World::default();
+        pole.add_box(Vec3::new(0.0, 0.0, 0.0), Quat::IDENTITY, Vec3::new(0.05, 10.0, 0.05));
+        hits.clear();
+        pole.sphere_hits(Vec3::new(-1.0, 0.0, 0.2), 0.3, &mut hits);
+        pole.sphere_hits(Vec3::new(1.0, 0.0, 0.2), 0.3, &mut hits);
+        assert!(hits.is_empty());
+        assert!(pole.sweep_blocked(Vec3::new(-1.0, 0.0, 0.2), Vec3::new(1.0, 0.0, 0.2), 0.3));
+        assert!(!pole.sweep_blocked(Vec3::new(-1.0, 0.0, 0.4), Vec3::new(1.0, 0.0, 0.4), 0.3));
+        // Past its end, it is clear.
+        let round = [Vec3::new(-6.0, 0.0, 15.0), Vec3::new(6.0, 0.0, 15.0), Vec3::new(6.0, 0.0, 25.0), Vec3::new(-6.0, 0.0, 25.0)];
+        assert!(check(&world, &round, 0.3, 0.1).is_empty());
+    }
+
+    #[test]
+    fn a_plan_stops_when_told() {
+        let world = World::flat_ground();
+        let gates = ring(30.0, 6);
+        let stop = AtomicBool::new(true);
+        let began = Instant::now();
+        let _ = plan_with(&Airframe::Racer.params(), &world, &gates, Duration::from_secs(30), 0.0, &stop);
+        assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    }
+
+    /// The game keeps lines worked out by this planner, and ships some:
+    /// its version number must be this one, or it would use stale ones.
+    #[test]
+    fn the_game_knows_the_planner_version() {
+        let script = include_str!("../../../godot/racing_line.gd");
+        let line = script
+            .lines()
+            .find(|l| l.starts_with("const VERSION"))
+            .expect("racing_line.gd has a VERSION");
+        let number: u32 = line.rsplit(' ').next().unwrap().trim().parse().unwrap();
+        assert_eq!(number, VERSION, "godot/racing_line.gd's VERSION is not racing_line::VERSION");
     }
 }
