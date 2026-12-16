@@ -22,7 +22,7 @@ pub mod world;
 pub use airframe::{Airframe, Layout};
 pub use control::{AxisGains, AxisRate, Controls, FlightMode, RateController, Rates};
 pub use dynamics::{State, Surroundings};
-pub use fc::{BuiltinFc, FcInput, FcLinkStats, FcStatus, FlightController, Outputs};
+pub use fc::{BuiltinFc, FcInput, FcLinkStats, FcStatus, FlightController, Outputs, Waypoint};
 pub use gps::{Gps, GpsFix, GpsMode, GpsReading};
 pub use optical_flow::{FlowReading, OpticalFlow};
 pub use heli::{Heli, HeliState, SWASH_SERVOS, TAIL_SERVO};

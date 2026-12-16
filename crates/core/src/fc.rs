@@ -58,7 +58,7 @@ pub struct FcLinkStats {
 /// is not always what the pilot's arm switch says (a firmware may refuse
 /// to arm, or be armed by a ground station), its flight mode, and its
 /// latest complaint.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FcStatus {
     /// Armed as the controller itself has it; `None` when it does not say,
     /// or has not said yet.
@@ -68,6 +68,17 @@ pub struct FcStatus {
     /// The latest warning it gave, such as why it will not arm ("Arming
     /// denied: ...", Betaflight's arming disable flags), or empty.
     pub message: String,
+    /// The waypoint of its mission it is flying to, while it flies one.
+    pub waypoint: Option<Waypoint>,
+}
+
+/// A firmware's active mission waypoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Waypoint {
+    /// Its number in the mission, if the firmware said.
+    pub seq: Option<u16>,
+    /// Where it is, in the map's coordinates (X east, Y up, -Z north).
+    pub position: glam::Vec3,
 }
 
 /// What a flight controller puts out on one step.

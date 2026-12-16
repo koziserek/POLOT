@@ -19,6 +19,10 @@ var _mesh: MeshInstance3D
 var _waiting := false
 var _lap := 0.0
 var _top := 0.0
+## The line once known (worked out, or found in the cache), shown or not:
+## points with the speed there in w. The flight director follows it.
+var _points := PackedVector4Array()
+var _looked := false
 
 
 func setup(drone_: Node3D, race_: Node) -> void:
@@ -43,9 +47,8 @@ func toggle() -> void:
 		return
 	var openings := _openings()
 	_key = "%s_%d" % [drone.get_airframe(), hash(var_to_str(openings))]
-	var cache := ConfigFile.new()
-	if cache.load(CACHE) == OK and cache.get_value("version", "v", 0) == VERSION and cache.has_section_key("lines", _key):
-		var saved: Array = cache.get_value("lines", _key)
+	var saved := _cached(_key)
+	if not saved.is_empty():
 		_show(saved[0], saved[1])
 		return
 	drone.plan_racing_line(openings, BUDGET)
@@ -71,6 +74,26 @@ func _process(_delta: float) -> void:
 	_show(points, lap)
 
 
+## The line for this course and drone if it has been worked out (now, or
+## before and kept in the cache), whether shown or not; empty if not.
+func known_line() -> PackedVector4Array:
+	if _points.is_empty() and not _looked and race != null and race.gates.size() >= 2 \
+			and not drone.is_plane() and not drone.is_heli():
+		_looked = true
+		var saved := _cached("%s_%d" % [drone.get_airframe(), hash(var_to_str(_openings()))])
+		if not saved.is_empty():
+			_points = saved[0]
+	return _points
+
+
+## [points, lap] kept for `key`, or empty.
+func _cached(key: String) -> Array:
+	var cache := ConfigFile.new()
+	if cache.load(CACHE) == OK and cache.get_value("version", "v", 0) == VERSION and cache.has_section_key("lines", key):
+		return cache.get_value("lines", key)
+	return []
+
+
 ## Each gate's opening as the planner takes it: the middle, the way through,
 ## half the width and half the height, in the order of the lap.
 func _openings() -> PackedVector3Array:
@@ -93,6 +116,7 @@ func _summary() -> String:
 
 
 func _show(points: PackedVector4Array, lap: Vector2) -> void:
+	_points = points
 	_lap = lap.x
 	_top = 0.0
 	var path := PackedVector3Array()

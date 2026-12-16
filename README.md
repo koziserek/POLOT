@@ -1083,6 +1083,8 @@ firmware's own flight mode (`PX4 MISSION`, `ArduPilot LOITER`,
   TCP 5762 (set up on the next start; 5761 stays the configurator's). When
   it will not arm, its arming disable flags are named: `THROTTLE`,
   `BOOTGRACE`, `ARM_SWITCH` and so on.
+- PX4 and ArduPilot also say which waypoint of a mission they are flying
+  to, for the flight director (see Flight displays).
 - The built-in controller arms whenever the switch does.
 
 Until a firmware has said anything (PX4 while it starts), the switch stands
@@ -1537,7 +1539,7 @@ not to fly by.
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
-F2 switches flight controller, F3 shows the racing line (above), / the flight mode (above), J and K tilt the camera down and up by 5
+F2 switches flight controller, F3 shows the racing line (above), F8 the flight director (under Flight displays), / the flight mode (above), J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
 degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
 of a small camera (blur while turning and while flying fast and low, colour
@@ -1646,6 +1648,68 @@ on board, so its ladder lies on the world. With the fisheye lens the flight
 path marker and the gate diamond are left out, since they would be in the
 wrong place.
 
+### The flight director (F8)
+
+F8 puts a flight director on the glass cockpit display, as a jet's has: two
+magenta command bars across the craft's amber mark. Fly so that they cross
+on it: the level bar above the mark asks for more nose up, the upright bar
+to the right of it for more bank right. A magenta bug on the speed tape (and
+the number over it) is the speed to fly, a hollow one under the compass the
+heading to point the nose, a tick on the throttle ring the throttle that
+gives the thrust asked for, and a small ring on the view the point being
+chased. The label under the mark says what it follows. F8 again turns it
+off. It is drawn on the glass cockpit only: with another display chosen, F8
+switches to the glass cockpit (Y goes back).
+
+What it follows is picked by itself, in this order:
+
+- `RACING LINE`, once the racing line (F3) has been worked out for the
+  course and drone, now or in an earlier session; shown or not. It is
+  followed from the gate before the next one to the next, at the speeds it
+  was planned for, or slower where the craft's tilt limit (angle mode)
+  will not take a bend that fast. The line grazes the gates' edges, so
+  through each opening it is followed half way in from where it runs
+  (faded out over 10 m either side). Gone past the next gate without
+  going through it, the gate's own guidance (next) brings the craft back.
+- The next gate of the race (`START`, `GATE 3`, `FINISH`): along the
+  gate's axis into its opening, from the side the craft is on. Off to one
+  side the point chased stays out in front of the gate, so the craft swings
+  onto the axis before it gets there; a missed gate is come back to from
+  the far side. Speed: what the craft's tilt holds on a 14 m turn, 4 to
+  15 m/s (16 m/s for the plane).
+- `WP 2`: the waypoint PX4 or ArduPilot is flying to in a mission (PX4's
+  MISSION mode, ArduPilot's AUTO), as the firmware itself says on the link
+  POLOT listens on (see Armed, as the firmware has it), along the leg from
+  the waypoint before (from where the craft is, for the first), at 5 m/s
+  braking into it.
+
+With none of these it shows `FD: NO PATH`.
+
+How it works (`godot/flight_director.gd`): a point some way along the path
+(0.9 s of flight ahead, at least 5 m, 30 m for the plane) is chased. The
+velocity wanted is the speed to fly towards that point (on the racing line:
+along the line, and back onto it over the same 0.9 s); the acceleration
+asked for makes up the difference from the velocity flown in about half
+that time, plus what the racing line's own bends ask for at the speed
+flown. Turning comes before speeding up when the tilt runs out. With gravity added,
+that is the thrust a multirotor or the helicopter must point: it gives the
+bank and pitch at the present heading, tilting no further than the craft
+can (30 degrees in the built-in controller's angle and horizon modes, which
+go no further; else what the thrust allows, 35 for the helicopter). For the
+plane the bank is that of a level turn giving the sideways part and the
+pitch the climb to the point plus the wing's angle of attack. The commands
+are smoothed (more so for a moment after the path changes) so they do not
+jump.
+
+The waypoint is the one in `POSITION_TARGET_GLOBAL_INT`, which both
+firmwares send with the place they fly to, and its number the one in
+`MISSION_CURRENT` (`crates/runtime/src/mavlink.rs`; in the game
+`get_fc_status()["waypoint"]`). ArduPilot is asked for both
+(`SET_MESSAGE_INTERVAL`, every 5 s) on the link its state is heard on.
+PX4's gimbal link takes no requests, so PX4's are heard on its onboard
+payload link as well, which sends to UDP 14030 and streams the position
+target by itself (slowly: the link is held to 4 kB/s; it is asked for more).
+
 ## Turtle mode and noclip
 
 `Z` switches turtle mode on and off, for a multirotor lying on its back.
@@ -1676,6 +1740,7 @@ cargo test -p polot-runtime --test autopilots -- --ignored --nocapture gps   # P
 cargo test --release -p polot-runtime --test autopilots -- --ignored --nocapture optical_flow   # PX4 holding its place under a roof on optical flow, and without
 cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocapture --test-threads=1   # PX4's autonomy setup flown by an offboard program
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
+godot --headless --path godot -s tests/flight_director_test.gd  # the flight director's guidance
 ```
 
 ## Licence

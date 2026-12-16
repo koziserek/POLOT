@@ -114,6 +114,9 @@ var hud_info: Label
 var race: Node
 ## The racing line for the course and the drone flown (F3, racing_line.gd).
 var racing_line: Node3D
+## The flight director on the glass cockpit display (F8, flight_director.gd).
+var director: RefCounted = preload("res://flight_director.gd").new()
+var director_on := false
 ## A flying lesson, or null: on the maps of the school (lesson.gd).
 var lesson: Node
 ## Video to QGroundControl, when on (video_feed.gd).
@@ -611,6 +614,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				key_throttle = 0.0
 				drone.reset()
+				director.reset()
 				if race:
 					race.restart()
 			KEY_N:
@@ -626,6 +630,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ENTER, KEY_KP_ENTER:
 				if race:
 					_go_to_spawn(race.start_spawn(spawns))
+					director.reset()
 			KEY_X:
 				drone.set_noclip(not drone.is_noclip())
 				Radio.say("noclip on: nothing is solid" if drone.is_noclip() else "noclip off")
@@ -654,6 +659,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_use_fc((current_fc + 1) % FC_COUNT)
 			KEY_F3:
 				racing_line.toggle()
+			KEY_F8:
+				_toggle_director()
 			KEY_J:
 				_tilt_camera(-CAMERA_TILT_STEP_DEG)
 			KEY_K:
@@ -741,6 +748,7 @@ const HELP := [
 		["T", "catapult the plane into the air"],
 		["F2", "next flight controller"],
 		["F3", "racing line: the fastest line round the course for this drone"],
+		["F8", "flight director on the glass cockpit display: bank, pitch and speed to fly"],
 		["P", "pause"],
 		["/", "next flight mode: acro, view only (sticks not passed on), angle, horizon"],
 		["Z", "turtle mode: armed, the stick turns that side's motors backwards to flip off its back"],
@@ -1115,6 +1123,52 @@ func _show_flight(on: bool) -> void:
 	osd.visible = on and osd.mode != 0
 
 
+## F8: the flight director on or off. It is drawn on the glass cockpit
+## display only, so turning it on switches to that display (and shows it).
+func _toggle_director() -> void:
+	director_on = not director_on
+	if not director_on:
+		Radio.say("flight director off")
+		return
+	director.reset()
+	var said := "flight director on"
+	if osd.mode != 3:
+		osd.mode = 3
+		said += ", on the glass cockpit display (Y for the others)"
+	_show_flight(true)
+	Radio.say(said)
+
+
+## The flight director's path and commands for this frame.
+func _update_director(fc_status: Dictionary) -> void:
+	director.kind = "plane" if drone.is_plane() else ("heli" if drone.is_heli() else "multirotor")
+	director.hover_throttle = drone.get_hover_throttle()
+	# The built-in controller's angle and horizon modes tilt no further
+	# than 30 degrees; else what the thrust allows (and 35 for the heli).
+	var tilt := rad_to_deg(acos(clampf(1.2 * drone.get_hover_throttle(), 0.05, 1.0)))
+	if drone.is_heli():
+		tilt = 35.0
+	if current_fc == FC_BUILTIN and drone.get_flight_mode() in [1, 2, 3]:
+		tilt = 30.0
+	director.tilt_limit = clampf(tilt, 20.0, 75.0)
+	var centres := PackedVector3Array()
+	var axes := PackedVector3Array()
+	var next := -1
+	var gate_name := ""
+	if race and not race.gates.is_empty():
+		for piece: Node3D in race.gates:
+			var opening: Array = piece.get_meta("course_opening")
+			var basis := piece.global_transform.basis.orthonormalized()
+			centres.append(piece.global_transform * (opening[0] as Vector3))
+			axes.append(-basis.y if piece.get_meta("course_level", false) else basis.z)
+		next = race.next
+		var number := int(race.gates[next].get_meta("course_number"))
+		gate_name = "START" if race.state == 0 else ("FINISH" if number == 0 else "GATE %d" % number)
+	director.update(0.0 if drone.is_paused() else get_process_delta_time(), drone.position, drone.get_velocity(),
+			drone.global_transform.basis.orthonormalized(), racing_line.known_line(), centres, axes, next, gate_name,
+			fc_status.get("waypoint"), int(fc_status.get("waypoint_seq", -1)))
+
+
 ## Hand the drawn displays what they show.
 func _update_osd(state: String, armed: bool) -> void:
 	if not osd.visible:
@@ -1154,6 +1208,7 @@ func _update_osd(state: String, armed: bool) -> void:
 		osd.target = piece.global_transform * (opening[0] as Vector3)
 		var number := int(piece.get_meta("course_number"))
 		osd.target_name = "START" if race.state == 0 else ("FINISH" if number == 0 else "GATE %d" % number)
+	osd.director = director if director_on else null
 	osd.advance(0.0 if drone.is_paused() else get_process_delta_time())
 
 
@@ -1258,6 +1313,8 @@ func _update_hud() -> void:
 	hud_race.text = race.readout() if race else ""
 	# Turtle mode turns the motors itself, past the flight controller.
 	var switch_stands := int(fc_status["armed"]) < 0 or drone.is_turtle()
+	if director_on:
+		_update_director(fc_status)
 	_update_osd(state, drone.is_armed() if switch_stands else int(fc_status["armed"]) == 1)
 	var air := drone.get_wind()
 	if track_name != "":

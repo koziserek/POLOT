@@ -1091,7 +1091,9 @@ impl Drone {
     /// the arm switch says: `armed` 1 or 0 as the firmware has it, -1 when
     /// it does not say (the switch stands for it then); `mode`, its flight
     /// mode in its own words or empty; `message`, its latest warning, such
-    /// as why it will not arm, or empty.
+    /// as why it will not arm, or empty; `waypoint`, where the waypoint of
+    /// a mission it is flying lies (map coordinates), or null, and
+    /// `waypoint_seq`, its number in the mission or -1.
     #[func]
     fn get_fc_status(&self) -> VarDictionary {
         let status = self.runtime.as_ref().map(|r| r.fc_status()).unwrap_or_default();
@@ -1099,6 +1101,11 @@ impl Drone {
         d.set("armed", status.armed.map_or(-1, i64::from));
         d.set("mode", &GString::from(status.mode.as_str()).to_variant());
         d.set("message", &GString::from(status.message.as_str()).to_variant());
+        match status.waypoint {
+            Some(w) => d.set("waypoint", Vector3::new(w.position.x, w.position.y, w.position.z)),
+            None => d.set("waypoint", &Variant::nil()),
+        }
+        d.set("waypoint_seq", status.waypoint.and_then(|w| w.seq).map_or(-1, i64::from));
         d
     }
 

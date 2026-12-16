@@ -41,6 +41,14 @@ pub fn geodetic(position: Vec3) -> (f64, f64, f64) {
     (latitude, longitude, HOME_ALTITUDE + position.y as f64)
 }
 
+/// The point of the map at a latitude and longitude (degrees) and altitude
+/// above sea level (m): the other way round from [`geodetic`].
+pub fn from_geodetic(latitude: f64, longitude: f64, altitude: f64) -> Vec3 {
+    let north = (latitude - HOME_LATITUDE).to_radians() * EARTH_RADIUS;
+    let east = (longitude - HOME_LONGITUDE).to_radians() * EARTH_RADIUS * HOME_LATITUDE.to_radians().cos();
+    Vec3::new(east as f32, (altitude - HOME_ALTITUDE) as f32, -north as f32)
+}
+
 /// Air pressure in pascal at an altitude above sea level, standard
 /// atmosphere.
 pub fn pressure_at(altitude: f64) -> f64 {
@@ -66,6 +74,13 @@ mod tests {
         let m = magnetometer(Quat::IDENTITY);
         assert!((m[0] - MAGNETIC_FIELD_NED[0]).abs() < 1e-6);
         assert!((m[2] - MAGNETIC_FIELD_NED[2]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_place_on_the_globe_comes_back() {
+        let p = Vec3::new(120.5, 33.0, -250.25);
+        let (lat, lon, alt) = geodetic(p);
+        assert!(from_geodetic(lat, lon, alt).distance(p) < 1e-3);
     }
 
     #[test]

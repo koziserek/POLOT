@@ -44,6 +44,9 @@ const PORT: u16 = 4560;
 /// Where PX4's MAVLink link for a gimbal sends: its heartbeat and its
 /// warnings are heard there.
 const STATUS_PORT: u16 = 13280;
+/// PX4's onboard payload link sends here: the waypoint of a mission is heard
+/// on it (the gimbal link above takes no requests).
+const MISSION_PORT: u16 = 14030;
 /// The mode and warnings are taken in every so many steps.
 const STATUS_EVERY: u64 = 50;
 
@@ -649,9 +652,15 @@ impl Px4Sitl {
         // second instance fails here.
         let listener = TcpListener::bind(("127.0.0.1", PORT))?;
         listener.set_nonblocking(true)?;
-        let watch = Watch::bind(STATUS_PORT, Autopilot::Px4)
+        let mut watch = Watch::bind(STATUS_PORT, Autopilot::Px4)
             .inspect_err(|e| eprintln!("polot: PX4's mode and warnings will not be shown: UDP {STATUS_PORT}: {e}"))
             .ok();
+        if let Some(w) = watch.as_mut() {
+            // The waypoint of a mission from PX4's onboard payload link.
+            let _ = w
+                .add_mission_link(MISSION_PORT)
+                .inspect_err(|e| eprintln!("polot: PX4's mission waypoint will not be shown: UDP {MISSION_PORT}: {e}"));
+        }
 
         let log = File::create(workdir.join("sitl.log"))?;
         let mut command = Command::new(&binary);

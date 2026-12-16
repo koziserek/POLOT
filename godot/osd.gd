@@ -12,7 +12,8 @@ extends Control
 ##    lies on the real horizon, a roll scale, speed and altitude tapes, a
 ##    vertical speed scale, a compass tape, a flight path marker showing
 ##    where the craft is actually going, and a magenta diamond on the next
-##    gate with a bug for it on the compass.
+##    gate with a bug for it on the compass; with the flight director on
+##    (F8, flight_director.gd), its command bars, speed and heading bugs.
 ##
 ## Mode 0 is the plain text readout that main.gd keeps itself. main.gd sets
 ## the variables below every frame and this redraws.
@@ -55,6 +56,8 @@ var lap := ""
 var has_target := false
 var target := Vector3.ZERO
 var target_name := ""
+## The flight director when on (glass cockpit only), else null.
+var director: RefCounted
 
 var _cells := 0
 var _flown := 0.0
@@ -389,9 +392,35 @@ func _draw_glass() -> void:
 				_stroke(at + corners[i], at + corners[(i + 1) % 4], MAGENTA, 2.0)
 			if not target_marked:
 				_text(at + Vector2(0, d + 20 * k), "%s  %d m" % [target_name, roundi(target.distance_to(place))], 14, MAGENTA, 0, null, 3.0)
+	if director:
+		_glass_director(centre, per_degree)
 	_glass_tapes(centre)
 	_glass_compass(centre)
 	_glass_corners()
+
+
+## The flight director's command bars, crossing the craft's mark where the
+## craft flies as commanded: the level bar is above the mark for more nose
+## up, the upright one right of it for more bank right. The point chased is
+## a small ring on the view. Without a path to follow, only its label.
+func _glass_director(centre: Vector2, per_degree: float) -> void:
+	var k := _k
+	var fd = director
+	# Named under the armed state, top left.
+	var label_at := Vector2(22, 86) * k
+	if fd.source == 0:
+		_text(label_at, "FD: NO PATH", 15, AMBER, -1, null, 3.0)
+		return
+	var reach := 150.0 * k
+	var dx := clampf(wrapf(fd.bank - fd.now_bank, -180.0, 180.0) / 25.0, -1.0, 1.0) * reach
+	var dy := -clampf((fd.pitch - fd.now_pitch) * per_degree, -reach, reach)
+	var half := 110.0 * k
+	_stroke(centre + Vector2(-half, dy), centre + Vector2(half, dy), MAGENTA, 3.0)
+	_stroke(centre + Vector2(dx, -half), centre + Vector2(dx, half), MAGENTA, 3.0)
+	_text(label_at, "FD  " + fd.label, 15, MAGENTA, -1, null, 3.0)
+	var seen: Array = _project(fd.aim)
+	if seen[0]:
+		_ring(seen[1], 6 * k, MAGENTA, 2.0)
 
 
 ## A moving scale in `rect`: `value` stays level with the middle of it.
@@ -427,6 +456,14 @@ func _glass_tapes(centre: Vector2) -> void:
 	var speed := velocity.length() * 3.6
 	var left := Rect2(centre.x - off - 92 * k, centre.y - tall * 0.5, 92 * k, tall)
 	_tape(left, speed, 80.0, 5.0, 20.0, true, 0.0)
+	if director and director.source != 0:
+		# The flight director's speed: a bug on the tape (at its end when
+		# off it) and the number over it.
+		var want: float = director.speed * 3.6
+		var y := clampf(left.get_center().y - (want - speed) * left.size.y / 80.0, left.position.y, left.end.y)
+		var x := left.end.x
+		draw_colored_polygon(PackedVector2Array([Vector2(x - 2 * k, y), Vector2(x + 12 * k, y - 9 * k), Vector2(x + 12 * k, y + 9 * k)]), MAGENTA)
+		_text(Vector2(left.get_center().x, left.position.y - 34 * k), "%d" % roundi(want), 15, MAGENTA, 0, null, 3.0)
 	_tape_box(left, "%d" % roundi(speed), GREEN)
 	_text(Vector2(left.get_center().x, left.position.y - 10 * k), "KM/H", 13, CYAN, 0, null, 3.0)
 	_text(Vector2(left.get_center().x, left.end.y + 22 * k), "GS %d" % roundi(Vector2(velocity.x, velocity.z).length() * 3.6), 14, WHITE, 0, null, 3.0)
@@ -468,6 +505,14 @@ func _glass_compass(centre: Vector2) -> void:
 	draw_rect(box, Color(0, 0, 0, 0.85))
 	draw_rect(box, WHITE, false, 1.5 * k)
 	_text(Vector2(box.get_center().x, box.position.y + 24 * k), "%03d" % (roundi(heading) % 360), 19, GREEN, 0)
+	if director and director.source != 0:
+		# The flight director's heading: a hollow bug under the strip.
+		var off := clampf(wrapf(director.heading - heading, -180.0, 180.0), -44.0, 44.0)
+		var x := strip.get_center().x + off * per_degree
+		var y := strip.end.y
+		_stroke(Vector2(x, y - 2 * k), Vector2(x - 8 * k, y + 11 * k), MAGENTA, 2.0)
+		_stroke(Vector2(x - 8 * k, y + 11 * k), Vector2(x + 8 * k, y + 11 * k), MAGENTA, 2.0)
+		_stroke(Vector2(x + 8 * k, y + 11 * k), Vector2(x, y - 2 * k), MAGENTA, 2.0)
 	# Bugs: magenta for the next gate, cyan for home.
 	for bug: Array in [[has_target, target, MAGENTA], [true, home, CYAN]]:
 		if not bug[0]:
@@ -498,6 +543,11 @@ func _glass_corners() -> void:
 	_ring(hub, 50 * k, Color(1, 1, 1, 0.5), 2.0, from, from + sweep)
 	if throttle > 0.005:
 		_ring(hub, 50 * k, AMBER if throttle > 0.9 else GREEN, 5.0, from, from + sweep * clampf(throttle, 0.0, 1.0))
+	if director and director.source != 0 and director.throttle >= 0.0:
+		# The flight director's throttle: a tick across the ring.
+		var a: float = from + sweep * clampf(director.throttle, 0.0, 1.0)
+		var dir := Vector2(cos(a), sin(a))
+		_stroke(hub + dir * 40 * k, hub + dir * 60 * k, MAGENTA, 3.0)
 	_text(hub + Vector2(0, 8) * k, "%d" % roundi(throttle * 100.0), 22, WHITE, 0, null, 3.0)
 	_text(hub + Vector2(0, 30) * k, "THR %", 12, CYAN, 0, null, 3.0)
 	var low := _cells > 0 and _cell_volts() < 3.5

@@ -555,7 +555,7 @@ pub(crate) fn parse_status_ex(p: &[u8]) -> Option<FcStatus> {
             .collect();
         format!("arming disabled: {}", names.join(" "))
     };
-    Some(FcStatus { armed: Some(armed), mode: mode.into(), message })
+    Some(FcStatus { armed: Some(armed), mode: mode.into(), message, waypoint: None })
 }
 
 #[cfg(test)]
@@ -582,7 +582,7 @@ mod tests {
     fn msp_status_says_armed_mode_and_why_not() {
         let gyro_acc = 0b10_0001;
         let s = parse_status_ex(&status_ex(gyro_acc, 0b011, 0)).unwrap();
-        assert_eq!(s, FcStatus { armed: Some(true), mode: "ANGLE".into(), message: String::new() });
+        assert_eq!(s, FcStatus { armed: Some(true), mode: "ANGLE".into(), message: String::new(), waypoint: None });
         let s = parse_status_ex(&status_ex(gyro_acc, 0, 1 << 7 | 1 << 29)).unwrap();
         assert_eq!(s.armed, Some(false));
         assert_eq!(s.mode, "ACRO");

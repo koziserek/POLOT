@@ -80,7 +80,8 @@ only). F2 cycles them in flight.
 `--aa=off|smaa|2x|4x|8x` (default `2x`), `--hud=0..3` (flight display:
 text, analog, digital, glass cockpit).
 
-Keys added last: `Y` next flight display, `Z` turtle mode, `X` noclip.
+Keys added last: `F8` the flight director on the glass cockpit display,
+`Y` next flight display, `Z` turtle mode, `X` noclip.
 
 Environment: `POLOT_RECEIVER=off|auto|<port>` (the radio through a
 flight controller's receiver; default `auto`), `POLOT_RECEIVER_BIND=1`
@@ -233,9 +234,10 @@ The firmware tests use fixed ports, so run them one at a time
 | Suite | What it does | Last result |
 | --- | --- | --- |
 | Core (69 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget | pass |
-| Runtime units (41, and 1 ignored) | Frames, MAVLink framing and parsing (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer | pass |
+| Runtime units (44, and 1 ignored) | Frames (and back from the globe), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
-| `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state | pass |
+| `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
+| Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
 | `autopilots`, Rotorflight (2) | `rotorflight_flies_the_heli`: arm, spool-up, take-off, each stick (half stick: roll and pitch 175°/s, yaw 128°/s), hover still, every step answered, disarm. `rotorflight_spools_up_and_hovers_the_heli`: the firmware's own arm state and mode, spool-up 3.2 s of sim time, 1800 rpm held (1920 at the top of the spool-up), a hover in angle mode at 2.9° of collective banked 5° right, angle mode holding a bank and a pitch, the configurator's port answering | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
 
@@ -260,6 +262,17 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   by script and did what they should; the three drawn displays were looked
   at in screenshots. The optical flow line of the readout on the valley,
   hovering 2 m up: quality 255 at noon, 53 at dusk.
+- **The flight director, by script in the game** (off-screen, flat field,
+  `--track=first_laps`, training gates with frames, the racer on the
+  built-in controller in angle mode flown only by the director's bank,
+  pitch, throttle tick and heading bug): following the gates, every gate in
+  order on two laps, lap 39.3 s; with the racing line worked out, every gate
+  in order on two laps, lap 29.3 s, 0.38 m off the line on average and
+  2.6 m at most (the line is followed half a metre nearer the middle of
+  each gate). The hexacopter on PX4's
+  autonomy setup flying a three-item mission uploaded over MAVLink: the
+  director named and followed `WP 0`, `WP 1`, `WP 2` as PX4 moved on, the
+  waypoint's place arriving with its number. The screenshots were looked at.
 - **By a pilot with the radio:** the racer on Betaflight and the built-in
   controller, on the maps.
 
@@ -270,6 +283,10 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - PX4's low-battery and ground-station-loss failsafes (its simulated
   battery never runs below half), and the autonomy setup on any airframe but
   the hexacopter.
+- The flight director: following an ArduPilot mission (ArduPilot is asked
+  for `POSITION_TARGET_GLOBAL_INT` and `MISSION_CURRENT` the same way as
+  PX4, but only PX4 was flown); the plane and the helicopter following it;
+  following it by hand.
 - ArduPilot following the terrain by the rangefinder, and its loiter
   tracking the ground (`SURFTRAK_MODE`), in flight.
 - The whoop on ArduPilot or PX4.
