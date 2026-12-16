@@ -1,7 +1,7 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-16, for release
-0.4.3 (0.4.2 with a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
+0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
 to switch the link's and the GPS's realism in flight; on top of 0.4.1's
 flight director on the glass cockpit (F8) and 0.4's
 helicopter (flown by the built-in controller, ArduPilot, PX4 and
