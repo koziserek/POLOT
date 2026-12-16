@@ -1,7 +1,8 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-16, for release
-0.4: the helicopter (flown by the built-in controller, ArduPilot, PX4 and
+0.4.1: the flight director on the glass cockpit (F8), on top of 0.4's
+helicopter (flown by the built-in controller, ArduPilot, PX4 and
 Rotorflight) and optical flow, on top of 0.3's autonomy work (the PX4
 autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
 state, video to QGroundControl). The README describes how things work;
