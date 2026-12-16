@@ -15,13 +15,16 @@ extends Node3D
 ## moving a gate's marker moves the gate. `tools/check_citadel_v2_courses.gd`
 ## reports any gate that something now stands in.
 ##
-## The bought kits are not in it (their licence keeps them out of the
-## repository): it is the city as drawn by this project's own scripts, the
-## look of `citadel_simple` with the full map's shadows.
+## The bought kits' pieces are in it too, as nodes like the rest, but what
+## they are made of (meshes, materials, textures) is copied into
+## `maps/citadel_v2/fab/`, which is kept out of the repository as the kits
+## are: without that folder v2 does not open, and the start screen does not
+## offer it (`menu.gd`, NEEDS). A release build ships the folder.
 ##
 ## What this script still does at run time: the lap when `race_course` is
-## on, the house lamps at dusk, and telling the tree shaders where the
-## camera is (they pick each tree's detail by its distance).
+## on, the grass and flowers scattered round the camera, the house lamps at
+## dusk, and telling the tree shaders where the camera is (they pick each
+## tree's detail by its distance).
 
 const Kit := preload("res://maps/course_kit.gd")
 
@@ -38,6 +41,12 @@ func _ready() -> void:
 	set_meta("view_distance", 60000.0)
 	if race_course:
 		_build_course()
+	# The grass and flowers round the camera are scattered as it moves, as on
+	# the other citadels (citadel_plants.gd): not saved.
+	var cover: Node3D = preload("res://maps/citadel_plants.gd").new()
+	cover.name = "Ground_cover"
+	add_child(cover)
+	cover.grow_cover($Model, get_meta("no_cover", []))
 	var seen := {}
 	for node in find_children("*", "GeometryInstance3D", true, false):
 		var mats: Array = [(node as GeometryInstance3D).material_override]

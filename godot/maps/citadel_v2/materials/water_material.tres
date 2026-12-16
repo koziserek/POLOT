@@ -8,6 +8,6 @@ render_priority = 0
 shader = ExtResource("1_2nerg")
 shader_parameter/ripples = ExtResource("2_h01ae")
 shader_parameter/shallow = Color(0.1, 0.3, 0.34, 1)
-shader_parameter/deep = null
+shader_parameter/deep = Color(0.01, 0.07, 0.11, 1)
 shader_parameter/shoreline = false
 shader_parameter/flow = Vector2(-0.25, 0.5)

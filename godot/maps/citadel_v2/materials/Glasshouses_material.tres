@@ -7,6 +7,6 @@
 render_priority = 0
 shader = ExtResource("1_opdej")
 shader_parameter/noise_tex = ExtResource("2_8u4nb")
-shader_parameter/pane = null
-shader_parameter/frame = null
-shader_parameter/inside = null
+shader_parameter/pane = Vector2(1.1, 2.2)
+shader_parameter/frame = Color(0.78, 0.78, 0.74, 1)
+shader_parameter/inside = Color(0.1, 0.24, 0.09, 1)

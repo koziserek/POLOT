@@ -7,7 +7,11 @@
 # What goes in: the game with its own maps, the Bistro if it has been
 # fetched (scripts/fetch-bistro.sh; it more than doubles the size), the
 # built-in flight controller, and the music in Music/ if there is any. Not
-# the scenery packs from Fab, and not the flight-controller firmwares.
+# the scenery packs from Fab (godot/fab_assets: the citadels draw their own
+# houses without them), and not the flight-controller firmwares. Citadel v2
+# goes in with the copies of the Fab pieces it is built from, if they are
+# there (godot/maps/citadel_v2/fab/, made by tools/bake_citadel_v2.gd and
+# not in the repository); without them it is left off the start screen.
 #
 # Needs Nix (as the rest of this project does on this machine): it brings
 # cargo-zigbuild, which links the library against glibc 2.31 so that it
@@ -31,6 +35,12 @@ if [ ! -e "$TEMPLATES/linux_release.x86_64" ]; then
 	STORE=$(nix build --no-link --print-out-paths nixpkgs#godot-export-templates-bin | tail -1)
 	mkdir -p "$(dirname "$TEMPLATES")"
 	ln -sfn "$STORE/share/godot/export_templates/$VERSION" "$TEMPLATES"
+fi
+
+if [ -f godot/maps/citadel_v2/fab/present.tres ]; then
+	echo "Citadel v2 goes in with its Fab pieces ($(du -sh godot/maps/citadel_v2/fab | cut -f1))."
+else
+	echo "No godot/maps/citadel_v2/fab: Citadel v2 will not be offered in this build."
 fi
 
 echo "Exporting..."

@@ -523,16 +523,25 @@ in the repository because the compression and mipmap settings in them matter.
 ### Citadel v2
 
 `maps/citadel_v2.tscn` is the citadel as a fixed scene: the city that
-`citadel.tscn`'s scripts build, built once without the bought kits and
-saved, so that it can be changed by hand in the Godot editor and the change
-stays. Nothing is generated when it loads (it loads in half a second instead
-of eight). The parts with hundreds of nodes (the outer wall, trees, street
-clutter, the small things on the houses, the works) are scenes of their own
-in `maps/citadel_v2/areas/`, instanced in it: open one to change it, or
-use "Editable Children" on it. The rest has its meshes as files in
-`maps/citadel_v2/` (greybox blocks by tier under `model/`, houses under
-`dressing/`) and its materials in `maps/citadel_v2/materials/`. About
-38 MB in all.
+`citadel.tscn`'s scripts build, bought kits and all, built once and saved,
+so that it can be changed by hand in the Godot editor and the change stays.
+Nothing is generated when it loads (about 5 s instead of 13). The parts
+with hundreds of nodes (the outer wall, trees, the kit houses, kit props
+and kit trees, street clutter, the small things on the houses, the works)
+are scenes of their own in `maps/citadel_v2/areas/`, instanced in it: open
+one to change it, or use "Editable Children" on it. The rest has its meshes
+as files in `maps/citadel_v2/` (greybox blocks by tier under `model/`,
+houses under `dressing/`) and its materials in `maps/citadel_v2/materials/`.
+About 35 MB in all, in the repository.
+
+**Back up `godot/maps/citadel_v2/fab/` yourself.** What the kit pieces are
+made of (their meshes, materials, shaders and textures as imported, some
+1.2 GB) is copied there by the bake, and like the kits themselves it is not
+in the repository (`.gitignore`). v2 needs that folder and nothing else of
+the packs: it opens without `godot/fab_assets`. Without the folder it does
+not open, and the start screen does not offer it; every other map is as
+before. A release build (`scripts/build-release.sh`) ships the folder with
+v2 and leaves `fab_assets` out as always.
 
 Its race tracks are stored in it under `Courses`: the map's own lap
 (`classic`) and each of the ten tracks of `maps/tracks.gd` in each gate
@@ -552,17 +561,16 @@ godot --headless --path godot -s tools/check_citadel_v2_courses.gd
 It lays out every stored track, looks at each gate's opening and the way in
 and out of it, lists the gates that are not clear and exits with their
 number. To build v2 again from the scripts (this replaces it, and every
-change made to it by hand):
+change made to it by hand; the kits must be installed, and it runs with a
+window, since the kits' textures are read back from the graphics card):
 
 ```sh
-godot --headless --path godot -s tools/bake_citadel_v2.gd
+godot --path godot -s tools/bake_citadel_v2.gd    # -- --no-kits for the city without them
 ```
 
-What v2 does not have: the bought kits' houses, towers and props (it looks
-like `citadel_simple`, with the full map's shadows), and the grass and
-flowers that the other citadels scatter round the camera as it moves.
-`maps/citadel_v2.gd` does what is left at run time: the lap, the house
-lamps at dusk, and telling the tree shaders where the camera is.
+`maps/citadel_v2.gd` does what is left at run time: the lap, the grass and
+flowers scattered round the camera as it moves (as on the other citadels),
+the house lamps at dusk, and telling the tree shaders where the camera is.
 
 `maps/citadel_simple.tscn` is the same map with `simple` switched on, for a
 graphics card that cannot keep up with the other two. With the bought kits

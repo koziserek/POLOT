@@ -2,12 +2,19 @@ extends SceneTree
 ## Bakes the citadel as `citadel.tscn` builds it into a fixed scene,
 ## `maps/citadel_v2.tscn`, with its meshes in `maps/citadel_v2/`:
 ##
-##   godot --headless --path godot -s tools/bake_citadel_v2.gd
+##   godot --path godot -s tools/bake_citadel_v2.gd [-- --no-kits]
 ##
-## The city is built without the bought kits (as with POLOT_NO_KITS: they
-## may not be put in the repository), every node it makes is kept, owned by
-## the scene, and every mesh, multimesh, material and generated texture is
-## saved once as a file of its own, so the scene stays small and editable.
+## (not headless: the bought packs' textures are read back from the
+## graphics card as they were imported.)
+##
+## The city is built with the bought kits (they must be installed in
+## godot/fab_assets; `--no-kits` bakes the city without them), every node
+## it makes is kept, owned by the scene, and every mesh, multimesh, material
+## and generated texture is saved once as a file of its own, so the scene
+## stays small and editable. Whatever comes from the bought packs (their
+## meshes, materials, shaders, and their textures as imported) is copied
+## into `maps/citadel_v2/fab/`, which is not in the repository; the rest,
+## the kit pieces' places included, is.
 ## Hidden stand-ins of the greybox that nothing reads at run time are left
 ## out. Then the race tracks are laid out on it as main.gd would lay them
 ## out (every variant of tracks.gd in every gate size; the gate style does
@@ -22,6 +29,11 @@ const OUT_DIR := "res://maps/citadel_v2/"
 const V2_SCRIPT := "res://maps/citadel_v2.gd"
 ## A part of the city with more nodes than this is a scene of its own.
 const AREA_NODES := 150
+## Where copies of what the bought packs give (meshes, materials, shaders,
+## textures) go: kept out of the repository (.gitignore), as the packs are,
+## and shipped in a release build (scripts/build-release.sh).
+const FAB_DIR := "res://maps/citadel_v2/fab/"
+const FAB_SOURCES := ["res://fab_assets/", "res://.godotfab/"]
 
 var Tracks: GDScript
 var _saved := {}
@@ -30,7 +42,12 @@ var _names := {}
 
 
 func _initialize() -> void:
-	OS.set_environment("POLOT_NO_KITS", "1")
+	if "--no-kits" in OS.get_cmdline_user_args():
+		OS.set_environment("POLOT_NO_KITS", "1")
+	elif not load("res://maps/citadel_kits.gd").available():
+		push_error("bake: the bought kits are not installed (godot/fab_assets): bake with -- --no-kits for the city without them")
+		quit(1)
+		return
 	Tracks = load("res://maps/tracks.gd")
 	var t0 := Time.get_ticks_msec()
 	var map: Node3D = load("res://maps/citadel.tscn").instantiate()
@@ -55,6 +72,15 @@ func _initialize() -> void:
 	map.queue_free()
 	_own(v2, v2)
 	_solids_as_meshes(v2)
+	# What comes from the bought packs is copied into FAB_DIR first, which is
+	# not in the repository; everything else refers to it there.
+	_clear_dir(FAB_DIR)
+	for node in v2.find_children("*", "", true, false):
+		_relocate_props(node)
+	print("bake: %d resources of the bought packs copied to %s" % [_fab_count, FAB_DIR])
+	# Its mark: the start screen offers v2 only where the copies are there.
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(FAB_DIR))
+	ResourceSaver.save(Resource.new(), FAB_DIR + "present.tres")
 	# Materials and generated textures first, as files of their own: shared
 	# by everything that uses them.
 	for node in v2.find_children("*", "", true, false):
@@ -188,7 +214,7 @@ func _strip(map: Node3D) -> void:
 			node.get_parent().remove_child(node)
 			node.free()
 	for key in map.get_meta_list():
-		if key not in ["view_distance", "skies", "cloud_shadows", "light_level"]:
+		if key not in ["view_distance", "skies", "cloud_shadows", "light_level", "no_cover"]:
 			map.remove_meta(key)
 	# The model came from the greybox file: it is the scene's own now.
 	var model := map.get_node("Model")
@@ -208,6 +234,115 @@ func _own(node: Node, owner: Node) -> void:
 				child.remove_from_group(group)
 				child.add_to_group(group, true)
 		_own(child, owner)
+
+
+var _fab := {}
+var _fab_count := 0
+
+
+static func _from_fab(path: String) -> bool:
+	for source: String in FAB_SOURCES:
+		if path.begins_with(source):
+			return true
+	return false
+
+
+## Every resource a node holds, passed through `_relocate`.
+func _relocate_props(obj: Object) -> void:
+	if obj is Mesh and not obj is PrimitiveMesh:
+		for s in (obj as Mesh).get_surface_count():
+			var mat := (obj as Mesh).surface_get_material(s)
+			var got := _relocate(mat)
+			if got[0] != mat:
+				(obj as ArrayMesh).surface_set_material(s, got[0])
+	for prop in obj.get_property_list():
+		if prop["usage"] & PROPERTY_USAGE_STORAGE and prop["type"] == TYPE_OBJECT:
+			var value: Variant = obj.get(prop["name"])
+			if value is Resource:
+				var got := _relocate(value)
+				if got[0] != value:
+					obj.set(prop["name"], got[0])
+
+
+## [the resource to use, whether it holds anything of the bought packs].
+## What does is saved under FAB_DIR (what it holds first, so that it refers
+## to the copies there); imported textures are copied as they were imported.
+func _relocate(res: Resource) -> Array:
+	if res == null or res is Script:
+		return [res, false]
+	var id := res.get_instance_id()
+	if _fab.has(id):
+		return _fab[id]
+	_fab[id] = [res, false]
+	var path := res.resource_path
+	var tainted := _from_fab(path)
+	_relocate_props_tracked(res)
+	tainted = tainted or _fab_tainted_children
+	_fab_tainted_children = false
+	var out: Resource = res
+	if tainted:
+		var file := path.get_slice("::", 0)
+		var stem := file.trim_prefix("res://fab_assets/").trim_prefix("res://.godotfab/").get_basename().replace("/", "_").validate_filename()
+		if path.contains("::"):
+			stem += "_" + path.get_slice("::", 1).validate_filename()
+		if stem == "":
+			stem = "%s_%d" % [res.get_class(), _fab_count]
+		if res is CompressedTexture2D:
+			# An imported texture: its picture as imported (compressed for the
+			# graphics card, with its mipmaps), as a texture of its own. Read
+			# back from the graphics card: the bake must run with a renderer.
+			var image := (res as CompressedTexture2D).get_image()
+			if image == null or image.is_empty():
+				push_error("bake: no picture for %s: run the bake with a renderer, not --headless" % path)
+			else:
+				var copy := ImageTexture.create_from_image(image)
+				var to := FAB_DIR + "textures/" + stem + ".res"
+				DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(to.get_base_dir()))
+				var err := ResourceSaver.save(copy, to, ResourceSaver.FLAG_COMPRESS)
+				if err != OK:
+					push_error("bake: could not save %s: %s" % [to, error_string(err)])
+				copy.take_over_path(to)
+				out = copy
+				_fab_count += 1
+		elif res is Mesh or res is Material or res is Shader or res is Texture or (path != "" and not path.contains("::")):
+			var ext := ".tres" if res is Shader or res is Material else ".res"
+			var to := FAB_DIR + res.get_class().to_lower() + "/" + stem + ext
+			var k := 1
+			while FileAccess.file_exists(to):
+				k += 1
+				to = FAB_DIR + res.get_class().to_lower() + "/" + stem + "_%d" % k + ext
+			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(to.get_base_dir()))
+			res.resource_path = ""
+			var err := ResourceSaver.save(res, to, ResourceSaver.FLAG_COMPRESS)
+			if err != OK:
+				push_error("bake: could not save %s: %s" % [to, error_string(err)])
+			res.take_over_path(to)
+			_fab_count += 1
+	_fab[id] = [out, tainted]
+	return _fab[id]
+
+
+var _fab_tainted_children := false
+
+
+func _relocate_props_tracked(res: Resource) -> void:
+	var any := false
+	if res is Mesh and not res is PrimitiveMesh:
+		for s in (res as Mesh).get_surface_count():
+			var mat := (res as Mesh).surface_get_material(s)
+			var got := _relocate(mat)
+			any = any or got[1]
+			if got[0] != mat:
+				(res as ArrayMesh).surface_set_material(s, got[0])
+	for prop in res.get_property_list():
+		if prop["usage"] & PROPERTY_USAGE_STORAGE and prop["type"] == TYPE_OBJECT:
+			var value: Variant = res.get(prop["name"])
+			if value is Resource:
+				var got := _relocate(value)
+				any = any or got[1]
+				if got[0] != value:
+					res.set(prop["name"], got[0])
+	_fab_tainted_children = any
 
 
 func _clear_dir(dir: String) -> void:

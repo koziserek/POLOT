@@ -434,9 +434,11 @@ wants tangents its mesh has not got. Harmless; not silenced.
 - Tracks and spawn points are laid out for multirotors. A plane wants open
   ground: the flat map, or the catapult.
 - The citadel's cherry trees are costly to draw.
-- Citadel v2 (`citadel_v2.tscn`, the city baked into a fixed scene) has
-  none of the bought kits' houses, towers or props, and no grass or flowers
-  scattered round the camera. Its stored tracks have no shipped racing line
+- Citadel v2 (`citadel_v2.tscn`, the city baked into a fixed scene, kits
+  and all) needs `godot/maps/citadel_v2/fab/` (1.2 GB of copies of the kits'
+  meshes and textures), which is not in the repository: a clean clone does
+  not have it, and has to bake it again with the kits installed or restore
+  it from a backup. Its stored tracks have no shipped racing line
   yet (worked out live the first time), and the citadel's own shipped lines
   were not worked out again after the barbican was shortened to 50 m: tracks
   whose gates moved with it are worked out live too. Rebaking v2 from the

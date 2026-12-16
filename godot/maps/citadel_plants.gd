@@ -47,15 +47,39 @@ var _shore := -INF
 
 func grow(map: Node3D) -> void:
 	_kept_clear = map.get_meta("no_trees", [])
-	for bare: Rect2 in map.get_meta("no_cover", []):
-		_bare.append(bare)
 	_map = map
-	_land = map._shaped_land()
-	_houses = map.get("_houses")
+	var lawn := _set_cover(map._shaped_land(), map.get("_houses"), map.model, map.get_meta("no_cover", []))
+	_plant_plots()
+	_plant_streams(map.model)
+	_plant_farms(map.model)
+	_plant_gardens(map._gardens, lawn)
+	for tree: Array in map.get("_garden_trees"):
+		var tall: float = tree[2]
+		plant(tree[0], tree[1], tall, tall * (1.15 if tree[0] == &"orchard" else 0.95), _leaf_tint(0.9))
+	# The tree in the court of the fountain: old, broad and pale.
+	if not _plant_elder_tree(Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0)):
+		plant(&"oak", Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0), 8.5, 9.5, WHITE_LEAVES)
+	commit()
+
+
+## Only the grass and flowers scattered round the camera, on a map whose
+## trees are already there (citadel_v2.gd): `model` holds the greybox's
+## roads and rills, and `bare` the places where nothing grows. The houses
+## are not known, so cover is not kept out of them.
+func grow_cover(model: Node3D, bare: Array) -> void:
+	_set_cover(Land.new(), null, model, bare)
+	commit_cover()
+
+
+## Set up what covers the ground where (`_cover`); returns the lawn's cover.
+func _set_cover(land: Land, houses: RefCounted, model: Node3D, bare_rects: Array) -> int:
+	for bare: Rect2 in bare_rects:
+		_bare.append(bare)
+	_land = land
+	_houses = houses
 	height_at = _land.height
 	cover_at = _cover
 	_shore = _land.river_level + 1.0
-	var model: Node3D = map.model
 	_rng.seed = 3
 	_uses.resize(Land.PLOT_COLUMNS * Land.PLOT_RINGS)
 	for ring in Land.PLOT_RINGS:
@@ -108,18 +132,7 @@ func grow(map: Node3D) -> void:
 		var node := model.find_child(layer, true, false) as MeshInstance3D
 		if node:
 			_index(node)
-
-	_plant_plots()
-	_plant_streams(model)
-	_plant_farms(model)
-	_plant_gardens(map._gardens, lawn)
-	for tree: Array in map.get("_garden_trees"):
-		var tall: float = tree[2]
-		plant(tree[0], tree[1], tall, tall * (1.15 if tree[0] == &"orchard" else 0.95), _leaf_tint(0.9))
-	# The tree in the court of the fountain: old, broad and pale.
-	if not _plant_elder_tree(Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0)):
-		plant(&"oak", Waterworks.WHITE_TREE + Vector3(0.0, 0.4, 0.0), 8.5, 9.5, WHITE_LEAVES)
-	commit()
+	return lawn
 
 
 ## The great tree of the bought "Elder Tree Gate" pack, if it is there (the

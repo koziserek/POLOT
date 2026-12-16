@@ -7,6 +7,6 @@
 render_priority = 0
 shader = ExtResource("1_e23wb")
 shader_parameter/cover = ExtResource("2_jhlhm")
-shader_parameter/eye = null
-shader_parameter/wind = null
-shader_parameter/wind_to = null
+shader_parameter/eye = Vector3(0, 0, 0)
+shader_parameter/wind = 1.0
+shader_parameter/wind_to = Vector2(-0.74, -0.67)

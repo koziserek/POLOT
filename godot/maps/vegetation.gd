@@ -336,6 +336,19 @@ func commit() -> void:
 	_took = Time.get_ticks_msec() - _made
 
 
+## Only the ground cover streamed round the camera: for a map whose trees
+## and hedges are already built and saved (citadel_v2.gd).
+func commit_cover() -> void:
+	_make_materials()
+	_bush_mesh = _make_bush()
+	_tuft_mesh = _make_tuft()
+	_cover_root = Node3D.new()
+	_cover_root.name = "Cover"
+	_cover_root.add_to_group("no_collision")
+	add_child(_cover_root)
+	_committed = true
+
+
 ## What was built, for whoever is measuring.
 func report() -> String:
 	var lines := PackedStringArray()

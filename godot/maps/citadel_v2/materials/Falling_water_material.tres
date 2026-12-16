@@ -7,6 +7,6 @@
 render_priority = 0
 shader = ExtResource("1_mskgf")
 shader_parameter/noise_tex = ExtResource("2_8n13n")
-shader_parameter/speed = null
-shader_parameter/water = null
-shader_parameter/white = null
+shader_parameter/speed = 7.0
+shader_parameter/water = Color(0.3, 0.52, 0.55, 1)
+shader_parameter/white = 0.6

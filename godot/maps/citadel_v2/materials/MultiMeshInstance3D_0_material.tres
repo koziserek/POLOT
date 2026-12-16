@@ -6,12 +6,12 @@
 [resource]
 render_priority = 0
 shader = ExtResource("1_rcsq6")
-shader_parameter/eye = null
+shader_parameter/eye = Vector3(0, 0, 0)
 shader_parameter/fade_in = Vector2(-2, -1)
 shader_parameter/fade_out = Vector2(85, 110)
 shader_parameter/shadow_in = Vector2(-2, -1)
 shader_parameter/shadow_out = Vector2(85, 110)
 shader_parameter/leaves = ExtResource("2_wxs0e")
-shader_parameter/bark_tile = null
-shader_parameter/wind = null
-shader_parameter/wind_to = null
+shader_parameter/bark_tile = Vector4(0.25, 0.5, 0.25, 0.5)
+shader_parameter/wind = 1.0
+shader_parameter/wind_to = Vector2(-0.74, -0.67)

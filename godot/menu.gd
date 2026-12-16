@@ -28,14 +28,14 @@ const HIDDEN := ["citadel_race"]
 const MAPS_DIR := "res://maps/"
 ## Maps that need something fetched first, and the file that shows it is
 ## there: they are offered only once it is.
-const NEEDS := {"bistro": "res://bistro/MainScene.tscn"}
+const NEEDS := {"bistro": "res://bistro/MainScene.tscn", "citadel_v2": "res://maps/citadel_v2/fab/present.tres"}
 ## What to say about the maps that come with the sim.
 const ABOUT := {
 	"valley": "A lake valley with a 14-gate course: forest edge, gates on the water, a dive tower.",
 	"citadel": "A seven-tier white city on a mountain spur, a kilometre across. Eight places to start from.",
 	"citadel_fancy": "The citadel under a photographed sky, with photographed stone, plaster, tiles and rock.",
 	"citadel_simple": "The citadel for a weaker graphics card: plain houses and trees, a tenth of the triangles.",
-	"citadel_v2": "The citadel as a fixed scene, to be changed by hand in the Godot editor: the city as its own scripts draw it, built once and saved, with its tracks laid out and stored in it.",
+	"citadel_v2": "The citadel as a fixed scene, to be changed by hand in the Godot editor: the whole city built once and saved, with its tracks laid out and stored in it. Needs its copies of the bought kits.",
 	"flat": "Level ground, a slalom and a few towers. For tuning.",
 	"bistro": "A street corner in Paris: the Amazon Lumberyard Bistro (CC BY 4.0), tall houses, awnings, cafe tables and strings of lights to fly between. The lamps burn at dusk.",
 	"islands": "An island in the open sea with a swell that really breaks: surf in the bay, a reef, sea stacks, a sandbar awash. More wind raises the swell. Needs a strong graphics card.",

@@ -5,7 +5,7 @@
 [resource]
 render_priority = 0
 shader = ExtResource("1_yuc0w")
-shader_parameter/eye = null
+shader_parameter/eye = Vector3(0, 0, 0)
 shader_parameter/fade_in = Vector2(150, 195)
 shader_parameter/fade_out = Vector2(5600, 7000)
 shader_parameter/shadow_in = Vector2(150, 195)
