@@ -10,6 +10,20 @@
 # POLOT_DISPLAY=x11 to go back.
 driver=${POLOT_DISPLAY:-${WAYLAND_DISPLAY:+wayland}}
 #
+# The video to QGroundControl (--video) needs GStreamer. Where it is not on
+# the PATH but Nix is at hand, it is fetched from nixpkgs and given its
+# plugins (nix shell would set no plugin path).
+if ! command -v gst-launch-1.0 >/dev/null 2>&1 && command -v nix >/dev/null 2>&1; then
+	for p in gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly; do
+		for o in $(nix build --no-link --print-out-paths "nixpkgs#gst_all_1.$p.out" "nixpkgs#gst_all_1.$p.bin" 2>/dev/null \
+			|| nix build --no-link --print-out-paths "nixpkgs#gst_all_1.$p" 2>/dev/null); do
+			[ -d "$o/lib/gstreamer-1.0" ] && GST_PLUGIN_PATH_1_0="${GST_PLUGIN_PATH_1_0:+$GST_PLUGIN_PATH_1_0:}$o/lib/gstreamer-1.0"
+			[ -x "$o/bin/gst-launch-1.0" ] && PATH="$o/bin:$PATH"
+		done
+	done
+	export PATH GST_PLUGIN_PATH_1_0
+fi
+#
 # For recording: a window of a set size and a capped frame rate, for example
 #   POLOT_WINDOW=1920x1080 POLOT_FPS=60 ./run.sh
 # The window then has no title bar, so that a recording of it is the picture
