@@ -18,5 +18,9 @@ godot/maps/citadel_v2/fab/
 # The Bistro level, fetched by scripts/fetch-bistro.sh (900 MB, CC BY 4.0).
 godot/bistro/
 
+# The Terrain3D plugin, built by scripts/build-terrain3d.sh (MIT, built
+# from its pinned release rather than committed).
+godot/addons/terrain_3d/
+
 # Builds to hand out (scripts/build-release.sh).
 /dist/

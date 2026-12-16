@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Fetch the Terrain3D plugin (https://github.com/TokisanGames/Terrain3D, MIT)
+# at a pinned release and build its library for Linux x86-64, debug and
+# release, into godot/addons/terrain_3d/ where its .gdextension expects it.
+# Nothing of it is committed: run this once before opening a map that has a
+# Terrain3D node in it, and again when the pin below changes.
+#   scripts/build-terrain3d.sh
+#
+# The library is built by zig as the C/C++ compiler, against glibc 2.31 and
+# with its C++ library linked in, as cargo-zigbuild builds ours for
+# scripts/build-release.sh: one build serves the editor, the game run from
+# here and the build handed out. Needs git and Nix (for scons, zig, python3).
+# About 6 minutes on 8 cores the first time; seconds afterwards (zig keeps
+# what it compiled in its cache).
+set -euo pipefail
+
+# v1.1.0-stable: supports Godot 4.5 to 4.8. Its godot-cpp is built against
+# the 4.5 API, which later engines load (GDExtension is forward compatible).
+TAG=v1.1.0-stable
+REV=629bbd65526bbdc3d1aa371840c7028055c30b02
+GODOT_CPP=60b5a4196de8442b43b32ba68ebe1e79cfcb762f
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
+SRC=$THIRD/terrain3d
+ADDON=$ROOT/godot/addons/terrain_3d
+JOBS=${JOBS:-8}
+
+if ! command -v scons >/dev/null || ! command -v zig >/dev/null; then
+    command -v nix >/dev/null || { echo "Needs scons, zig and python3, or Nix to fetch them"; exit 1; }
+    exec nix shell nixpkgs#scons nixpkgs#zig nixpkgs#python3 nixpkgs#git -c "$0" "$@"
+fi
+
+if [ ! -d "$SRC/.git" ]; then
+    git init -q "$SRC"
+    git -C "$SRC" remote add origin https://github.com/TokisanGames/Terrain3D.git
+fi
+if [ "$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null)" != "$REV" ]; then
+    echo "== Fetching Terrain3D $TAG"
+    git -C "$SRC" fetch -q --depth 1 origin "$REV"
+    git -C "$SRC" checkout -q -f FETCH_HEAD
+fi
+git -C "$SRC" submodule update -q --init --depth 1
+[ "$(git -C "$SRC/godot-cpp" rev-parse HEAD)" = "$GODOT_CPP" ] \
+    || { echo "godot-cpp is not at $GODOT_CPP"; exit 1; }
+
+# scons runs the compiler by the name "clang" (use_llvm) with an environment
+# of its own: these two stand in for it, as zig aimed at glibc 2.31. zig
+# knows no -march=x86-64 (it wants -mcpu), brings its own static libc++, and
+# tells what it links by the file's ending, which scons gives as ".os".
+# What zig links has no __cxa_finalize on unloading, so the destructors of
+# its statics would be run at exit from a library Godot has already unloaded
+# (a segfault as Godot quits): -z nodelete keeps it loaded until then.
+WRAP=$SRC/.zig
+mkdir -p "$WRAP/cache"
+for tool in cc c++; do
+    name=clang; [ $tool = c++ ] && name=clang++
+    cat >"$WRAP/$name" <<EOF
+#!/bin/sh
+export ZIG_GLOBAL_CACHE_DIR="$WRAP/cache" ZIG_LOCAL_CACHE_DIR="$WRAP/cache"
+link=1; for a; do [ "\$a" = -c ] && link=0; done
+for a; do shift; case "\$a" in
+	-march=x86-64) set -- "\$@" -mcpu=x86_64;;
+	-static-libgcc|-static-libstdc++) ;;
+	*.os) if [ \$link = 1 ]; then ln -f "\$a" "\$a.o"; set -- "\$@" "\$a.o"; else set -- "\$@" "\$a"; fi;;
+	*) set -- "\$@" "\$a";;
+esac; done
+[ \$link = 1 ] && set -- "\$@" -Wl,-z,nodelete
+exec "$(command -v zig)" $tool -target x86_64-linux-gnu.2.31 "\$@"
+EOF
+    chmod +x "$WRAP/$name"
+done
+
+cd "$SRC"
+for target in template_debug template_release; do
+    echo "== Building $target"
+    PATH="$WRAP:$PATH" scons -j"$JOBS" platform=linux arch=x86_64 target=$target use_llvm=yes \
+        >"$SRC/build-$target.log" 2>&1 || { tail -30 "$SRC/build-$target.log"; exit 1; }
+done
+
+# The whole addon as the release has it (its editor plugin, brushes, icons,
+# shaders) with the libraries just built.
+rm -rf "$ADDON"
+mkdir -p "$(dirname "$ADDON")"
+cp -r "$SRC/project/addons/terrain_3d" "$ADDON"
+cp "$SRC/LICENSE.txt" "$ADDON/LICENSE.txt"
+ls -l "$ADDON"/bin/libterrain.linux.*.x86_64.so
+echo "== Done: $ADDON"
