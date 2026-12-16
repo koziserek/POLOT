@@ -26,7 +26,16 @@ mod video;
 struct PolotExtension;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for PolotExtension {}
+unsafe impl ExtensionLibrary for PolotExtension {
+    fn on_stage_deinit(stage: InitStage) {
+        // The threads reading the sticks finish before the library they
+        // run in is unloaded: one waking up after that crashed the game as
+        // it closed.
+        if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
+            polot_runtime::stop_device_readers();
+        }
+    }
+}
 
 /// A simulated quadcopter.
 ///

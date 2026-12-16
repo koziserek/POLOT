@@ -15,21 +15,26 @@ const JOYSTICK_BUTTONS: std::ops::Range<u16> = 0x120..0x140;
 
 pub fn spawn(hub: &Arc<InputHub>) {
     let hub = Arc::downgrade(hub);
-    thread::Builder::new()
+    let thread = thread::Builder::new()
         .name("polot-input".into())
         .spawn(move || {
             // Stick reports should reach the sim without queueing behind other work.
             crate::sched::make_responsive();
-            // Runs until the hub is gone, reconnecting across unplugs.
+            // Runs until the hub is gone (or the game is closing),
+            // reconnecting across unplugs.
             while let Some(map) = hub.upgrade().map(|h| h.map()) {
+                if crate::readers_stopping() {
+                    break;
+                }
                 // With the radio receiver chosen, no joystick is read.
                 match find_device(&map.device).filter(|_| map.takes_joystick()) {
                     Some(device) => read(device, &hub),
-                    None => thread::sleep(Duration::from_secs(1)),
+                    None => crate::reader_nap(Duration::from_secs(1)),
                 }
             }
         })
         .expect("spawn input thread");
+    crate::keep_reader(thread);
 }
 
 /// How a device's axes map onto the four sticks.
@@ -203,6 +208,9 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
         // Sleeps until the kernel has a report for us, looking up now and
         // then for a change of device.
         let ready = wait_for_report(&device);
+        if crate::readers_stopping() {
+            return;
+        }
         let Some(hub) = hub.upgrade() else { return };
         let map = hub.map();
         if !map.takes_joystick()

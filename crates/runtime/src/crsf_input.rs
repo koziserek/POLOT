@@ -53,11 +53,11 @@ pub fn spawn(hub: &Arc<InputHub>) {
         return;
     }
     let hub = Arc::downgrade(hub);
-    thread::Builder::new()
+    let thread = thread::Builder::new()
         .name("polot-receiver".into())
         .spawn(move || {
             crate::sched::make_responsive();
-            while hub.strong_count() > 0 {
+            while hub.strong_count() > 0 && !crate::readers_stopping() {
                 let found = if choice.is_empty() || choice == "auto" {
                     find_board()
                 } else {
@@ -68,10 +68,11 @@ pub fn spawn(hub: &Arc<InputHub>) {
                         read(port, &hub);
                     }
                 }
-                thread::sleep(Duration::from_secs(1));
+                crate::reader_nap(Duration::from_secs(1));
             }
         })
         .expect("spawn receiver thread");
+    crate::keep_reader(thread);
 }
 
 /// Whether a board that could have a receiver on it is plugged in and the
@@ -233,6 +234,9 @@ fn read(port: Port, hub: &Weak<InputHub>) {
     let mut quality = 0u8;
     let mut named_quality = None;
     loop {
+        if crate::readers_stopping() {
+            return;
+        }
         let Some(hub) = hub.upgrade() else { return };
         let Some(n) = port.read(&mut buf) else {
             if last_sticks.is_some() {

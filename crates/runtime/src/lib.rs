@@ -36,7 +36,46 @@ pub use rotorflight::{RotorflightConfig, RotorflightSitl};
 pub use sched::Scheduling;
 pub use sound::PropSound;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// The threads reading the sticks, and whether they have been told to stop.
+/// They outlive any one flight (they end when its hub goes, but only when
+/// they next look), so the host stops them before it unloads this library:
+/// a thread waking up in an unloaded library takes the whole game down.
+static READERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+static READERS_STOP: AtomicBool = AtomicBool::new(false);
+
+fn keep_reader(thread: JoinHandle<()>) {
+    let mut readers = READERS.lock().unwrap();
+    readers.retain(|t| !t.is_finished());
+    readers.push(thread);
+}
+
+pub(crate) fn readers_stopping() -> bool {
+    READERS_STOP.load(Ordering::Relaxed)
+}
+
+/// A reader's wait between looks for a device, cut short when told to stop.
+pub(crate) fn reader_nap(length: Duration) {
+    let until = Instant::now() + length;
+    while !readers_stopping() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Tell the threads reading the sticks to finish, and wait for them (a
+/// quarter of a second or so). For the host to call once, as it shuts down
+/// and before this library is unloaded; no reader is started after it.
+pub fn stop_device_readers() {
+    READERS_STOP.store(true, Ordering::Relaxed);
+    let readers: Vec<_> = READERS.lock().unwrap().drain(..).collect();
+    for t in readers {
+        let _ = t.join();
+    }
+}
 
 /// The names of the gamepads and radios plugged in, for choosing among
 /// (`InputMap::device`), and `RECEIVER` if a flight controller that could
@@ -65,7 +104,7 @@ pub fn spawn_device_reader(hub: &Arc<InputHub>) -> bool {
         // `POLOT_INPUT=off`: no device is read at all, so that whatever
         // drives the sticks from the host (a film script, a test) is not
         // disturbed by a gamepad that happens to be plugged in.
-        if std::env::var_os("POLOT_INPUT").is_some_and(|v| v == "off") {
+        if std::env::var_os("POLOT_INPUT").is_some_and(|v| v == "off") || readers_stopping() {
             return false;
         }
         evdev_input::spawn(hub);
