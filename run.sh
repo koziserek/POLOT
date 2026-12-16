@@ -24,6 +24,15 @@ if ! command -v gst-launch-1.0 >/dev/null 2>&1 && command -v nix >/dev/null 2>&1
 	export PATH GST_PLUGIN_PATH_1_0
 fi
 #
+# Citadel v2's mountain is a Terrain3D height map. The plugin is not in the
+# repository: where it has not been built and Nix is at hand, it is built
+# here once (some minutes; scripts/build-terrain3d.sh). Without it v2 still
+# loads, its mountain as it was before.
+if [ ! -e "$(dirname "$0")/godot/addons/terrain_3d/bin/libterrain.linux.debug.x86_64.so" ] && command -v nix >/dev/null 2>&1; then
+	echo "Building the Terrain3D plugin once (a few minutes)..."
+	"$(dirname "$0")/scripts/build-terrain3d.sh" >/dev/null || echo "Terrain3D did not build: Citadel v2 is drawn without its terrain."
+fi
+#
 # For recording: a window of a set size and a capped frame rate, for example
 #   POLOT_WINDOW=1920x1080 POLOT_FPS=60 ./run.sh
 # The window then has no title bar, so that a recording of it is the picture
