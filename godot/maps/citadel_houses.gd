@@ -357,7 +357,7 @@ var _wall_faces_ready := false
 func _index_walls() -> void:
 	_wall_faces_ready = true
 	var model: Node3D = map.get("model")
-	for wall_name in ["walls", "wall_outer"]:
+	for wall_name in ["walls", "wall_outer", "tower_blocks"]:
 		var node := model.find_child(wall_name, true, false) as MeshInstance3D
 		if node == null:
 			continue

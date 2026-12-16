@@ -388,26 +388,50 @@ galleries and the wall-walk pass through all of them, the lowest gallery
 opens into the gate passage, and the top one crosses over it. All of it is
 solid as drawn except the corbels, and all of it is there to fly through.
 The inside of the galleries is limewashed so that it is not too dark to
-see. Before the main gate stands a barbican: a tunnel 78 m long, 10 m wide
-and 9 m high, through a block of masonry as high as the wall, whose
-wall-walk runs out along its roof. Stone ribs cross the tunnel every 9 m,
-five shafts drop into it from the roof 19 m up (a drone fits down them), a
-second portcullis hangs half way along, a turret stands out of each flank,
-and at its outer end is a gatehouse with a raised portcullis between two
-round towers three-quarters the height of the gate's own. It is the only
-way in at ground level, and the roads of the plain, which the greybox
+see.
+
+The slits are classic arrow loops: a slot 0.1 m wide in the outer face, the
+embrasure splaying 22 degrees either side towards the inside, so that an
+archer has a wide field of fire through a slot that is hard to hit
+(`LOOP_SLOT` and `LOOP_SPLAY` in `maps/citadel_towers.gd`, used for every
+loop). They are real openings, in the galleries and in the towers.
+
+Every tower is hollow (`maps/citadel_towers.gd`): a shell 2.5 m thick
+with a floor at street level, at each gallery's level, at the wall-walk's
+and one or more above it, and a newel stair in a round shaft against the
+wall from the bottom to the deck on top, with a doorway on to every floor.
+Each gallery has a doorway into the tower behind its middle, the wall's 22
+towers have a passage in from the street through the wall's foot, and the
+wall-walk passes through every tower across its floor. Below the wall-walk
+the towers have only arrow loops; windows (open, to fly through) are only
+above it, out of a ladder's reach. The two towers either side of each of
+gates 2 to 6 are hollow and square, built in place of the greybox's
+blocks: a doorway from the street, a newel stair filling the inside up to
+a doorway on to the wall-walk, loops, and merlons round the deck.
+
+Midway between every two towers, flights of stairs 2.4 m wide go up from
+gallery to gallery and out on to the wall-walk, on the city side of the
+corridor, leaving 3 m of it clear for people and carts; from the court
+behind the main gate a stair on each side climbs to the lowest gallery. The
+gate's two leaves stand open in the court and its portcullis is drawn up
+into the top of the passage (drawn only).
+
+Before the main gate stands a barbican: a tunnel 50 m long, 10 m wide and
+9 m high, built as the wall is. Over the tunnel run two sets of three
+galleries back to back (floors at 10, 16 and 22 m), with arrow loops to the
+field on both flanks, and on top the wall-walk, 18 m wide between
+machicolated parapets, which runs on to the wall's own with nothing in the
+way; its top galleries open into the wall's top gallery over the gate, and
+its galleries and walk have doorways into the gate's two towers. Stone ribs
+cross the tunnel every 9 m, three shafts drop into it from the roof (a
+drone fits down them), a second portcullis hangs half way along, a stair
+turret on each flank joins the galleries and the walk, and at its outer end
+is a gatehouse with a raised portcullis between two hollow round towers the
+size of the wall's own, each with a guard room off the passage. It is the
+only way in at ground level, and the roads of the plain, which the greybox
 brought together at the gate itself, are bent to meet in a paved court
-before its mouth. The ring walls of tiers 2 to 7 get the same parapet on corbels in
-white stone (not solid, as before). Past every tower, going away from the
-gate, flights of stairs 2.4 m wide go up through the ceilings from gallery
-to gallery and out on to the wall-walk, and from the court behind the main
-gate a stair on each side climbs to the lowest gallery. The gate's two
-leaves stand open in the court and its portcullis is drawn up into the top
-of the passage (drawn only). Behind the middle of every tower a doorway
-leads from each gallery into a room 7 m square inside it; the wall's 22
-towers also have a room at street level, reached by a passage through the
-wall's foot from the city, with a stair up to the room off the lowest
-gallery.
+before its mouth. The ring walls of tiers 2 to 7 get the same parapet on
+corbels in white stone (not solid, as before).
 
 What the design brief had only as planned is built by
 `maps/citadel_works.gd`, each thing at the place the generator writes to

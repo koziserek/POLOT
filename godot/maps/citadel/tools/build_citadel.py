@@ -181,6 +181,7 @@ def smooth(pts, n=12):
 for n_, g_, c_ in (("ground", "Terrain", "ground"), ("mountain", "Terrain", "mountain"), ("snow", "Terrain", "snow"),
                    ("water", "Terrain", "river"), ("rock", "Hill", "rock"), ("paving", "Hill", "paving"),
                    ("wall_outer", "Defences", "wall_outer"), ("walls", "Defences", "walls"),
+                   ("tower_blocks", "Defences", "walls"),
                    ("ramps", "Roads_and_ramps", "ramps"), ("roads", "Roads_and_ramps", "roads"),
                    ("tombs", "Saddle", "tombs"), ("out_wall", "Outworks", "out_wall"),
                    ("ruins", "Outworks", "ruins")):
@@ -204,13 +205,16 @@ for j in range(2, 7):                      # the road on levels 2..6 passes thro
     item(f"K{j}", f"Keel tunnel, tier {j}", "tunnel", j, (xt, -half, z), (TUNNEL_W, 2 * half, 13.0), 0, priority=2,
          node="rock", end=(xt, half, z), notes="Arched, 12 m wide, 13 m to the crown. Runs south to north through the keel.")
 
-# Seventh gate: a sloping tunnel from inside the level-6 keel tunnel up to the citadel court.
-CIT_X0 = tunnels[-1][1]
-CIT_RUN = STEP / math.tan(rad(30))
-CIT_X1 = CIT_X0 - CIT_RUN
+# Seventh gate: a sloping tunnel from the level-6 keel tunnel up to the citadel court. Its foot is on
+# the keel tunnel's street at that tunnel's west wall, so one walks straight on to it; it comes up in the
+# court where it always did, 30 degrees' worth of run from the keel tunnel's middle.
+CIT_X1 = tunnels[-1][1] - STEP / math.tan(rad(30))
+CIT_X0 = tunnels[-1][1] - TUNNEL_W / 2
+CIT_RUN = CIT_X0 - CIT_X1
+CIT_SLOPE = math.degrees(math.atan2(STEP, CIT_RUN))
 CIT_CLEAR, CIT_HW = 9.0, 5.0
-cuts.append(m_prism_xz([(CIT_X0, H[5]), (CIT_X1, H[6]), (CIT_X1, H[6] + CIT_CLEAR), (CIT_X0, H[5] + CIT_CLEAR)],
-                       -CIT_HW, CIT_HW))
+cuts.append(m_prism_xz([(CIT_X0 + 1.0, H[5]), (CIT_X0, H[5]), (CIT_X1, H[6]), (CIT_X1, H[6] + CIT_CLEAR),
+                        (CIT_X0 + 1.0, H[5] + CIT_CLEAR)], -CIT_HW, CIT_HW))
 # The rock is finished further down, once the squares are placed: the cisterns are cut under them.
 # Tier 1 stands on a stone floor 10 m thick, with rock below the saddle as far down as the cavern:
 # what is cut in them is below.
@@ -220,7 +224,7 @@ PAVING = (Manifold.cylinder(FLOOR_DEEP, R[0] + 25, R[0] + 25, 160).translate([0,
 
 item("G7", "Seventh gate: sloping tunnel to the citadel", "tunnel", 7, (CIT_X0, 0, H[5]), (10.0, CIT_RUN, CIT_CLEAR), 0,
      priority=1, node="rock", end=(CIT_X1, 0, H[6]),
-     notes="Starts inside keel tunnel K6, climbs west at 30 degrees, opens in the citadel court. Lamps down both walls, a low wall round the mouth "
+     notes=f"Starts on the street of keel tunnel K6 at its west wall, climbs west at {CIT_SLOPE:.0f} degrees, opens in the citadel court. Lamps down both walls, a low wall round the mouth "
            "in the court and a guard's lodge beside it (maps/citadel_works.gd).")
 item("KEEL", "The keel", "structure", 0, (KEEL_BASE, 0, 0), (KEEL_TIP - KEEL_BASE, 2 * KEEL_HW, H[6]), 0, priority=2,
      node="rock", end=(KEEL_TIP, 0, H[6]), notes="Rock prow from the citadel to above the main gate. Top is a walkway with parapets.")
@@ -252,26 +256,30 @@ item("WALL-TROUGH", "Water trough of the lowest gallery", "water", 1, (0, 0, 10 
      notes="Fresh water for the wall: a stone trough at hand height on the sills of the lowest gallery's arcade, all the way round. "
            "It is filled afresh from a tank at every tower and falls 1 in 200 from there to the next, from 1.55 m over the floor to "
            "about 0.95 m. The risers that fill the tanks are not modelled.")
-item("BARBICAN", "Barbican before the main gate", "military", 1, (R[0] + 20, 0, 0), (43, 30, 21), 0, priority=1, **ramparts,
-     notes="The only way in to the main gate: a walled and roofed passage 36 m long, 10 m wide and 9 m high inside, standing out from "
-           "the wall between the gate's towers. A wall-walk at 11 m on its roof with parapets on corbels, three holes in the roof to "
-           "drop things through, and at its outer end a gatehouse with a portcullis between two round towers 13 m across. The "
-           "gate's own arch is walled up above the passage's roof.")
+item("BARBICAN", "Barbican before the main gate", "military", 1, (R[0] + 27, 0, 0), (54, 18, 28), 0, priority=1, **ramparts,
+     notes="The only way in to the main gate: a roofed passage 50 m long, 10 m wide and 9 m high, standing out from the wall "
+           "between the gate's towers and built as the wall is: over the passage two sets of three galleries back to back (floors at "
+           "10, 16 and 22 m) with arrow loops to the field on both flanks, and on top the wall-walk, 18 m wide between machicolated "
+           "parapets, running on to the wall's own. Its top galleries open into the wall's top gallery over the gate; a stair "
+           "turret on each flank joins its levels. Three shafts drop into the passage, and at its outer end is a gatehouse with "
+           "a portcullis between two hollow round towers the size of the wall's own.")
 item("GALLERIES", "Galleries in the outer wall", "military", 1, (0, 0, 10), (2 * R[0], 2 * R[0], 18), 0, priority=1, **ramparts,
      notes="Three roofed corridors one over the other, floors at 10, 16 and 22 m, each 5.4 m wide and 4.8 m high, from the main gate "
-           "round to the saddle on both sides. A slit for an archer through 3 m of wall on the field side every 4.5 m; an arcade of "
-           "round arches with a low sill on the city side. Limewashed inside. They run on behind every tower.")
+           "round to the saddle on both sides. An arrow loop through 3 m of wall on the field side every 4.5 m (a slot 0.1 m wide "
+           "outside, splayed 22 degrees either side inside); an arcade of round arches with a low sill on the city side. Limewashed "
+           "inside. They run on behind every tower. Stairs midway between every two towers, on the city side, leave 3 m clear.")
 item("WALL-WALK", "Wall-walk of the outer wall", "military", 1, (0, 0, 28), (2 * R[0], 2 * R[0], 2.5), 0, priority=1, **ramparts,
      notes="The top of the wall, 28 m up and 10 m wide. Towards the field a parapet with merlons stands 1.1 m out on corbels, the "
            "gaps between the corbels open to drop things through (machicolations); towards the city a low parapet. It passes "
-           "through every tower by a passage 3.4 m wide and 4.4 m high.")
+           "through every tower by two doorways, across the tower's floor at the wall-walk's level.")
 item("WALL-TOWERS", "Towers of the outer wall", "military", 1, (R[0] + 2, 0, 0), (23, 23, 52), 0, priority=1, **ramparts,
      notes="22 round towers, one every 15 degrees from bearing 15 to 165 on both sides, 23 m across, their middles 2 m outside "
            "the wall's face so that they stand 13.5 m proud of it. A sloped foot, a floor at 38.5 m behind a machicolated parapet, "
-           "a slate cone to 53 m. Solid: their slits are drawn on.")
+           "a slate cone to 53 m. Hollow: floors at the street, at each gallery (a doorway from each), at the wall-walk and one "
+           "above it, a newel stair from the bottom to the deck, arrow loops below the wall-walk and windows only above it.")
 item("GATE-TOWERS", "Towers of the main gate", "military", 1, (R[0] + 2, 0, 0), (21, 58, 60), 0, priority=1, **ramparts,
      notes="Two round towers 21 m across, 18.5 m north and south of the gate's middle, like the wall's towers but taller: floor at "
-           "46 m, roof to 60 m, a banner on each.")
+           "46 m, roof to 60 m, a banner on each. Hollow like them, with doorways into the barbican's galleries and walk.")
 item("PARAPETS", "Machicolated parapets of the ring walls", "military", 0, (0, 0, H[1] + WALL_H), (2 * R[1], 2 * R[1], 3.8), 0, priority=2,
      **ramparts,
      notes="Along the outer edge of the walls of tiers 2 to 7: a parapet with merlons standing 0.9 m out on corbels, in the walls' "
@@ -286,7 +294,8 @@ for k in range(1, 6):
         w = w - m_polar_box(R[k] - WALL_T / 2, 180, H[k] - 1, 8, 12, 9)
     inner_walls.append(w)
     for s in (-1, 1):
-        polar_box("walls", R[k] - 5, GATE[k] + s * math.degrees(9.5 / R[k]), H[k], 6, 6, 17)
+        # Stand-ins: the map hides them and builds the towers hollow (maps/citadel_ramparts.gd).
+        polar_box("tower_blocks", R[k] - 5, GATE[k] + s * math.degrees(9.5 / R[k]), H[k], 6, 6, 17)
     gx, gy = polar(R[k] - WALL_T / 2, GATE[k])
     item(f"G{k + 1}", f"Gate {k + 1}", "gate", k + 1, (gx, gy, H[k]), (10, WALL_T, 8), GATE[k] + 90, priority=1, node="walls",
          notes=f"Opening 10 m wide, 8 m high, on bearing {GATE[k]:.0f}. A gatehouse stands over it between the two towers, "
@@ -1519,7 +1528,7 @@ for lv in range(1, 7):
     own = 0.0 if lv == 1 else abs(GATE[lv - 1])
     nxt = abs(GATE[lv]) if lv <= 5 else 0.0
     route += rad(own + nxt) * r_mid
-route += CIT_RUN / math.cos(rad(30)) + 60
+route += math.hypot(CIT_RUN, STEP) + 60
 gaps = {}
 for lv in range(1, 7):
     bs = sorted(f[1] for f in FOUNTAINS if f[0] == lv)
@@ -1656,20 +1665,22 @@ if DESIGN:
               "- **Main gate**: the lowest gallery opens into the gate passage on both sides; the top gallery and the wall-walk cross "
               "above it.\n"
               "- **Ring walls**: the walls of tiers 2 to 7 keep the model's shape and get the same parapet on corbels.\n")
-    md.append("- **Barbican**: before the main gate a roofed passage 36 m long stands out from the wall, with a walk on its "
-              "roof and a gatehouse between two round towers at its outer end. It is the only way in to the gate.\n")
-    md.append("- **Stairs**: past every tower, going away from the gate, flights 2.4 m wide go up through the ceilings on the "
-              "field side of the corridor: from the lowest gallery to the middle one and from the top one to the wall-walk in the "
-              "first two bays, from the middle to the top in the next two. From the court behind the main gate a stair climbs the "
-              "wall's inner face on each side to the lowest gallery.\n"
+    md.append("- **Barbican**: before the main gate a roofed passage 50 m long stands out from the wall, built as the wall is, "
+              "with galleries over the passage, a wall-walk on top running on to the wall's own, and a gatehouse between two round "
+              "towers at its outer end. It is the only way in to the gate.\n")
+    md.append("- **Stairs**: midway between every two towers, flights 2.4 m wide go up through the ceilings on the "
+              "city side of the corridor, leaving 3 m clear: from the lowest gallery to the middle one and from the top one to the "
+              "wall-walk in the first two bays, from the middle to the top in the next two. Every tower has a newel stair from "
+              "the street to its deck. From the court behind the main gate a stair climbs the wall's inner face on each side to "
+              "the lowest gallery.\n"
               "- **Gate furniture**: two leaves standing open against the wall in the court, and a portcullis drawn up into the "
               "top of the passage. Neither is solid, and neither moves.\n")
-    md.append("- **Tower rooms**: behind the middle of every tower a doorway leads from each gallery into a room 7 m square "
-              "inside the tower. The wall's 22 towers also have a room at street level, reached by a passage through the wall's "
-              "foot from the city side, with a stair in two flights up to the room off the lowest gallery: so every tower is a "
-              "way up on to the wall.\n")
-    md.append("Not there yet: the towers above the wall-walk are solid; the gate's leaves and portcullis do not move; a house of "
-              "tier 1 may stand in front of a tower's passage.\n")
+    md.append("- **Towers**: hollow, with a floor at each gallery's level and a doorway into it from the gallery. The wall's 22 "
+              "towers also have a floor at street level, reached by a passage through the wall's foot from the city side: so every "
+              "tower is a way up on to the wall. Arrow loops (a slot 0.1 m wide outside, splayed inside) below the wall-walk, "
+              "windows only above it. The towers either side of gates 2 to 6 are square and hollow too.\n")
+    md.append("Not there yet: the gate's leaves and portcullis do not move; a house of tier 1 may stand in front of a tower's "
+              "passage.\n")
     md.append("\n### Water and the saddle\n")
     md.append("The saddle, the ridge that joins the city to the mountain, is the city's water main and its kitchen garden.\n")
     md.append(f"- **Source**: a waterfall on the mountain's east flank drops into a basin at the head of the saddle, behind the House of the Kings.\n"

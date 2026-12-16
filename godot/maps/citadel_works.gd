@@ -66,6 +66,10 @@ const STEEL := Color(0.30, 0.31, 0.33)
 const GATES: Array[float] = [-45.0, 45.0, -50.0, 52.0, -68.0]
 ## Middle of each tier's main street, as a distance from the city's centre.
 const STREETS: Array[float] = [429.0, 364.0, 301.0, 239.0, 179.0, 117.0]
+## The seventh gate's sloping tunnel: x of its foot (the west wall of the
+## keel tunnel of tier 6) and of its head in the court.
+const SEVENTH_FOOT := 110.0
+const SEVENTH_HEAD := 116.0 - STEP / 0.57735026919
 
 var map: Node3D
 var houses: RefCounted
@@ -823,8 +827,10 @@ func _gatehouse(k: int, bearing: float) -> void:
 ## down both its walls, a low wall round its mouth, and a lodge for the
 ## guard beside it.
 func _seventh_gate() -> void:
-	var low := Vector3(116.0, 5.0 * STEP, 0.0)
-	var high := Vector3(54.4, 6.0 * STEP, 0.0)
+	# Its foot is on the keel tunnel's street at that tunnel's west wall, its
+	# head in the court (as the generator cuts it).
+	var low := Vector3(SEVENTH_FOOT, 5.0 * STEP, 0.0)
+	var high := Vector3(SEVENTH_HEAD, 6.0 * STEP, 0.0)
 	var count := 9
 	for n in count:
 		var p := low.lerp(high, (n + 0.5) / count)
@@ -836,7 +842,7 @@ func _seventh_gate() -> void:
 	# The mouth in the court: the floor is open from x = 54.4 to where the
 	# tunnel's roof comes up through it.
 	var court := 6.0 * STEP
-	var east := 116.0 - (court - 9.0 - 5.0 * STEP) / tan(deg_to_rad(30.0)) + 0.6
+	var east := SEVENTH_FOOT - (court - 9.0 - 5.0 * STEP) * (SEVENTH_FOOT - SEVENTH_HEAD) / STEP + 0.6
 	var st := _begin()
 	var frame := Transform3D(Basis(), Vector3(0.0, court, 0.0))
 	for hand: float in [-1.0, 1.0]:

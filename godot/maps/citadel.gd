@@ -408,6 +408,11 @@ func _dress(node: MeshInstance3D) -> void:
 			node.material_override = _stone_mat(Color(0.52, 0.50, 0.45), Color(0.42, 0.40, 0.36), Vector2(2.0, 1.0), 1.5, 0.25 if n == "ruins" else 0.0, 0.0)
 		"ground":
 			node.material_override = _field_mat(Color(0.17, 0.20, 0.085), 0.0, 0.0)
+		"tower_blocks":
+			# Stand-ins for the towers at gates 2 to 6, built hollow by
+			# citadel_ramparts.gd.
+			node.visible = false
+			node.add_to_group("no_collision")
 		"mountain", "snow":
 			# Replaced by _build_mountain().
 			node.visible = false
@@ -837,7 +842,7 @@ func course_layout() -> Array:
 	return [
 		["arch", Vector3(360.0, t7, 0.0), Vector2(1, 0)],
 		# In the barbican's tunnel, between two of its ribs.
-		["gate", Vector3(511.0, t1, 0.0), Vector2(-1, 0)],
+		["gate", Vector3(507.4, t1, 0.0), Vector2(-1, 0)],
 		["gate", _on_ring(22.0, 429.0, t1), _along_ring(22.0)],
 		["gate", _on_ring(48.0, 429.0, t1), _along_ring(48.0)],
 		["gate", _on_ring(82.0, 364.0, STEP), _along_ring(82.0)],

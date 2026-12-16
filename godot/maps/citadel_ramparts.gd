@@ -8,28 +8,43 @@ extends RefCounted
 ## - a solid foot 10 m high, the height of most houses that lean on it;
 ## - above it three galleries, one over the other (floors at 10, 16 and
 ##   22 m): a corridor 5.4 m wide and 4.8 m high under a stone ceiling, with
-##   a slit for an archer through the 3 m of wall on the field side every
-##   4.5 m, and an arcade of arches open to the city on the other;
+##   an arrow loop through the 3 m of wall on the field side every 4.5 m
+##   (a slot 0.1 m wide outside, splayed wide inside: see
+##   citadel_towers.gd), and an arcade of arches open to the city on the
+##   other;
 ## - on top (28 m) the wall-walk, 10 m wide, with a low parapet towards the
 ##   city and, towards the field, a parapet with merlons standing out on
 ##   corbels, with the gaps between the corbels open to drop things through:
 ##   machicolations;
+## - stairs from gallery to gallery and on to the wall-walk midway between
+##   every two towers, on the city side of the corridor, leaving 3 m of it
+##   clear for people and carts;
 ## - a round tower every 15 degrees, 23 m across and standing 13.5 m proud
 ##   of the wall, with a sloped foot, a machicolated crown and a slate roof.
-##   The galleries and the wall-walk run on through the towers;
-## - a barbican before the main gate: a tunnel 78 m long, 10 m wide and 9 m
-##   high, through a block of masonry as high as the wall itself, whose
-##   wall-walk runs out along its roof between parapets. Stone ribs cross
-##   the tunnel every 9 m, five shafts drop into it from the roof 19 m up, a
-##   second portcullis hangs half way along, a turret stands out of each
-##   flank, and at its outer end is a gatehouse between two round towers
-##   three-quarters the height of the gate's own. It is the only way in;
+##   The towers are hollow (citadel_towers.gd): a floor at street level and
+##   at every gallery's level, each with a doorway from the gallery, two more
+##   above the wall-walk, which passes through the tower, and a newel stair
+##   from the bottom to the top. Arrow loops low down, windows only above
+##   the wall-walk;
+## - a barbican before the main gate: a tunnel 50 m long, 10 m wide and 9 m
+##   high, built as the wall is: over the tunnel two sets of three galleries
+##   back to back, with arrow loops to the field on both flanks, and on top
+##   the wall-walk, 18 m wide between machicolated parapets, running on to
+##   the wall's own. Its top galleries open into the wall's top gallery over
+##   the gate. Stone ribs cross the tunnel every 9 m, three shafts drop into
+##   it from the roof, a second portcullis hangs half way along, a stair
+##   turret stands out of each flank, and at its outer end is a gatehouse
+##   between two round towers the size of the wall's own. It is the only
+##   way in;
 ## - two taller towers either side of the main gate. The lowest gallery
 ##   opens into the gate passage on both sides; the top one and the
 ##   wall-walk cross above it.
 ##
+## The towers either side of gates 2 to 6 are built here too, hollow and
+## square, in place of the greybox's stand-ins ("tower_blocks").
+##
 ## Everything of stone is solid for the drone as drawn, except corbels.
-## The corridors, arches, tower passages and crenels are there to fly
+## The corridors, arches, doors, windows and crenels are there to fly
 ## through.
 ##
 ## The ring walls of tiers 2 to 7 keep the greybox's shape and get the same
@@ -70,26 +85,27 @@ const GATE_TOWER_OFF := 18.5
 ## and its height.
 const PASSAGE_HALF := 1.7
 const PASSAGE_HEIGHT := 4.4
-## Width of the flights of stairs inside the galleries, on the field side.
+## Width of the flights of stairs inside the galleries, on the city side:
+## the rest of the corridor (3 m) stays clear.
 const STAIR_WIDE := 2.4
 ## The stairs from the gate court: how far from the gate's middle they
 ## start, and how long they are, m.
 const COURT_STAIR_FROM := 16.0
 const COURT_STAIR_RUN := 16.0
 ## Doorways into the towers and through the wall's foot: half their width,
-## and their height. The rooms in the towers are `ROOM` m square, and the
-## stair in the lowest one is `STAIR_ROOM` m wide.
+## and their height.
 ## The water trough of the lowest gallery: how high its water stands over
 ## the floor where a stretch starts, and its fall.
 const TROUGH_HEAD := 1.55
 const TROUGH_FALL := 0.005
 const DOOR_HALF := 1.3
 const DOOR_TALL := 3.4
-const ROOM := 7.0
-const STAIR_ROOM := 1.8
+## The shell of the round towers.
+const TOWER_SHELL := 2.5
 ## Corbels are not drawn beyond this, m.
 const FINE_REACH := 700.0
 
+const Towers := preload("res://maps/citadel_towers.gd")
 const SECTOR := 15.0
 ## Outer radius of tiers 1 to 7, as in citadel.gd.
 const TIER_RADIUS: Array[float] = [470.0, 400.0, 335.0, 272.0, 210.0, 150.0, 88.0]
@@ -137,6 +153,7 @@ func build(the_map: Node3D) -> void:
 		_tower(at, GATE_TOWER_RADIUS, GATE_TOWER_FLOOR)
 	_build_gate_arches()
 	_build_barbican()
+	_build_inner_towers()
 	_commit()
 	_build_ring_parapets()
 
@@ -231,14 +248,16 @@ func _build_wall() -> void:
 		var from := GATE_HALF
 		var to := 180.0 - SADDLE_GAP
 		var count := roundi(deg_to_rad(to - from) * R / BAY)
-		# Past every tower, going away from the gate: two bays with the
-		# flights from the lowest gallery to the middle one and from the
-		# top one to the wall-walk, then two with the flight between.
+		# Midway between every two towers, going away from the gate: two
+		# bays with the flights from the lowest gallery to the middle one
+		# and from the top one to the wall-walk, then two with the flight
+		# between. The towers' own stairs join the levels too.
 		var stairs := {}
 		for tower in _towers:
-			if signf(tower) != hand:
+			if signf(tower) != hand or absf(tower) + SECTOR > 170.0:
 				continue
-			var first := ceili((absf(tower) + _deg(TOWER_RADIUS + 1.5, R) - from) / (to - from) * count)
+			var middle := absf(tower) + SECTOR * 0.5
+			var first := roundi((middle - from) / (to - from) * count) - 2
 			for n in 4:
 				if first + n < count:
 					stairs[first + n] = [1 if n < 2 else 2, n % 2]
@@ -275,8 +294,6 @@ func _build_wall() -> void:
 				var bay_long := deg_to_rad(to - from) / count * (R - THICK)
 				trough = Vector3(TROUGH_HEAD - TROUGH_FALL * bay_long * (k - head), TROUGH_HEAD - TROUGH_FALL * bay_long * (k + 1 - head), 1.0 if k == head else 0.0)
 			_bay(b0, b1, false, role[0], role[1], k == landing, rooms.get(k, 0), trough)
-			if rooms.has(k):
-				_tower_rooms(b0, b1, rooms[k] == 2)
 		_court_stair(hand)
 		# The middle gallery stops at the gate; all three stop at the saddle.
 		_in_sector(hand * from)
@@ -316,33 +333,40 @@ func _bay(b0: float, b1: float, over_gate: bool, stair := 0, phase := 0, open_si
 			continue
 		var floor_y: float = FLOORS[i]
 		var ceiling: float = (FLOORS[i + 1] if i < 2 else WALK) - SLAB
-		# A flight goes up through the ceiling on the field side of the
+		# A flight goes up through the ceiling on the city side of the
 		# corridor: levels 1 and 3 in the first pair of bays, 2 in the next.
 		var flight := (stair == 1 and i != 1) or (stair == 2 and i == 1)
+		var lane := inner + PIER
 		if flight:
-			_bar(st, inner, R - SKIN - STAIR_WIDE, ceiling, ceiling + SLAB, b0, b1)
-			_bar(st, R - SKIN, R, ceiling, ceiling + SLAB, b0, b1)
+			_bar(st, inner, lane, ceiling, ceiling + SLAB, b0, b1)
+			_bar(st, lane + STAIR_WIDE, R, ceiling, ceiling + SLAB, b0, b1)
 			var steps := 15
 			for k in steps:
 				var y := floor_y + 3.0 * phase + 3.0 * (k + 1) / steps
-				_bar(st, R - SKIN - STAIR_WIDE, R - SKIN, floor_y, minf(y, ceiling + SLAB), lerpf(b0, b1, float(k) / steps), lerpf(b0, b1, float(k + 1) / steps))
+				_bar(st, lane, lane + STAIR_WIDE, floor_y, minf(y, ceiling + SLAB), lerpf(b0, b1, float(k) / steps), lerpf(b0, b1, float(k + 1) / steps))
 		else:
 			_bar(st, inner, R, ceiling, ceiling + SLAB, b0, b1)
-		if room != 0:
+		if over_gate and i == 2:
+			# Over the gate the barbican's top galleries come in through the
+			# field side.
+			_skin_open(st, b0, b1, floor_y, ceiling)
+		elif room != 0:
 			# A doorway through to the tower's room instead of a slit.
 			var door := signf(b1 - b0) * _deg(DOOR_HALF, R)
 			_bar(st, R - SKIN, R, floor_y, ceiling, b0, bm - door)
 			_bar(st, R - SKIN, R, floor_y, ceiling, bm + door, b1)
 			_bar(st, R - SKIN, R, floor_y + DOOR_TALL, ceiling, bm - door, bm + door)
 		else:
-			_skin(st, b0, b1, floor_y, ceiling, plain or stair != 0)
+			_skin(b0, b1, floor_y, ceiling, plain)
 		_arcade(st, b0, b1, floor_y, ceiling, not (open_sill and i == 0))
-		_limewash(b0, b1, floor_y, ceiling, plain or stair != 0, stair != 0 or room != 0)
+		_limewash(b0, b1, floor_y, ceiling, flight)
 	if trough.x > 0.0:
 		_trough(b0, b1, FLOORS[0] + trough.x, FLOORS[0] + trough.y, trough.z > 0.5)
 	# The wall-walk's parapets.
 	_bar(st, inner, inner + PARAPET, WALK, WALK + 1.0, b0, b1)
-	if _behind_tower(bm, 0.2):
+	if _behind_tower(bm, 0.2) or minf(absf(b0), absf(b1)) < rad_to_deg(asin((BARBICAN_HALF + BARBICAN_WALL + PROUD + 0.3) / R)):
+		# Behind a tower, or where the barbican's wall-walk comes in: no
+		# parapet across the way.
 		_pitch += 3
 		return
 	var out := R + PROUD
@@ -389,53 +413,52 @@ func _trough(b0: float, b1: float, y0: float, y1: float, head: bool) -> void:
 		_bar(st, inner + 0.3, inner + PIER + 0.1, y0 - 0.05, y0 + 0.08, from + turn * _deg(0.35, inner), from + turn * _deg(0.6, inner))
 
 
-## The field side of a gallery: 3 m of stone with a slit in the middle of
-## the bay, narrow outside and splayed wide inside for the archer.
-func _skin(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: float, plain: bool) -> void:
-	var inside := R - SKIN
-	if plain:
-		_bar(st, inside, R, floor_y, ceiling, b0, b1)
-		return
-	var bm := (b0 + b1) * 0.5
-	var turn := signf(b1 - b0)
-	var narrow := turn * _deg(0.18, R)
-	var wide := turn * _deg(0.85, inside)
-	var sill := floor_y + 1.0
-	var head := floor_y + 3.3
-	for hand: float in [-1.0, 1.0]:
-		var edge := b0 if hand < 0.0 else b1
-		_solid(st, [_p(edge, inside, floor_y), _p(edge, R, floor_y), _p(bm + hand * narrow, R, floor_y), _p(bm + hand * wide, inside, floor_y)],
-				[_p(edge, inside, ceiling), _p(edge, R, ceiling), _p(bm + hand * narrow, R, ceiling), _p(bm + hand * wide, inside, ceiling)])
-	for part: Array in [[floor_y, sill], [head, ceiling]]:
-		_solid(st, [_p(bm - wide, inside, part[0]), _p(bm - narrow, R, part[0]), _p(bm + narrow, R, part[0]), _p(bm + wide, inside, part[0])],
-				[_p(bm - wide, inside, part[1]), _p(bm - narrow, R, part[1]), _p(bm + narrow, R, part[1]), _p(bm + wide, inside, part[1])])
+## Tools for citadel_towers.gd: its inside faces are limewashed and solid.
+func _tower_tools() -> Dictionary:
+	return {"stone": _tool(_stone), "pale": _tool(_rooms)}
 
+
+## The field side of a gallery: 3 m of stone with an arrow loop in the
+## middle of the bay (see citadel_towers.gd), or `plain`.
+func _skin(b0: float, b1: float, floor_y: float, ceiling: float, plain: bool) -> void:
+	var flat := func(b: float, r: float) -> Vector2:
+		var p := _p(b, r, 0.0)
+		return Vector2(p.x, p.z)
+	var loop := [] if plain else [Towers.LOOP_SLOT * 0.5, Towers.loop_inside(SKIN), Towers.LOOP_SILL, Towers.LOOP_HEAD]
+	Towers._piece(_tower_tools(), Transform3D.IDENTITY, flat.call(b0, R - SKIN), flat.call(b1, R - SKIN), flat.call(b0, R), flat.call(b1, R), floor_y, ceiling, loop)
+
+
+## The field side of the top gallery over the gate: open where the
+## barbican's top galleries meet it.
+func _skin_open(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: float) -> void:
+	var cuts: Array[float] = []
+	for z: float in [-BARBICAN_SPINE - BARBICAN_GALLERY, -BARBICAN_SPINE, BARBICAN_SPINE, BARBICAN_SPINE + BARBICAN_GALLERY]:
+		cuts.append(rad_to_deg(asin(-z / R)))
+	cuts.sort()
+	var lo := minf(b0, b1)
+	var hi := maxf(b0, b1)
+	for part: Array in [[lo, cuts[0]], [cuts[1], cuts[2]], [cuts[3], hi]]:
+		var a := maxf(lo, part[0])
+		var b := minf(hi, part[1])
+		if b > a:
+			_bar(st, R - SKIN, R, floor_y, ceiling, a, b)
 
 ## Inside, a gallery is limewashed, or it would be too dark to see along:
 ## pale faces laid a finger's width over the dark stone of its walls, floor
 ## and ceiling. The splay of each slit and the arches stay bare.
-func _limewash(b0: float, b1: float, floor_y: float, ceiling: float, plain: bool, stairs := false) -> void:
+func _limewash(b0: float, b1: float, floor_y: float, ceiling: float, stairs := false) -> void:
 	var st := _tool(_pale)
 	var gap := 0.02
 	var city := R - THICK + PIER + gap
 	var field := R - SKIN - gap
 	var bm := (b0 + b1) * 0.5
 	var turn := signf(b1 - b0)
-	# Where stairs go through, only the half of the floor that is there.
-	var floored := R - SKIN - STAIR_WIDE - gap if stairs else field
-	_quad(st, _p(b0, city, floor_y + gap), _p(b0, floored, floor_y + gap), _p(b1, floored, floor_y + gap), _p(b1, city, floor_y + gap), Vector3.UP)
-	_quad(st, _p(b0, city, ceiling - gap), _p(b0, floored, ceiling - gap), _p(b1, floored, ceiling - gap), _p(b1, city, ceiling - gap), Vector3.DOWN)
+	# Where stairs go through, only the part of the floor that is there.
+	var floored := city + STAIR_WIDE if stairs else city
+	_quad(st, _p(b0, floored, floor_y + gap), _p(b0, field, floor_y + gap), _p(b1, field, floor_y + gap), _p(b1, floored, floor_y + gap), Vector3.UP)
+	_quad(st, _p(b0, floored, ceiling - gap), _p(b0, field, ceiling - gap), _p(b1, field, ceiling - gap), _p(b1, floored, ceiling - gap), Vector3.DOWN)
 	var inward := -_p(bm, 1.0, 0.0)
-	if stairs:
-		pass
-	elif plain:
-		_quad(st, _p(b0, field, floor_y), _p(b1, field, floor_y), _p(b1, field, ceiling), _p(b0, field, ceiling), inward)
-	else:
-		var wide := turn * _deg(0.85, R - SKIN)
-		_quad(st, _p(b0, field, floor_y), _p(bm - wide, field, floor_y), _p(bm - wide, field, ceiling), _p(b0, field, ceiling), inward)
-		_quad(st, _p(bm + wide, field, floor_y), _p(b1, field, floor_y), _p(b1, field, ceiling), _p(bm + wide, field, ceiling), inward)
-		_quad(st, _p(bm - wide, field, floor_y), _p(bm + wide, field, floor_y), _p(bm + wide, field, floor_y + 1.0), _p(bm - wide, field, floor_y + 1.0), inward)
-		_quad(st, _p(bm - wide, field, floor_y + 3.3), _p(bm + wide, field, floor_y + 3.3), _p(bm + wide, field, ceiling), _p(bm - wide, field, ceiling), inward)
+	# The field side's own inside face is limewashed by _skin.
 	var pier := turn * _deg(0.65, R - THICK)
 	_quad(st, _p(b0, city, floor_y), _p(b0 + pier, city, floor_y), _p(b0 + pier, city, ceiling), _p(b0, city, ceiling), -inward)
 	_quad(st, _p(b1 - pier, city, floor_y), _p(b1, city, floor_y), _p(b1, city, ceiling), _p(b1 - pier, city, ceiling), -inward)
@@ -465,72 +488,6 @@ func _arcade(st: SurfaceTool, b0: float, b1: float, floor_y: float, ceiling: flo
 		_solid(st, [_p(a, inner, h0), _p(a, deep, h0), _p(b, deep, h1), _p(b, inner, h1)],
 				[_p(a, inner, ceiling), _p(a, deep, ceiling), _p(b, deep, ceiling), _p(b, inner, ceiling)])
 
-
-## The rooms of a tower, behind the bay from `b0` to `b1`: one off each
-## gallery, 7 m square and as high as the gallery, and with `ground` one at
-## the level of the street, reached by the passage through the wall's foot,
-## with a stair in two flights up to the room off the lowest gallery.
-func _tower_rooms(b0: float, b1: float, ground: bool) -> void:
-	var bm := (b0 + b1) * 0.5
-	_in_sector(bm)
-	var st := _tool(_rooms)
-	var turn := signf(b1 - b0)
-	# A point of the room: `t` m along the wall from its middle, `u` m out
-	# from the wall's face.
-	var at := func(t: float, u: float, y: float) -> Vector3:
-		return _p(bm + turn * _deg(t, R), R + u, y)
-	var half := ROOM * 0.5
-	var out := _p(bm, 1.0, 0.0)
-	var side := (at.call(1.0, 0.0, 0.0) as Vector3) - (at.call(0.0, 0.0, 0.0) as Vector3)
-	var levels: Array = [[0.0, FLOORS[0] - 1.4]] if ground else []
-	for i in 3:
-		levels.append([FLOORS[i], (FLOORS[i + 1] if i < 2 else WALK) - SLAB])
-	# Where the upper flight comes up through the floor of the first room.
-	var well_t := half - STAIR_ROOM
-	var well_u := ROOM - STAIR_ROOM
-	for n in levels.size():
-		var low: float = levels[n][0]
-		var high: float = levels[n][1]
-		var holed_floor := ground and n == 1
-		var holed_ceiling := ground and n == 0
-		for part: Array in [[low, Vector3.UP, holed_floor], [high, Vector3.DOWN, holed_ceiling]]:
-			var y: float = part[0]
-			if part[2]:
-				_quad(st, at.call(-half, 0.0, y), at.call(well_t, 0.0, y), at.call(well_t, ROOM, y), at.call(-half, ROOM, y), part[1])
-				_quad(st, at.call(well_t, well_u, y), at.call(half, well_u, y), at.call(half, ROOM, y), at.call(well_t, ROOM, y), part[1])
-			else:
-				_quad(st, at.call(-half, 0.0, y), at.call(half, 0.0, y), at.call(half, ROOM, y), at.call(-half, ROOM, y), part[1])
-		_quad(st, at.call(-half, ROOM, low), at.call(half, ROOM, low), at.call(half, ROOM, high), at.call(-half, ROOM, high), -out)
-		_quad(st, at.call(-half, 0.0, low), at.call(-half, ROOM, low), at.call(-half, ROOM, high), at.call(-half, 0.0, high), side)
-		_quad(st, at.call(half, 0.0, low), at.call(half, ROOM, low), at.call(half, ROOM, high), at.call(half, 0.0, high), -side)
-	if not ground:
-		return
-	# The sides of the hole through the floor between the two rooms.
-	var under: float = levels[0][1]
-	var first: float = FLOORS[0]
-	_quad(st, at.call(well_t, 0.0, under), at.call(well_t, well_u, under), at.call(well_t, well_u, first), at.call(well_t, 0.0, first), side)
-	_quad(st, at.call(well_t, well_u, under), at.call(half, well_u, under), at.call(half, well_u, first), at.call(well_t, well_u, first), -out)
-	# The stair: up along the back wall to a landing in the corner, then
-	# back along the side wall to the floor above, beside the door.
-	var stone := _tool(_stone)
-	var steps := 20
-	var middle := first * 0.5
-	for k in steps:
-		var t0 := lerpf(-half, well_t, float(k) / steps)
-		var t1 := lerpf(-half, well_t, float(k + 1) / steps)
-		var y := middle * (k + 1) / steps
-		_solid(stone, [at.call(t0, well_u, 0.0), at.call(t1, well_u, 0.0), at.call(t1, ROOM, 0.0), at.call(t0, ROOM, 0.0)],
-				[at.call(t0, well_u, y), at.call(t1, well_u, y), at.call(t1, ROOM, y), at.call(t0, ROOM, y)])
-	_solid(stone, [at.call(well_t, well_u, 0.0), at.call(half, well_u, 0.0), at.call(half, ROOM, 0.0), at.call(well_t, ROOM, 0.0)],
-			[at.call(well_t, well_u, middle), at.call(half, well_u, middle), at.call(half, ROOM, middle), at.call(well_t, ROOM, middle)])
-	for k in steps:
-		var u0 := lerpf(well_u, 0.5, float(k) / steps)
-		var u1 := lerpf(well_u, 0.5, float(k + 1) / steps)
-		var y := middle + (first - middle) * (k + 1) / steps
-		_solid(stone, [at.call(well_t, u1, 0.0), at.call(half, u1, 0.0), at.call(half, u0, 0.0), at.call(well_t, u0, 0.0)],
-				[at.call(well_t, u1, y), at.call(half, u1, y), at.call(half, u0, y), at.call(well_t, u0, y)])
-	_solid(stone, [at.call(well_t, 0.0, 0.0), at.call(half, 0.0, 0.0), at.call(half, 0.5, 0.0), at.call(well_t, 0.5, 0.0)],
-			[at.call(well_t, 0.0, first), at.call(half, 0.0, first), at.call(half, 0.5, first), at.call(well_t, 0.5, first)])
 
 
 ## A stair from the court behind the main gate up to the lowest gallery,
@@ -597,29 +554,51 @@ func _build_gate_arches() -> void:
 # --- The barbican ------------------------------------------------------------
 
 ## The barbican's measures: how far out its passage reaches from the wall's
-## face, half the passage's width, its walls' thickness, the height of the
-## passage and of the walk on its roof, and its two towers.
-const BARBICAN_LONG := 78.0
+## face (50 m), half the passage's width, its walls' thickness at street
+## level, the height of the passage and of the walk on its roof, and its
+## two towers.
+const BARBICAN_LONG := 50.0
 const BARBICAN_HALF := 5.0
 const BARBICAN_WALL := 4.0
 const BARBICAN_HIGH := 9.0
+## Over the passage it is built as the wall is: a spine down the middle
+## (half its width), and either side of it a gallery of this width on each
+## of the wall's floors, behind 3 m of wall with arrow loops.
+const BARBICAN_SPINE := 1.0
+const BARBICAN_GALLERY := 5.0
 ## Its walls are as high as the city's own: the wall-walk runs out along it.
 const BARBICAN_WALK := WALK
-## Its two towers stand three-quarters as high as the gate's.
-const BARBICAN_TOWER := 8.0
-const BARBICAN_TOWER_FLOOR := 0.75 * GATE_TOWER_FLOOR
-## The turret on each flank, half way along.
+## Its two towers are the size of the wall's own; the gatehouse between
+## them is roofed at the floor below their deck.
+const BARBICAN_TOWER := TOWER_RADIUS
+const BARBICAN_TOWER_FLOOR := TOWER_FLOOR
+const BARBICAN_GATEHOUSE := 33.25
+## The stair turret on each flank, half way along.
 const BARBICAN_TURRET := 5.5
+const BARBICAN_TURRET_FLOOR := WALK + 3.2
 ## Ribs across the tunnel: the first this far in from the wall, then one
-## every so many metres.
+## every so many metres; shafts from the roof every so many metres.
 const BARBICAN_RIB_FIRST := 6.0
 const BARBICAN_RIB_EVERY := 9.0
+const BARBICAN_SHAFT_EVERY := 13.0
 
 
 ## A box between two corners, in the world's own axes.
 static func _box(st: SurfaceTool, lo: Vector3, hi: Vector3) -> void:
 	_solid(st, [Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, lo.y, hi.z), Vector3(lo.x, lo.y, hi.z)],
 			[Vector3(lo.x, hi.y, lo.z), Vector3(hi.x, hi.y, lo.z), Vector3(hi.x, hi.y, hi.z), Vector3(lo.x, hi.y, hi.z)])
+
+
+## A box from `lo` to `hi` across the barbican (z from -z1 to z1) with a
+## square hole of half-width 0.7 at each of `holes` (x) round its middle.
+static func _holed_slab(st: SurfaceTool, x0: float, x1: float, y0: float, y1: float, z1: float, holes: Array[float]) -> void:
+	var from := x0
+	for hole in holes + [x1 + 0.7]:
+		_box(st, Vector3(from, y0, -z1), Vector3(minf(hole - 0.7, x1), y1, z1))
+		if hole < x1:
+			for hand: float in [-1.0, 1.0]:
+				_box(st, Vector3(hole - 0.7, y0, minf(hand * 0.7, hand * z1)), Vector3(hole + 0.7, y1, maxf(hand * 0.7, hand * z1)))
+		from = hole + 0.7
 
 
 ## Where the barbican's outer mouth is: for whoever lays things before the gate.
@@ -633,30 +612,97 @@ static func barbican_front() -> float:
 	return R + BARBICAN_LONG + BARBICAN_WALL
 
 
+## Middle of the barbican's tower on side `hand` (+1 south, -1 north).
+static func _barbican_tower_at(hand: float) -> Vector3:
+	return Vector3(R + BARBICAN_LONG + BARBICAN_WALL * 0.5, 0.0, hand * (BARBICAN_HALF + BARBICAN_WALL + BARBICAN_TOWER - 1.5))
+
+
+static func _barbican_turret_at(hand: float) -> Vector3:
+	return Vector3(R + BARBICAN_LONG * 0.5, 0.0, hand * (BARBICAN_HALF + BARBICAN_WALL + BARBICAN_TURRET - 2.2))
+
+
+## The angle (from +x towards -z, as citadel_towers.gd counts it for a
+## tower looking east) of the doorway from the barbican's last bay into its
+## tower on side `hand`, on the tower's 24 pieces.
+static func _barbican_tower_door(hand: float) -> float:
+	var c := _barbican_tower_at(hand)
+	var to := Vector3(R + BARBICAN_LONG - 2.0, 0.0, hand * (BARBICAN_SPINE + BARBICAN_GALLERY + SKIN * 0.5)) - c
+	var angle := atan2(-to.z, to.x)
+	return roundf(angle / (TAU / 24)) * TAU / 24
+
+
 func _build_barbican() -> void:
 	_in_sector(0.0)
 	var st := _tool(_stone)
 	var fine := _tool(_fine)
 	var dark := _tool(_dark)
+	var pale := _tool(_pale)
+	var t := _tower_tools()
 	var x0 := R - 0.1
 	var x1 := R + BARBICAN_LONG
 	var outer := BARBICAN_HALF + BARBICAN_WALL
-	# The two walls, and the roof between them with three holes in it.
-	for hand: float in [-1.0, 1.0]:
-		_box(st, Vector3(x0, -0.5, minf(hand * BARBICAN_HALF, hand * outer)), Vector3(x1, BARBICAN_WALK, maxf(hand * BARBICAN_HALF, hand * outer)))
+	var gallery_in := BARBICAN_SPINE + BARBICAN_GALLERY
 	var holes: Array[float] = []
-	for k in 5:
-		holes.append(R + 13.0 * (k + 1))
-	var from := x0
-	for hole in holes + [x1 + 0.7]:
-		_box(st, Vector3(from, BARBICAN_HIGH, -BARBICAN_HALF), Vector3(hole - 0.7, BARBICAN_WALK, BARBICAN_HALF))
-		if hole < x1:
-			for hand: float in [-1.0, 1.0]:
-				_box(st, Vector3(hole - 0.7, BARBICAN_HIGH, minf(hand * 0.7, hand * BARBICAN_HALF)), Vector3(hole + 0.7, BARBICAN_WALK, maxf(hand * 0.7, hand * BARBICAN_HALF)))
-			# A kerb round the hole, so that nobody walks into it.
-			for edge: Array in [[-0.9, -0.7, -0.9, 0.9], [0.7, 0.9, -0.9, 0.9], [-0.7, 0.7, -0.9, -0.7], [-0.7, 0.7, 0.7, 0.9]]:
-				_box(st, Vector3(hole + float(edge[0]), BARBICAN_WALK, float(edge[2])), Vector3(hole + float(edge[1]), BARBICAN_WALK + 0.5, float(edge[3])))
-		from = hole + 0.7
+	var at := R + BARBICAN_SHAFT_EVERY
+	while at < x1 - 6.0:
+		holes.append(at)
+		at += BARBICAN_SHAFT_EVERY
+	# The flanks of the passage up to the lowest gallery's floor, and the
+	# passage's roof with the shafts' holes in it.
+	for hand: float in [-1.0, 1.0]:
+		_box(st, Vector3(x0, -0.5, minf(hand * BARBICAN_HALF, hand * outer)), Vector3(x1, FLOORS[0], maxf(hand * BARBICAN_HALF, hand * outer)))
+	_holed_slab(st, x0, x1, BARBICAN_HIGH, FLOORS[0], BARBICAN_HALF, holes)
+	# Above: the galleries, back to back either side of the spine.
+	var bays := roundi((x1 - x0) / BAY)
+	var gate_tower_x := TOWER_AT * cos(deg_to_rad(_gate_towers[0]))
+	var clear_of_gate_tower := gate_tower_x + sqrt(maxf(0.0, GATE_TOWER_RADIUS * GATE_TOWER_RADIUS - pow(GATE_TOWER_OFF - outer - PROUD, 2.0))) + 0.6
+	for i in 3:
+		var floor_y: float = FLOORS[i]
+		var ceiling: float = (FLOORS[i + 1] if i < 2 else WALK) - SLAB
+		_holed_slab(st, x0, x1, ceiling, ceiling + SLAB, outer, holes)
+		# The spine, with the shafts going down through it.
+		_holed_slab(st, x0, x1, floor_y, ceiling, BARBICAN_SPINE, holes)
+		for hand: float in [-1.0, 1.0]:
+			var turret_x := _barbican_turret_at(hand).x
+			var door_x := _barbican_tower_at(hand).x + BARBICAN_TOWER * cos(_barbican_tower_door(hand))
+			door_x = minf(door_x, x1 - DOOR_HALF - 0.1)
+			for k in bays:
+				var xa := lerpf(x0, x1, float(k) / bays)
+				var xb := lerpf(x0, x1, float(k + 1) / bays)
+				var xm := (xa + xb) * 0.5
+				var opening := [Towers.LOOP_SLOT * 0.5, Towers.loop_inside(SKIN), Towers.LOOP_SILL, Towers.LOOP_HEAD]
+				var door := [DOOR_HALF, DOOR_HALF, 0.0, Towers.DOOR_TALL]
+				if xa <= gate_tower_x and xb > gate_tower_x:
+					# Into the gate's tower.
+					opening = door
+				elif xa <= turret_x and xb > turret_x:
+					opening = door
+				elif xb < clear_of_gate_tower or absf(xm - turret_x) < BARBICAN_TURRET + 1.0:
+					opening = []
+				if k == bays - 1:
+					# The last bay: a doorway into the tower at the end.
+					var d0 := door_x - DOOR_HALF - 0.3
+					var d1 := door_x + DOOR_HALF + 0.3
+					_barbican_skin(t, hand, xa, d0, floor_y, ceiling, [])
+					_barbican_skin(t, hand, d1, xb, floor_y, ceiling, [])
+					xa = maxf(xa, d0)
+					xb = minf(xb, d1)
+					opening = door
+				_barbican_skin(t, hand, xa, xb, floor_y, ceiling, opening)
+			# Limewash: floor, ceiling and the spine's face.
+			var zs := hand * BARBICAN_SPINE
+			var zg := hand * gallery_in
+			_quad(pale, Vector3(x0, floor_y + 0.02, zs), Vector3(x1, floor_y + 0.02, zs), Vector3(x1, floor_y + 0.02, zg), Vector3(x0, floor_y + 0.02, zg), Vector3.UP)
+			_quad(pale, Vector3(x0, ceiling - 0.02, zs), Vector3(x1, ceiling - 0.02, zs), Vector3(x1, ceiling - 0.02, zg), Vector3(x0, ceiling - 0.02, zg), Vector3.DOWN)
+			var from := x0
+			for hole in holes + [x1 + 0.7]:
+				var z := hand * (BARBICAN_SPINE + 0.02)
+				_quad(pale, Vector3(from, floor_y, z), Vector3(minf(hole - 0.7, x1), floor_y, z), Vector3(minf(hole - 0.7, x1), ceiling, z), Vector3(from, ceiling, z), Vector3(0.0, 0.0, hand))
+				from = hole + 0.7
+	# The walk on top: kerbs round the shafts' holes.
+	for hole in holes:
+		for edge: Array in [[-0.9, -0.7, -0.9, 0.9], [0.7, 0.9, -0.9, 0.9], [-0.7, 0.7, -0.9, -0.7], [-0.7, 0.7, 0.7, 0.9]]:
+			_box(st, Vector3(hole + float(edge[0]), BARBICAN_WALK, float(edge[2])), Vector3(hole + float(edge[1]), BARBICAN_WALK + 0.5, float(edge[3])))
 	# A paved floor from the apron out to the mouth, falling to the road.
 	_solid(st, [Vector3(R + 24.0, -0.6, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.6, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.6, BARBICAN_HALF), Vector3(R + 24.0, -0.6, BARBICAN_HALF)],
 			[Vector3(R + 24.0, 0.02, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.2, -BARBICAN_HALF), Vector3(x1 + BARBICAN_WALL + 2.0, -0.2, BARBICAN_HALF), Vector3(R + 24.0, 0.02, BARBICAN_HALF)])
@@ -668,14 +714,13 @@ func _build_barbican() -> void:
 	var bare: Array = map.get_meta("no_cover", [])
 	bare.append(Rect2(R - 12.0, -outer - 2.0 * BARBICAN_TOWER, BARBICAN_LONG + 46.0, 2.0 * outer + 4.0 * BARBICAN_TOWER))
 	map.set_meta("no_cover", bare)
-	# Inside it is limewashed like the galleries, and lit: four lamps.
-	var pale := _tool(_pale)
+	# Inside the passage it is limewashed like the galleries, and lit.
 	for hand: float in [-1.0, 1.0]:
 		var z := hand * (BARBICAN_HALF - 0.02)
 		_quad(pale, Vector3(x0, 0.0, z), Vector3(x1, 0.0, z), Vector3(x1, BARBICAN_HIGH, z), Vector3(x0, BARBICAN_HIGH, z), Vector3(0.0, 0.0, -hand))
 	var lit_from := x0
 	for hole in holes + [x1 + 0.7]:
-		_quad(pale, Vector3(lit_from, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(hole - 0.7, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(hole - 0.7, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3(lit_from, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3.DOWN)
+		_quad(pale, Vector3(lit_from, BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(minf(hole - 0.7, x1), BARBICAN_HIGH - 0.02, -BARBICAN_HALF), Vector3(minf(hole - 0.7, x1), BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3(lit_from, BARBICAN_HIGH - 0.02, BARBICAN_HALF), Vector3.DOWN)
 		lit_from = hole + 0.7
 	# Ribs across the tunnel: a pier against each wall, a haunch, and a beam
 	# of stone under the vault. There is room to fly under and between them.
@@ -693,9 +738,10 @@ func _build_barbican() -> void:
 		var z := lerpf(-BARBICAN_HALF, BARBICAN_HALF, n / 14.0)
 		_box(dark, Vector3(inner_grid - 0.07, 7.3, z - 0.07), Vector3(inner_grid + 0.07, BARBICAN_HIGH, z + 0.07))
 	_box(dark, Vector3(inner_grid - 0.05, 7.7, -BARBICAN_HALF), Vector3(inner_grid + 0.05, 7.84, BARBICAN_HALF))
-	for n in 8:
+	var lamps := 5
+	for n in lamps:
 		var lamp := OmniLight3D.new()
-		lamp.position = Vector3(lerpf(x0 + 4.5, x1 - 4.5, n / 7.0), BARBICAN_HIGH - 2.6, 0.0)
+		lamp.position = Vector3(lerpf(x0 + 4.5, x1 - 4.5, float(n) / (lamps - 1)), BARBICAN_HIGH - 2.6, 0.0)
 		lamp.omni_range = 16.0
 		lamp.light_energy = 2.2
 		lamp.light_color = Color(1.0, 0.75, 0.42)
@@ -705,48 +751,65 @@ func _build_barbican() -> void:
 		lamp.distance_fade_length = 40.0
 		root.add_child(lamp)
 		for hand: float in [-1.0, 1.0]:
-			_box(_tool(_dark), Vector3(lamp.position.x - 0.12, 5.9, minf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)), Vector3(lamp.position.x + 0.12, 6.3, maxf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)))
-	# The gate's own arch is closed by the block itself: this is the way in.
-	if BARBICAN_WALK < GATE_TOP:
-		_box(st, Vector3(R, BARBICAN_WALK, -7.3), Vector3(R + 0.9, GATE_TOP + 0.4, 7.3))
-	# The flanks: a sloped foot, and a turret standing out half way along.
+			_box(dark, Vector3(lamp.position.x - 0.12, 5.9, minf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)), Vector3(lamp.position.x + 0.12, 6.3, maxf(hand * (BARBICAN_HALF - 0.3), hand * BARBICAN_HALF)))
+	# The flanks: a sloped foot past the gate's towers, and the stair turret
+	# half way along, which joins the galleries and the walk.
 	for hand: float in [-1.0, 1.0]:
 		var face := hand * outer
-		_quad(st, Vector3(x0 + 11.0, -1.0, face + hand * 1.6), Vector3(x1, -1.0, face + hand * 1.6), Vector3(x1, 7.0, face), Vector3(x0 + 11.0, 7.0, face), Vector3(0.0, 0.3, hand))
-		_drum(Vector3(x0 + BARBICAN_LONG * 0.5, 0.0, hand * (outer + BARBICAN_TURRET - 2.2)), BARBICAN_TURRET, BARBICAN_WALK + 3.2)
-	# Parapets with merlons along both sides of the walk, on corbels.
+		_quad(st, Vector3(clear_of_gate_tower, -1.0, face + hand * 1.6), Vector3(x1, -1.0, face + hand * 1.6), Vector3(x1, 7.0, face), Vector3(clear_of_gate_tower, 7.0, face), Vector3(0.0, 0.3, hand))
+		var turret := _barbican_turret_at(hand)
+		var inward := hand * PI * 0.5
+		var doors := []
+		for y: float in [FLOORS[0], FLOORS[1], FLOORS[2], WALK]:
+			doors.append([inward, y, 0.9, Towers.DOOR_TALL])
+		Towers.build(t, {"centre": turret, "u": Vector3(1, 0, 0), "radius": BARBICAN_TURRET, "thick": 1.5, "sides": 12,
+				"foot": -1.0, "floors": [FLOORS[0], FLOORS[1], FLOORS[2], WALK, BARBICAN_TURRET_FLOOR], "ground": 0.0,
+				"doors": doors, "stair_to": WALK, "stair_exit": inward, "loops_from": FLOORS[0], "window_from": WALK})
+		_crown(turret, Vector3(1, 0, 0), BARBICAN_TURRET, BARBICAN_TURRET_FLOOR, 1.2, 12)
+	# Parapets with merlons along both sides of the walk, on corbels, from
+	# past the gate's towers; the turrets have their own.
 	var pitches := roundi(BARBICAN_LONG / 1.5)
 	for hand: float in [-1.0, 1.0]:
 		var face := hand * outer
 		var z_in := face + hand * (PROUD - PARAPET)
 		var z_out := face + hand * PROUD
-		_box(st, Vector3(x0 + 10.6, BARBICAN_WALK - 0.5, minf(z_in, z_out)), Vector3(x1, BARBICAN_WALK + 1.1, maxf(z_in, z_out)))
+		var turret_x := _barbican_turret_at(hand).x
 		for n in pitches:
-			var x := lerpf(x0, x1, (n + 0.5) / pitches)
-			if x < x0 + 10.9:
-				# The gate's own towers stand here.
+			var xa := lerpf(x0, x1, float(n) / pitches)
+			var xb := lerpf(x0, x1, float(n + 1) / pitches)
+			var x := (xa + xb) * 0.5
+			if xa < clear_of_gate_tower or absf(x - turret_x) < BARBICAN_TURRET + 0.4:
 				continue
+			_box(st, Vector3(xa, BARBICAN_WALK - 0.5, minf(z_in, z_out)), Vector3(xb, BARBICAN_WALK + 1.1, maxf(z_in, z_out)))
 			for step in 3:
 				_box(fine, Vector3(x - 0.22, BARBICAN_WALK - 1.7 + 0.55 * step, minf(face, face + hand * PROUD * (step + 1) / 3.0)),
 						Vector3(x + 0.22, BARBICAN_WALK - 1.15 + 0.55 * step, maxf(face, face + hand * PROUD * (step + 1) / 3.0)))
 			if n % 2 == 0:
 				_box(st, Vector3(x - 0.9, BARBICAN_WALK + 1.1, minf(z_in, z_out)), Vector3(x + 0.9, BARBICAN_WALK + 2.5, maxf(z_in, z_out)))
-		# Slits, drawn on: the walls are solid.
-		for row: float in [12.6, 18.6, 24.6]:
-			for n in 12:
-				var x := lerpf(x0 + 13.0, x1 - 4.0, (n + (0.5 if row > 15.0 and row < 20.0 else 0.0)) / 12.0)
-				if absf(x - (x0 + BARBICAN_LONG * 0.5)) < BARBICAN_TURRET:
-					continue
-				var middle := Vector3(x, row, face + hand * 0.03)
-				_quad(dark, middle + Vector3(-0.16, -1.1, 0.0), middle + Vector3(0.16, -1.1, 0.0), middle + Vector3(0.16, 1.1, 0.0), middle + Vector3(-0.16, 1.1, 0.0), Vector3(0.0, 0.0, hand))
 	# The outer gatehouse: a wall across the end with the gateway in it
-	# under a pointed head, a round tower either side, and the portcullis
-	# drawn up.
+	# under a pointed head, a hollow round tower either side (a guard room
+	# off the passage, doorways from the galleries, the walk and the
+	# gatehouse's roof), and the portcullis drawn up.
 	var front := x1 + BARBICAN_WALL
-	_box(st, Vector3(x1, BARBICAN_HIGH, -outer), Vector3(front, BARBICAN_TOWER_FLOOR, outer))
+	_box(st, Vector3(x1, BARBICAN_HIGH, -outer), Vector3(front, BARBICAN_GATEHOUSE, outer))
 	for hand: float in [-1.0, 1.0]:
-		_box(st, Vector3(x1, -0.5, minf(hand * BARBICAN_HALF, hand * outer)), Vector3(front, BARBICAN_HIGH, maxf(hand * BARBICAN_HALF, hand * outer)))
-		_drum(Vector3(x1 + BARBICAN_WALL * 0.5, 0.0, hand * (outer + BARBICAN_TOWER - 1.5)), BARBICAN_TOWER, BARBICAN_TOWER_FLOOR)
+		var c := _barbican_tower_at(hand)
+		var z0 := minf(hand * BARBICAN_HALF, hand * outer)
+		var z1 := maxf(hand * BARBICAN_HALF, hand * outer)
+		# The flank of the gateway, with the guard room's door through it.
+		_box(st, Vector3(x1, -0.5, z0), Vector3(c.x - DOOR_HALF, BARBICAN_HIGH, z1))
+		_box(st, Vector3(c.x + DOOR_HALF, -0.5, z0), Vector3(front, BARBICAN_HIGH, z1))
+		_box(st, Vector3(c.x - DOOR_HALF, Towers.DOOR_TALL, z0), Vector3(c.x + DOOR_HALF, BARBICAN_HIGH, z1))
+		var inward := hand * PI * 0.5
+		var gallery := _barbican_tower_door(hand)
+		var doors := [[inward, 0.0, DOOR_HALF, Towers.DOOR_TALL], [inward, BARBICAN_GATEHOUSE, DOOR_HALF, Towers.DOOR_TALL]]
+		for y: float in [FLOORS[0], FLOORS[1], FLOORS[2], WALK]:
+			doors.append([gallery, y, DOOR_HALF, Towers.DOOR_TALL])
+		Towers.build(t, {"centre": c, "u": Vector3(1, 0, 0), "radius": BARBICAN_TOWER, "thick": TOWER_SHELL,
+				"foot": -1.0, "floors": [0.0, FLOORS[0], FLOORS[1], FLOORS[2], WALK, BARBICAN_GATEHOUSE, BARBICAN_TOWER_FLOOR],
+				"doors": doors, "stair": -hand * PI / 3.0, "loops_from": 7.0, "window_from": WALK})
+		_batter(c, Vector3(1, 0, 0), BARBICAN_TOWER, PI)
+		_crown(c, Vector3(1, 0, 0), BARBICAN_TOWER, BARBICAN_TOWER_FLOOR)
 	var pieces := 8
 	for k in pieces:
 		var u0 := -1.0 + 2.0 * k / pieces
@@ -758,7 +821,7 @@ func _build_barbican() -> void:
 	# Merlons across the gatehouse's front.
 	for n in 7:
 		var z := (n - 3) * 2.6
-		_box(st, Vector3(front - PARAPET, BARBICAN_TOWER_FLOOR, z - 0.8), Vector3(front, BARBICAN_TOWER_FLOOR + 1.4, z + 0.8))
+		_box(st, Vector3(front - PARAPET, BARBICAN_GATEHOUSE, z - 0.8), Vector3(front, BARBICAN_GATEHOUSE + 1.4, z + 0.8))
 	var grid := x1 + BARBICAN_WALL * 0.5
 	for n in 15:
 		var z := lerpf(-BARBICAN_HALF, BARBICAN_HALF, n / 14.0)
@@ -767,117 +830,40 @@ func _build_barbican() -> void:
 		_box(dark, Vector3(grid - 0.05, row, -BARBICAN_HALF), Vector3(grid + 0.05, row + 0.14, BARBICAN_HALF))
 
 
-## A round tower standing by itself with its foot at `centre`: a sloped
-## foot, a parapet on corbels round a floor at `floor_y`, and a slate roof.
-func _drum(centre: Vector3, radius: float, floor_y: float) -> void:
-	var st := _tool(_stone)
-	var at := func(angle: float, rad: float, y: float) -> Vector3:
-		return centre + Vector3(cos(angle), 0.0, sin(angle)) * rad + Vector3(0.0, y, 0.0)
-	var sides := 28
-	for k in sides:
-		var a := TAU * k / sides
-		var b := TAU * (k + 1) / sides
-		var out: Vector3 = at.call((a + b) * 0.5, 1.0, 0.0) - centre
-		_quad(st, at.call(a, radius + 1.2, -1.0), at.call(b, radius + 1.2, -1.0), at.call(b, radius, 5.0), at.call(a, radius, 5.0), out)
-		_quad(st, at.call(a, radius, 5.0), at.call(b, radius, 5.0), at.call(b, radius, floor_y), at.call(a, radius, floor_y), out)
-		_tri(st, at.call(0.0, 0.0, floor_y), at.call(a, radius, floor_y), at.call(b, radius, floor_y), Vector3.UP)
-	var count := roundi(TAU * radius / 1.45 / 2.0) * 2
-	var fine := _tool(_fine)
-	for k in count:
-		var a := TAU * k / count
-		var b := TAU * (k + 1) / count
-		_ring_piece(st, at, a, b, radius + PROUD - PARAPET, radius + PROUD, floor_y - 0.5, floor_y + 1.1)
-		var mid := (a + b) * 0.5
-		var half := 0.22 / radius
-		for step in 3:
-			_ring_piece(fine, at, mid - half, mid + half, radius - 0.05, radius + PROUD * (step + 1) / 3.0, floor_y - 1.7 + 0.55 * step, floor_y - 1.15 + 0.55 * step)
-		if k % 2 == 0:
-			var wide := 0.9 / radius
-			_ring_piece(st, at, mid - wide, mid + wide, radius + PROUD - PARAPET, radius + PROUD, floor_y + 1.1, floor_y + 2.5)
-	var slate := _tool(_slate)
-	var drum := radius - 2.0
-	var eaves := radius - 1.2
-	var eaves_y := floor_y + 2.3
-	var tip: Vector3 = at.call(0.0, 0.0, eaves_y + radius * 1.15)
-	for k in 20:
-		var a := TAU * k / 20
-		var b := TAU * (k + 1) / 20
-		var out: Vector3 = at.call((a + b) * 0.5, 1.0, 0.0) - centre
-		_quad(st, at.call(a, drum, floor_y), at.call(b, drum, floor_y), at.call(b, drum, eaves_y), at.call(a, drum, eaves_y), out)
-		_tri(slate, at.call(a, eaves, eaves_y), at.call(b, eaves, eaves_y), tip, out + Vector3.UP)
-		_tri(slate, at.call(0.0, 0.0, eaves_y), at.call(a, eaves, eaves_y), at.call(b, eaves, eaves_y), Vector3.DOWN)
-	var dark := _tool(_dark)
-	for i in 2:
-		for k in 8:
-			var angle := TAU * (k + 0.5 * i) / 8.0
-			var middle: Vector3 = at.call(angle, radius + 0.03, 6.5 + 5.0 * i)
-			var along := Vector3(-sin(angle), 0.0, cos(angle)) * 0.15
-			var up := Vector3(0.0, 1.0, 0.0)
-			_quad(dark, middle - along - up, middle + along - up, middle + along + up, middle - along + up, middle - centre - Vector3(0.0, middle.y, 0.0))
+## One bay of a barbican gallery's outer wall on side `hand`, from x `xa`
+## to `xb`: 3 m of stone with `opening` (see citadel_towers.gd) in it.
+func _barbican_skin(t: Dictionary, hand: float, xa: float, xb: float, floor_y: float, ceiling: float, opening: Array) -> void:
+	if xb <= xa:
+		return
+	var z_in := hand * (BARBICAN_SPINE + BARBICAN_GALLERY)
+	var z_out := hand * (BARBICAN_HALF + BARBICAN_WALL)
+	Towers._piece(t, Transform3D.IDENTITY, Vector2(xa, z_in), Vector2(xb, z_in), Vector2(xa, z_out), Vector2(xb, z_out), floor_y, ceiling, opening)
 
 
 # --- Towers ------------------------------------------------------------------
 
-## A round tower on the outer wall at `bearing`: below the wall-walk only
-## the part of it that stands proud of the wall (the wall and its galleries
-## run on behind), above it the whole drum with a passage for the wall-walk,
-## then a parapet on corbels round a floor at `floor_y`, and a roof.
-func _tower(bearing: float, radius: float, floor_y: float) -> void:
-	_in_sector(bearing)
+## A sloped foot round a round tower at `centre` looking along `u`, over
+## the angles within `reach` of straight out.
+func _batter(centre: Vector3, u: Vector3, radius: float, reach: float) -> void:
 	var st := _tool(_stone)
-	var centre := _p(bearing, TOWER_AT, 0.0)
-	var u := _p(bearing, 1.0, 0.0)
 	var v := Vector3.UP.cross(u)
 	var at := func(angle: float, rad: float, y: float) -> Vector3:
 		return centre + (u * cos(angle) + v * sin(angle)) * rad + Vector3(0.0, y, 0.0)
-	# Where the drum meets the wall's face, and the sides of the passage.
-	var face := R - 0.4
-	var meets := acos(clampf((face * face - TOWER_AT * TOWER_AT - radius * radius) / (2.0 * TOWER_AT * radius), -1.0, 1.0))
-	var walk := R - THICK * 0.5 - TOWER_AT
-	var near := walk + PASSAGE_HALF
-	var far := walk - PASSAGE_HALF
-	var opens := acos(clampf(near / radius, -1.0, 1.0))
-	var closes := acos(clampf(far / radius, -1.0, 1.0))
-	var angles: Array[float] = []
 	var sides := 40
 	for k in sides:
-		angles.append(-PI + TAU * k / sides)
-	for special: float in [meets, opens, closes]:
-		angles.append(special)
-		angles.append(-special)
-	angles.sort()
-	angles.append(angles[0] + TAU)
-	var passage_top := WALK + PASSAGE_HEIGHT
-	var foot_y := -1.0
-	var batter_y := 7.0
-	for k in angles.size() - 1:
-		var a := angles[k]
-		var b := angles[k + 1]
-		if b - a < 0.0005:
-			continue
-		var mid := absf(wrapf((a + b) * 0.5, -PI, PI))
-		var out: Vector3 = at.call((a + b) * 0.5, 1.0, 0.0) - centre
-		if mid < meets:
-			# Proud of the wall: a sloped foot, then straight up.
-			_quad(st, at.call(a, radius + 1.6, foot_y), at.call(b, radius + 1.6, foot_y), at.call(b, radius, batter_y), at.call(a, radius, batter_y), out)
-			_quad(st, at.call(a, radius, batter_y), at.call(b, radius, batter_y), at.call(b, radius, WALK), at.call(a, radius, WALK), out)
-		var from := passage_top if mid > opens and mid < closes else WALK
-		_quad(st, at.call(a, radius, from), at.call(b, radius, from), at.call(b, radius, floor_y), at.call(a, radius, floor_y), out)
-		# The floor at the top, and the roof.
-		_tri(st, at.call(0.0, 0.0, floor_y), at.call(a, radius, floor_y), at.call(b, radius, floor_y), Vector3.UP)
-	# The passage: two walls and a ceiling.
-	for side: Array in [[near, -1.0], [far, 1.0]]:
-		var off: float = side[0]
-		var reach := sqrt(maxf(0.0, radius * radius - off * off))
-		var a: Vector3 = centre + u * off - v * reach
-		var b: Vector3 = centre + u * off + v * reach
-		_quad(st, a + Vector3(0.0, WALK, 0.0), b + Vector3(0.0, WALK, 0.0), b + Vector3(0.0, passage_top, 0.0), a + Vector3(0.0, passage_top, 0.0), u * side[1])
-	var reach_near := sqrt(maxf(0.0, radius * radius - near * near))
-	var reach_far := sqrt(maxf(0.0, radius * radius - far * far))
-	var lid := Vector3(0.0, passage_top, 0.0)
-	_quad(st, centre + u * near - v * reach_near + lid, centre + u * near + v * reach_near + lid,
-			centre + u * far + v * reach_far + lid, centre + u * far - v * reach_far + lid, Vector3.DOWN)
-	# The crown: a parapet standing out on corbels, merlons on it.
+		var a := -reach + 2.0 * reach * k / sides
+		var b := -reach + 2.0 * reach * (k + 1) / sides
+		_quad(st, at.call(a, radius + 1.6, -1.0), at.call(b, radius + 1.6, -1.0), at.call(b, radius, 7.0), at.call(a, radius, 7.0), at.call((a + b) * 0.5, 1.0, 0.0) - centre)
+
+
+## The top of a round tower: a parapet standing out on corbels round the
+## deck at `floor_y`, merlons on it, and a slate cone on a low drum set
+## back from the parapet, with a doorway in the drum to the stair.
+func _crown(centre: Vector3, u: Vector3, radius: float, floor_y: float, set_back := 2.4, round := 24) -> void:
+	var st := _tool(_stone)
+	var v := Vector3.UP.cross(u)
+	var at := func(angle: float, rad: float, y: float) -> Vector3:
+		return centre + (u * cos(angle) + v * sin(angle)) * rad + Vector3(0.0, y, 0.0)
 	var count := roundi(TAU * radius / 1.45 / 2.0) * 2
 	var fine := _tool(_fine)
 	for k in count:
@@ -891,34 +877,104 @@ func _tower(bearing: float, radius: float, floor_y: float) -> void:
 		if k % 2 == 0:
 			var wide := 0.9 / radius
 			_ring_piece(st, at, mid - wide, mid + wide, radius + PROUD - PARAPET, radius + PROUD, floor_y + 1.1, floor_y + 2.5)
-	# The roof: a low drum set back from the parapet, and a cone of slate.
 	var slate := _tool(_slate)
-	var drum := radius - 2.4
-	var eaves := radius - 1.5
+	var drum := radius - set_back
+	var eaves := radius - set_back + 0.9
 	var eaves_y := floor_y + 2.5
 	var tip: Vector3 = at.call(0.0, 0.0, eaves_y + radius * 1.1)
-	var round := 24
+	var frame := Transform3D(Basis(u, Vector3.UP, v), centre)
+	var door := func(k: int, s: int) -> Array:
+		return [0.6, 0.6, 0.0, 2.2] if s == 1 and k == 0 else []
+	Towers._ring(_tower_tools(), frame, Vector2.ZERO, round, 0.0, drum - 0.4, drum, [floor_y - 0.001, floor_y, eaves_y], door)
 	for k in round:
 		var a := TAU * k / round
 		var b := TAU * (k + 1) / round
 		var out: Vector3 = at.call((a + b) * 0.5, 1.0, 0.0) - centre
-		_quad(st, at.call(a, drum, floor_y), at.call(b, drum, floor_y), at.call(b, drum, eaves_y), at.call(a, drum, eaves_y), out)
 		_tri(slate, at.call(a, eaves, eaves_y), at.call(b, eaves, eaves_y), tip, out + Vector3.UP)
 		_tri(slate, at.call(0.0, 0.0, eaves_y), at.call(a, eaves, eaves_y), at.call(b, eaves, eaves_y), Vector3.DOWN)
-	# Slits, drawn on: the tower is solid.
-	var dark := _tool(_dark)
-	var levels: Array[float] = [12.6, 18.6, 24.6, 31.0]
-	if floor_y > 42.0:
-		levels.append(38.5)
-	for i in levels.size():
-		for k in range(-2, 3):
-			var angle := (k + (0.5 if i % 2 == 1 else 0.0)) * 0.62
-			if absf(angle) > meets - 0.25:
-				continue
-			var middle: Vector3 = at.call(angle, radius + 0.03, levels[i])
-			var along: Vector3 = (v * cos(angle) - u * sin(angle)) * 0.16
-			var up := Vector3(0.0, 1.1, 0.0)
-			_quad(dark, middle - along - up, middle + along - up, middle + along + up, middle - along + up, middle - centre - Vector3(0.0, levels[i], 0.0))
+
+
+## A round tower on the outer wall at `bearing`, hollow (citadel_towers.gd):
+## below the wall-walk only the part of it that stands proud of the wall
+## (the wall and its galleries run on behind, with a doorway into the tower
+## from each, and from the city through the wall's foot), above it the
+## whole drum, which the wall-walk passes through by two doorways; floors at
+## the street, at each gallery, at the wall-walk and between it and the
+## deck at `floor_y`; a newel stair from the bottom to the top. Then a
+## parapet on corbels round the deck, and a roof.
+func _tower(bearing: float, radius: float, floor_y: float) -> void:
+	_in_sector(bearing)
+	var centre := _p(bearing, TOWER_AT, 0.0)
+	var u := _p(bearing, 1.0, 0.0)
+	var floors: Array = [0.0, FLOORS[0], FLOORS[1], FLOORS[2], WALK]
+	var upper := maxi(1, roundi((floor_y - WALK) / 5.5))
+	for n in range(1, upper + 1):
+		floors.append(lerpf(WALK, floor_y, float(n) / upper))
+	# The wall-walk goes in and out at a slant through the shell: the pieces
+	# of shell that a passage `PASSAGE_HALF` either side of its middle line
+	# crosses are left out up to the passage's height.
+	var walk := R - THICK * 0.5 - TOWER_AT
+	var crossing: Array[float] = []
+	for r: float in [radius - TOWER_SHELL, radius]:
+		for off: float in [walk - PASSAGE_HALF, walk + PASSAGE_HALF]:
+			crossing.append(acos(clampf(off / r, -1.0, 1.0)))
+	var piece := TAU / 24
+	var doors := []
+	for k in 13:
+		var at := k * piece
+		if at + piece * 0.5 > crossing.min() and at - piece * 0.5 < crossing.max():
+			doors.append([at, WALK, radius, PASSAGE_HEIGHT])
+			doors.append([-at, WALK, radius, PASSAGE_HEIGHT])
+	if radius == GATE_TOWER_RADIUS:
+		# The gate's towers open into the barbican's galleries and walk.
+		var inward := -signf(bearing) * PI * 0.5
+		for y: float in [FLOORS[0], FLOORS[1], FLOORS[2], WALK]:
+			doors.append([inward, y, DOOR_HALF, Towers.DOOR_TALL])
+	Towers.build(_tower_tools(), {"centre": centre, "u": u, "radius": radius, "thick": TOWER_SHELL,
+			"foot": -1.0, "floors": floors, "doors": doors, "face": R - TOWER_AT, "clip_to": WALK,
+			"stair": PI / 3.0, "loops_from": 7.0, "window_from": WALK})
+	var face := R - 0.4
+	var meets := acos(clampf((face * face - TOWER_AT * TOWER_AT - radius * radius) / (2.0 * TOWER_AT * radius), -1.0, 1.0))
+	_batter(centre, u, radius, meets)
+	_crown(centre, u, radius, floor_y)
+
+
+## The towers either side of gates 2 to 6: the greybox has them as blocks
+## ("tower_blocks"), 6 m square and 17 m high, standing on the tier inside
+## the wall. Built here square and hollow, a little in from the block so
+## that their inside is clear of the wall: a doorway from the street, a
+## newel stair filling the inside up to a doorway on to the wall-walk, arrow
+## loops, and a deck with merlons on top.
+func _build_inner_towers() -> void:
+	var model: Node3D = map.get("model")
+	var node := model.find_child("tower_blocks", true, false) as MeshInstance3D
+	if node == null:
+		return
+	node.visible = false
+	node.add_to_group("no_collision")
+	for box: Dictionary in map.call("_boxes", node):
+		var foot: Vector3 = box["center"]
+		var top: float = foot.y + float(box["height"])
+		var inward := -Vector3(foot.x, 0.0, foot.z).normalized()
+		_in_sector(rad_to_deg(atan2(-foot.z, foot.x)))
+		var shift := 0.8
+		var centre := Vector3(foot.x, 0.0, foot.z) + inward * shift
+		var half := float(box["half_short"])
+		var walk := foot.y + 10.0
+		Towers.build(_tower_tools(), {"centre": centre, "u": inward, "radius": half, "thick": 1.2, "sides": 4,
+				"foot": foot.y - 0.3, "floors": [foot.y, walk, top], "ground": foot.y,
+				"doors": [[0.0, foot.y, 0.9, 2.6], [PI, walk, 0.9, 2.6]], "face": -(half - 1.2), "clip_to": walk,
+				"stair_to": walk, "stair_exits": [0.0, PI], "loops_from": foot.y + 1.0})
+		# Merlons round the deck.
+		var st := _tool(_stone)
+		var side := Vector3.UP.cross(inward)
+		for k in 4:
+			var out := inward.rotated(Vector3.UP, k * PI * 0.5)
+			var along := out.rotated(Vector3.UP, PI * 0.5)
+			for n in 3:
+				var m := centre + out * (half - 0.25) + along * (n - 1) * 2.0 + Vector3.UP * top
+				_solid(st, [m - along * 0.6 - out * 0.25, m - along * 0.6 + out * 0.25, m + along * 0.6 + out * 0.25, m + along * 0.6 - out * 0.25],
+						[m - along * 0.6 - out * 0.25 + Vector3.UP * 1.4, m - along * 0.6 + out * 0.25 + Vector3.UP * 1.4, m + along * 0.6 + out * 0.25 + Vector3.UP * 1.4, m + along * 0.6 - out * 0.25 + Vector3.UP * 1.4])
 
 
 static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, out: Vector3) -> void:
