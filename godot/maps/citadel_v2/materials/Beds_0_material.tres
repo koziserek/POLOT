@@ -1,0 +1,20 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/field.gdshader" id="1_ee5p2"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="2_un6f2"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ee5p2")
+shader_parameter/noise_tex = ExtResource("2_un6f2")
+shader_parameter/crop = Color(0.1, 0.27, 0.06, 1)
+shader_parameter/soil = null
+shader_parameter/rows = 1.2
+shader_parameter/bare = 0.55
+shader_parameter/plots = null
+shader_parameter/plot_crop = null
+shader_parameter/plot_rows = null
+shader_parameter/plot_bare = null
+shader_parameter/fancy = null
+shader_parameter/ground_mean = null
+shader_parameter/ground_size = null

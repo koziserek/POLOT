@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/water.gdshader" id="1_urdeh"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/ripples_2.tres" id="2_pnvvx"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_urdeh")
+shader_parameter/ripples = ExtResource("2_pnvvx")
+shader_parameter/shallow = Color(0.1, 0.24, 0.24, 1)
+shader_parameter/deep = null
+shader_parameter/shoreline = false
+shader_parameter/flow = Vector2(0.9, 0)

@@ -434,6 +434,16 @@ wants tangents its mesh has not got. Harmless; not silenced.
 - Tracks and spawn points are laid out for multirotors. A plane wants open
   ground: the flat map, or the catapult.
 - The citadel's cherry trees are costly to draw.
+- Citadel v2 (`citadel_v2.tscn`, the city baked into a fixed scene) has
+  none of the bought kits' houses, towers or props, and no grass or flowers
+  scattered round the camera. Its stored tracks have no shipped racing line
+  yet (worked out live the first time), and the citadel's own shipped lines
+  were not worked out again after the barbican was shortened to 50 m: tracks
+  whose gates moved with it are worked out live too. Rebaking v2 from the
+  scripts (`tools/bake_citadel_v2.gd`) throws away changes made to it by
+  hand.
+- The kit towers on the ring walls of tiers 2 to 7 are still solid; the
+  towers of the outer wall, the barbican and gates 2 to 6 are hollow.
 - With the bought kits the citadel is heavy: 20 to 45 million triangles a
   frame. `citadel_simple` is the same city without them (2 to 3.5 million).
   It was measured on the RTX 5090 only, never run on a weak card, and it has

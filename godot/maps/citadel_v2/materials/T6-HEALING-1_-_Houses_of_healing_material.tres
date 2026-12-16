@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "healing"
+albedo_color = Color(0.80924034, 0.9063318, 0.83162427, 1)
+roughness = 0.9

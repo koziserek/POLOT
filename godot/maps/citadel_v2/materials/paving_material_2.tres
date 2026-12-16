@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "paving"
+albedo_color = Color(0.8762218, 0.87003416, 0.8425251, 1)
+roughness = 0.9

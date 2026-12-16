@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "citadel"
+albedo_color = Color(0.9860808, 0.9860808, 0.9772474, 1)
+roughness = 0.9

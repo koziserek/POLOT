@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/veg_leaf.gdshader" id="1_ryw5r"]
+[ext_resource type="Texture2D" path="res://maps/vegetation/leaves.png" id="2_y71hg"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ryw5r")
+shader_parameter/eye = null
+shader_parameter/fade_in = Vector2(85, 110)
+shader_parameter/fade_out = Vector2(390, 480)
+shader_parameter/shadow_in = Vector2(-2, -1)
+shader_parameter/shadow_out = Vector2(390, 480)
+shader_parameter/leaves = ExtResource("2_y71hg")
+shader_parameter/bark_tile = null
+shader_parameter/wind = null
+shader_parameter/wind_to = null

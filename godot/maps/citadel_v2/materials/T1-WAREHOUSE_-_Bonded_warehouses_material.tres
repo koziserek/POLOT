@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "storage"
+albedo_color = Color(0.7667646, 0.6796897, 0.5263194, 1)
+roughness = 0.9

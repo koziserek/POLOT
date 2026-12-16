@@ -302,6 +302,7 @@ start from, on the number keys.
 | `maps/citadel_race.tscn` | The same city with a 12-gate race lap through it. |
 | `maps/citadel_fancy.tscn` | The same city under a photographed sky, with photographed stone, plaster, roof tiles, rock and grass laid over it. |
 | `maps/citadel_simple.tscn` | The same city for a weaker graphics card: plain houses and trees drawn by the map's own scripts, lighter shadows. About a tenth of the triangles and draw calls. Needs none of the bought kits. |
+| `maps/citadel_v2.tscn` | Citadel v2: the same city as a fixed scene, built once and saved, to be changed by hand in the Godot editor, with its race tracks stored in it. See below. |
 | `maps/flat.tscn` | Level checkered ground, a slalom and a few towers. For tuning. |
 
 The sim opens on a start screen (`godot/menu.gd`) to pick the map, the time
@@ -518,6 +519,50 @@ from a photographed one (`maps/shaders/surface.gdshaderinc`). The pictures
 are in `maps/citadel/fancy/`, about 100 MB, all from
 [Poly Haven](https://polyhaven.com) under CC0. Their `.import` files are kept
 in the repository because the compression and mipmap settings in them matter.
+
+### Citadel v2
+
+`maps/citadel_v2.tscn` is the citadel as a fixed scene: the city that
+`citadel.tscn`'s scripts build, built once without the bought kits and
+saved, so that it can be changed by hand in the Godot editor and the change
+stays. Nothing is generated when it loads (it loads in half a second instead
+of eight). The parts with hundreds of nodes (the outer wall, trees, street
+clutter, the small things on the houses, the works) are scenes of their own
+in `maps/citadel_v2/areas/`, instanced in it: open one to change it, or
+use "Editable Children" on it. The rest has its meshes as files in
+`maps/citadel_v2/` (greybox blocks by tier under `model/`, houses under
+`dressing/`) and its materials in `maps/citadel_v2/materials/`. About
+38 MB in all.
+
+Its race tracks are stored in it under `Courses`: the map's own lap
+(`classic`) and each of the ten tracks of `maps/tracks.gd` in each gate
+size (`first_laps_training` and so on), one Marker3D per gate in lap order,
+standing at the gate's foot and turned the way it is flown, with the
+metadata `lift` (how high the opening's foot is over it) and `dive`.
+`tracks.gd` uses a stored track as it stands instead of laying it out
+again, so moving a building never moves a gate; moving a marker moves its
+gate. Gate style does not change where gates go, nor does the craft, so one
+layout serves both styles and every drone. After changing the city, check
+that no gate has something in it:
+
+```sh
+godot --headless --path godot -s tools/check_citadel_v2_courses.gd
+```
+
+It lays out every stored track, looks at each gate's opening and the way in
+and out of it, lists the gates that are not clear and exits with their
+number. To build v2 again from the scripts (this replaces it, and every
+change made to it by hand):
+
+```sh
+godot --headless --path godot -s tools/bake_citadel_v2.gd
+```
+
+What v2 does not have: the bought kits' houses, towers and props (it looks
+like `citadel_simple`, with the full map's shadows), and the grass and
+flowers that the other citadels scatter round the camera as it moves.
+`maps/citadel_v2.gd` does what is left at run time: the lap, the house
+lamps at dusk, and telling the tree shaders where the camera is.
 
 `maps/citadel_simple.tscn` is the same map with `simple` switched on, for a
 graphics card that cannot keep up with the other two. With the bought kits
@@ -1875,6 +1920,7 @@ cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocaptu
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 godot --headless --path godot -s tests/flight_director_test.gd  # the flight director's guidance
 godot --headless --path godot -s tests/racing_lines_test.gd     # the shipped racing lines are from this planner
+godot --headless --path godot -s tools/check_citadel_v2_courses.gd   # Citadel v2's stored gates are clear of the city
 ```
 
 ## Licence

@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "gardens"
+albedo_color = Color(0.6092177, 0.7667646, 0.5820884, 1)
+roughness = 0.9

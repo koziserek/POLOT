@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "shop"
+albedo_color = Color(0.9351761, 0.83162427, 0.63487804, 1)
+roughness = 0.9

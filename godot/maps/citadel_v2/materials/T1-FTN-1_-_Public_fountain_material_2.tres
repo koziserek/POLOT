@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "water"
+albedo_color = Color(0.48452926, 0.73664695, 0.8964431, 1)
+roughness = 0.9

@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "farms"
+albedo_color = Color(0.83162427, 0.7860138, 0.6938041, 1)
+roughness = 0.9

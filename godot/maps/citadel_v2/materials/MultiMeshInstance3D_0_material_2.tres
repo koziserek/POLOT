@@ -1,0 +1,12 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/veg_cover.gdshader" id="1_e23wb"]
+[ext_resource type="Texture2D" path="res://maps/vegetation/cover.png" id="2_jhlhm"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_e23wb")
+shader_parameter/cover = ExtResource("2_jhlhm")
+shader_parameter/eye = null
+shader_parameter/wind = null
+shader_parameter/wind_to = null

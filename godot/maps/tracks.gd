@@ -162,6 +162,11 @@ static func build(map: Node3D, drone: Node, variant: int, size_id: String, style
 	var size: Vector2 = GATE_SIZES.get(size_id, GATE_SIZES["training"])[1]
 	var virtual := style_id == "virtual"
 	var wanted: int = int(spec["gates"]) + 1
+	# A map can carry its tracks laid out already (citadel_v2): then they
+	# are used as they stand, gate by gate, and nothing is searched.
+	var stored := map.get_node_or_null(stored_name(String(spec["id"]), size_id)) as Node3D
+	if stored != null:
+		return _from_stored(map, stored, size, virtual)
 
 	# Look for the best place and direction for the lap: from the variant's
 	# own spawn point first, straight ahead of it first, and from other
@@ -219,16 +224,67 @@ static func build(map: Node3D, drone: Node, variant: int, size_id: String, style
 		piece.global_position = Vector3(gate["at"].x, gate["ground"], gate["at"].z)
 		piece.rotation.y = atan2(heading.x, heading.z)
 		var lift: float = gate["at"].y - size.y * 0.5 - gate["ground"]
-		var color := Kit.lap_color(float(i) / count)
-		if i == 0:
-			_start_gate(piece, virtual, maxf(size.x * 1.5, 4.5), maxf(size.y * 1.2, 3.0))
-		elif gate.get("dive", false):
-			number += 1
-			_dive_gate(piece, color, number, size, lift + size.y * 0.5, virtual)
-		else:
-			number += 1
-			_gate(piece, color, lift, number, size, virtual)
+		number = _dress_gate(piece, i, count, number, lift, gate.get("dive", false), size, virtual)
 	course.set_meta("track_spawn", best_spawn)
+	course.set_meta("track_length", length)
+	course.set_meta("track_gates", number)
+	return course
+
+
+## Gate `i` of `count`, standing at `piece`: the start, a gate to dive
+## through, or a gate with its opening `lift` m off the ground. Returns the
+## number of the last numbered gate.
+static func _dress_gate(piece: Node3D, i: int, count: int, number: int, lift: float, dive: bool, size: Vector2, virtual: bool) -> int:
+	# Kept on the piece, so that a course can be stored as it was laid out.
+	piece.set_meta("track_lift", lift)
+	piece.set_meta("track_dive", dive)
+	var color := Kit.lap_color(float(i) / count)
+	if i == 0:
+		_start_gate(piece, virtual, maxf(size.x * 1.5, 4.5), maxf(size.y * 1.2, 3.0))
+	elif dive:
+		number += 1
+		_dive_gate(piece, color, number, size, lift + size.y * 0.5, virtual)
+	else:
+		number += 1
+		_gate(piece, color, lift, number, size, virtual)
+	return number
+
+
+## Where a map keeps a track laid out ahead of time: the node under it named
+## for the variant and gate size, under "Courses".
+static func stored_name(variant_id: String, size_id: String) -> String:
+	return "Courses/%s_%s" % [variant_id, size_id]
+
+
+## A track from a stored layout: one Marker3D per gate in lap order (the
+## first is the start), standing where the gate's foot is and turned the way
+## it is flown, with the metadata `lift` (opening's foot above the marker, m)
+## and `dive`; the layout's own metadata `track_spawn`. Move a marker in the
+## editor and the gate moves with it.
+static func _from_stored(map: Node3D, stored: Node3D, size: Vector2, virtual: bool) -> Node3D:
+	var markers: Array[Node3D] = []
+	for child in stored.get_children():
+		if child is Node3D:
+			markers.append(child as Node3D)
+	if markers.size() < 2:
+		return null
+	var course := Node3D.new()
+	course.name = "Course"
+	map.add_child(course)
+	var count := markers.size()
+	var number := 0
+	var length := 0.0
+	for i in count:
+		var marker := markers[i]
+		var next := markers[(i + 1) % count]
+		var lift: float = marker.get_meta("lift", 0.0)
+		var up := Vector3(0.0, lift + size.y * 0.5, 0.0)
+		length += (marker.global_position + up).distance_to(next.global_position + Vector3(0.0, float(next.get_meta("lift", 0.0)) + size.y * 0.5, 0.0))
+		var piece := Node3D.new()
+		course.add_child(piece)
+		piece.global_transform = marker.global_transform
+		number = _dress_gate(piece, i, count, number, lift, marker.get_meta("dive", false), size, virtual)
+	course.set_meta("track_spawn", stored.get_meta("track_spawn", 0))
 	course.set_meta("track_length", length)
 	course.set_meta("track_gates", number)
 	return course

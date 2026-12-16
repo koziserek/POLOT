@@ -1,0 +1,107 @@
+extends Node3D
+## Citadel v2: the citadel as a fixed scene.
+##
+## `citadel_v2.tscn` is the city that `citadel.gd` and the `citadel_*.gd`
+## scripts build when `citadel.tscn` loads, built once and saved
+## (`tools/bake_citadel_v2.gd`): every wall, house, tree and prop is a node
+## of the scene, and the meshes are files in `maps/citadel_v2/`. Nothing is
+## generated when it loads, so what is changed in the Godot editor (a house
+## moved, a wall taken out) stays changed.
+##
+## Its race tracks are stored in it too, under "Courses": the map's own lap
+## ("classic") and each of the ten tracks of `tracks.gd` in each gate size,
+## one Marker3D per gate. `tracks.gd` uses them as they stand instead of
+## laying the track out again, so moving a building never moves a gate;
+## moving a gate's marker moves the gate. `tools/check_citadel_v2_courses.gd`
+## reports any gate that something now stands in.
+##
+## The bought kits are not in it (their licence keeps them out of the
+## repository): it is the city as drawn by this project's own scripts, the
+## look of `citadel_simple` with the full map's shadows.
+##
+## What this script still does at run time: the lap when `race_course` is
+## on, the house lamps at dusk, and telling the tree shaders where the
+## camera is (they pick each tree's detail by its distance).
+
+const Kit := preload("res://maps/course_kit.gd")
+
+## Add the race lap (start arch and gates), from "Courses/classic".
+@export var race_course := false
+
+var _lamp_mats: Array[ShaderMaterial] = []
+var _eye_mats: Array[ShaderMaterial] = []
+var _sun: DirectionalLight3D
+var _lamp := -1.0
+
+
+func _ready() -> void:
+	set_meta("view_distance", 60000.0)
+	if race_course:
+		_build_course()
+	var seen := {}
+	for node in find_children("*", "GeometryInstance3D", true, false):
+		var mats: Array = [(node as GeometryInstance3D).material_override]
+		if node is MultiMeshInstance3D and (node as MultiMeshInstance3D).multimesh and (node as MultiMeshInstance3D).multimesh.mesh:
+			var mesh: Mesh = (node as MultiMeshInstance3D).multimesh.mesh
+			for s in mesh.get_surface_count():
+				mats.append(mesh.surface_get_material(s))
+		elif node is MeshInstance3D and (node as MeshInstance3D).mesh:
+			var mesh: Mesh = (node as MeshInstance3D).mesh
+			for s in mesh.get_surface_count():
+				mats.append(mesh.surface_get_material(s))
+		for mat in mats:
+			if mat is ShaderMaterial and not seen.has(mat):
+				seen[mat] = true
+				var names := {}
+				for uniform: Dictionary in (mat as ShaderMaterial).shader.get_shader_uniform_list(true):
+					names[uniform["name"]] = true
+				if names.has("lamp"):
+					_lamp_mats.append(mat)
+				if names.has("eye"):
+					_eye_mats.append(mat)
+
+
+func _process(_delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera:
+		for mat in _eye_mats:
+			mat.set_shader_parameter("eye", camera.global_position)
+	# Lamps come on as the sun goes down (as citadel_clutter.gd does).
+	if _sun == null:
+		_sun = find_child("Sun", true, false) as DirectionalLight3D
+		if _sun == null:
+			return
+	var lamp := 1.0 - smoothstep(3.0, 14.0, rad_to_deg(asin(clampf(_sun.global_basis.z.y, -1.0, 1.0))))
+	if is_equal_approx(lamp, _lamp):
+		return
+	_lamp = lamp
+	for mat in _lamp_mats:
+		mat.set_shader_parameter("lamp", lamp)
+
+
+## The lap of citadel.gd's `course_layout`, from its stored markers: each
+## has the metadata `kind` (arch, gate or high).
+func _build_course() -> void:
+	var stored := get_node_or_null("Courses/classic")
+	if stored == null:
+		return
+	var markers := stored.get_children()
+	var course := Node3D.new()
+	course.name = "Course"
+	add_child(course)
+	var number := 0
+	for i in markers.size():
+		var marker := markers[i] as Node3D
+		var piece := Node3D.new()
+		course.add_child(piece)
+		piece.transform = marker.transform
+		var color := Kit.lap_color(float(i) / markers.size())
+		match String(marker.get_meta("kind", "gate")):
+			"arch":
+				Kit.arch(piece, 7.0, 4.5)
+			"gate":
+				number += 1
+				Kit.gate(piece, color, 0.0, number, 5.0, 4.0)
+			"high":
+				number += 1
+				Kit.gate(piece, color, 4.0, number, 5.0, 4.0)

@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/mountain.gdshader" id="1_f0t6x"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="2_e7qjv"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_f0t6x")
+shader_parameter/noise_tex = ExtResource("2_e7qjv")
+shader_parameter/snow_line = 1500.0
+shader_parameter/plain = null
+shader_parameter/fancy = null
+shader_parameter/rock_mean = null
+shader_parameter/rock_size = null

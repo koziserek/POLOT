@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/veg_far.gdshader" id="1_yuc0w"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_yuc0w")
+shader_parameter/eye = null
+shader_parameter/fade_in = Vector2(150, 195)
+shader_parameter/fade_out = Vector2(5600, 7000)
+shader_parameter/shadow_in = Vector2(150, 195)
+shader_parameter/shadow_out = Vector2(5600, 7000)
+shader_parameter/by_vertex = true

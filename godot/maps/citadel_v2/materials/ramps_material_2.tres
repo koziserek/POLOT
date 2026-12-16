@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "ramps"
+albedo_color = Color(0.8532437, 0.8205324, 0.749388, 1)
+roughness = 0.9

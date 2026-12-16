@@ -1,0 +1,27 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/stone.gdshader" id="1_ftf8w"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="2_dy4kk"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ftf8w")
+shader_parameter/noise_tex = ExtResource("2_dy4kk")
+shader_parameter/stone = Color(0.92, 0.91, 0.88, 1)
+shader_parameter/top = Color(0.6, 0.56, 0.48, 1)
+shader_parameter/block = Vector2(0.64000005, 0.32000002)
+shader_parameter/slab = 0.36000000000000004
+shader_parameter/rock = 0.0
+shader_parameter/foot = -1000.0
+shader_parameter/storey = 35.56
+shader_parameter/arcade = 0.0
+shader_parameter/capped = 0.0
+shader_parameter/band_every = 0.0
+shader_parameter/fancy = null
+shader_parameter/side_mean = null
+shader_parameter/side_size = null
+shader_parameter/top_mean = null
+shader_parameter/top_size = null
+shader_parameter/uneven = null
+shader_parameter/rock_mean = null
+shader_parameter/rock_size = null

@@ -1,0 +1,21 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/wall.gdshader" id="1_meyog"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="2_lk4f1"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_meyog")
+shader_parameter/noise_tex = ExtResource("2_lk4f1")
+shader_parameter/stone = Color(0.78, 0.7, 0.58, 1)
+shader_parameter/shopfront = 0.0
+shader_parameter/shutters = 1.0
+shader_parameter/storey = null
+shader_parameter/bay = null
+shader_parameter/window = null
+shader_parameter/arched = null
+shader_parameter/lit = null
+shader_parameter/lamp = 0.0
+shader_parameter/fancy = null
+shader_parameter/face_mean = null
+shader_parameter/face_size = null

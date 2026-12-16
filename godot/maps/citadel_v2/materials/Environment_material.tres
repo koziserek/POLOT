@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/sky.gdshader" id="1_4g1qx"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/cloud_noise_3.tres" id="2_vsas3"]
+
+[resource]
+shader = ExtResource("1_4g1qx")
+shader_parameter/cloud_noise = ExtResource("2_vsas3")
+shader_parameter/zenith = Color(0.1, 0.27, 0.62, 1)
+shader_parameter/horizon = Color(0.8, 0.72, 0.62, 1)
+shader_parameter/sun_glow = Color(1, 0.66, 0.36, 1)
+shader_parameter/ground = Color(0.36, 0.38, 0.33, 1)
+shader_parameter/cover = 0.58

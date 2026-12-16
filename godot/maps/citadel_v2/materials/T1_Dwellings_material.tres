@@ -1,0 +1,6 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "dwelling"
+albedo_color = Color(0.9408054, 0.9313982, 0.90041584, 1)
+roughness = 0.9

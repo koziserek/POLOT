@@ -1,0 +1,21 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://maps/shaders/wall.gdshader" id="1_714pc"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="2_ifgpe"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_714pc")
+shader_parameter/noise_tex = ExtResource("2_ifgpe")
+shader_parameter/stone = Color(0.93, 0.93, 0.91, 1)
+shader_parameter/shopfront = 0.0
+shader_parameter/shutters = 0.0
+shader_parameter/storey = 7.0
+shader_parameter/bay = 4.6
+shader_parameter/window = Vector3(0.7, 1.8, 5.6)
+shader_parameter/arched = 1.0
+shader_parameter/lit = null
+shader_parameter/lamp = 0.0
+shader_parameter/fancy = null
+shader_parameter/face_mean = null
+shader_parameter/face_size = null
