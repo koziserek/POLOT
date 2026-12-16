@@ -8,7 +8,8 @@ use glam::{Quat, Vec3};
 use parry3d::bounding_volume::Aabb;
 use parry3d::math::Pose;
 use parry3d::query::{self, Ray, RayCast, ShapeCastOptions};
-use parry3d::shape::{Ball, Cuboid, HalfSpace, Shape, TriMesh};
+use parry3d::shape::{Ball, Cuboid, HalfSpace, HeightField, HeightFieldCellStatus, Shape, TriMesh};
+use parry3d::utils::Array2;
 
 /// Where a sphere touches the world.
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +141,52 @@ impl World {
             }
             None => false,
         }
+    }
+
+    /// A height map: `heights` holds `rows` rows of `cols` heights each, row
+    /// after row, the first sample at `origin` (whose own height is ignored:
+    /// the samples are world heights), columns running along +x and rows
+    /// along +z, `spacing` metres apart. A NaN height makes a hole: every
+    /// cell touching it is left out. Each cell is split along the diagonal
+    /// Terrain3D draws it with (alternating, by the parity of the cell's
+    /// place on the world grid of `spacing`).
+    /// False if there are fewer than 2 x 2 samples, they do not match the
+    /// counts, or every one is a hole.
+    pub fn add_heightfield(&mut self, heights: &[f32], cols: usize, rows: usize, spacing: f32, origin: Vec3) -> bool {
+        if cols < 2 || rows < 2 || heights.len() != cols * rows || !(spacing > 0.0) {
+            return false;
+        }
+        let Some(low) = heights.iter().copied().filter(|h| h.is_finite()).reduce(f32::min) else {
+            return false;
+        };
+        // parry wants it column-major, rows along z (i) and columns along x (j).
+        let mut data = vec![0.0; cols * rows];
+        for i in 0..rows {
+            for j in 0..cols {
+                let h = heights[i * cols + j];
+                data[i + j * rows] = if h.is_finite() { h } else { low };
+            }
+        }
+        let size = Vec3::new((cols - 1) as f32 * spacing, 1.0, (rows - 1) as f32 * spacing);
+        let mut field = HeightField::new(Array2::new(rows, cols, data), size);
+        let hole = |i: usize, j: usize| !heights[i * cols + j].is_finite();
+        let (gx, gz) = ((origin.x / spacing).round() as i64, (origin.z / spacing).round() as i64);
+        let statuses = field.cells_statuses_mut();
+        for i in 0..rows - 1 {
+            for j in 0..cols - 1 {
+                let mut status = HeightFieldCellStatus::default();
+                if (gx + j as i64 + gz + i as i64).rem_euclid(2) == 0 {
+                    status |= HeightFieldCellStatus::ZIGZAG_SUBDIVISION;
+                }
+                if hole(i, j) || hole(i + 1, j) || hole(i, j + 1) || hole(i + 1, j + 1) {
+                    status |= HeightFieldCellStatus::CELL_REMOVED;
+                }
+                statuses[(i, j)] = status;
+            }
+        }
+        let center = origin + Vec3::new(size.x * 0.5, 0.0, size.z * 0.5);
+        self.add_bounded(Arc::new(field), Pose::from_translation(Vec3::new(center.x, 0.0, center.z)));
+        true
     }
 
     fn add_bounded(&mut self, shape: Arc<dyn Shape>, pose: Pose) {
@@ -315,6 +362,38 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_height_map_is_ground_where_its_samples_say() {
+        // 5 x 4 samples 2 m apart from (10, _, -4): a slope rising 1 m per
+        // column, with a hole at column 3, row 2.
+        let (cols, rows) = (5, 4);
+        let mut heights: Vec<f32> = (0..rows * cols).map(|k| 3.0 + (k % cols) as f32).collect();
+        heights[2 * cols + 3] = f32::NAN;
+        let mut w = World::default();
+        assert!(w.add_heightfield(&heights, cols, rows, 2.0, Vec3::new(10.0, 0.0, -4.0)));
+        // Over column 1, row 1 (x 12, z -2): height 4.
+        let d = w.clearance_below(Vec3::new(12.0, 10.0, -2.0), 20.0).unwrap();
+        assert!((d - 6.0).abs() < 1e-4, "{d}");
+        // Halfway between columns 0 and 1: 3.5 m, whichever the diagonal.
+        let d = w.clearance_below(Vec3::new(11.0, 10.0, -3.0), 20.0).unwrap();
+        assert!((d - 6.5).abs() < 1e-4, "{d}");
+        // Outside it, and in the hole: nothing.
+        assert!(w.clearance_below(Vec3::new(9.0, 10.0, 0.0), 20.0).is_none());
+        assert!(w.clearance_below(Vec3::new(17.0, 10.0, 1.0), 20.0).is_none());
+        // A ball resting on it at x 14 (height 5) touches, pushed up.
+        let mut hits = Vec::new();
+        w.sphere_hits(Vec3::new(14.0, 5.2, -2.0), 0.3, &mut hits);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].normal.y > 0.8 && (hits[0].depth - 0.1 * hits[0].normal.y).abs() < 0.05, "{:?}", hits[0]);
+        // Sweeps and rays see it too (what the racing line and gate checks use).
+        assert!(w.sweep_blocked(Vec3::new(12.0, 10.0, -2.0), Vec3::new(12.0, 3.0, -2.0), 0.3));
+        assert!(!w.sweep_blocked(Vec3::new(12.0, 10.0, -2.0), Vec3::new(12.0, 5.0, -2.0), 0.3));
+        assert!(w.ray_blocked(Vec3::new(0.0, 4.0, -2.0), Vec3::X, 30.0));
+        // Bad input.
+        assert!(!w.add_heightfield(&heights, cols, rows + 1, 2.0, Vec3::ZERO));
+        assert!(!w.add_heightfield(&[f32::NAN; 4], 2, 2, 1.0, Vec3::ZERO));
+    }
 
     #[test]
     fn a_swept_ball_touches_a_mesh_on_the_way() {

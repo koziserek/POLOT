@@ -379,6 +379,20 @@ impl Drone {
             .is_some_and(|w| w.add_triangles(vertices))
     }
 
+    /// A height map (a Terrain3D region, say): `rows` rows of `cols` world
+    /// heights, row after row, columns along +x and rows along +z,
+    /// `spacing` m apart, the first sample at `origin`'s x and z. NaN makes
+    /// a hole. See `polot_core::World::add_heightfield`.
+    #[func]
+    fn add_heightfield_collider(&mut self, heights: PackedFloat32Array, cols: i64, rows: i64, spacing: f32, origin: Vector3) -> bool {
+        let (Ok(cols), Ok(rows)) = (usize::try_from(cols), usize::try_from(rows)) else {
+            return false;
+        };
+        self.building.as_mut().is_some_and(|w| {
+            w.add_heightfield(heights.as_slice(), cols, rows, spacing, Vec3::new(origin.x, origin.y, origin.z))
+        })
+    }
+
     /// What an optical flow camera makes of the surfaces added from now on,
     /// 0..1: 1 textured (the default), 0.2 plain (a painted floor, a smooth
     /// wall). See `polot_core::OpticalFlow`.
