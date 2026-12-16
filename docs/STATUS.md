@@ -1,7 +1,9 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-16, for release
-0.4.1: the flight director on the glass cockpit (F8), on top of 0.4's
+0.4.2: the video link on the flight displays, its range presets, and F6 / F7
+to switch the link's and the GPS's realism in flight; on top of 0.4.1's
+flight director on the glass cockpit (F8) and 0.4's
 helicopter (flown by the built-in controller, ArduPilot, PX4 and
 Rotorflight) and optical flow, on top of 0.3's autonomy work (the PX4
 autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
