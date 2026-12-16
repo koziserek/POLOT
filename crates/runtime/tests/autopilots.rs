@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
 use polot_core::{Airframe, DroneParams, FcStatus, FlightController, FlightMode, Sim, MAX_ROTORS};
-use polot_runtime::{ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Setup, Px4Sitl, Runtime, Snapshot};
+use polot_runtime::{
+    ArduPilotConfig, ArduPilotSitl, InputHub, Px4Config, Px4Setup, Px4Sitl, RotorflightConfig, RotorflightSitl, Runtime,
+    Snapshot,
+};
 
 /// The firmwares use fixed ports: one at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -78,6 +81,8 @@ enum Firmware {
     ArduPilot,
     /// The stick is the motors' signal.
     Px4,
+    /// Helicopters only (`scripts/build-rotorflight.sh`).
+    Rotorflight,
 }
 
 impl Firmware {
@@ -102,6 +107,14 @@ impl Firmware {
                 })
                 .expect("launch PX4"),
             ),
+            Firmware::Rotorflight => Box::new(
+                RotorflightSitl::launch(&RotorflightConfig {
+                    binary: third_party().join("rotorflight/build/rotorflight_SITL.elf"),
+                    workdir: dir.0.clone(),
+                    params: params.clone(),
+                })
+                .expect("launch Rotorflight"),
+            ),
         }
     }
 
@@ -115,7 +128,7 @@ impl Firmware {
         match self {
             Firmware::ArduPilot => (0.5 * level).min(1.0),
             // Thrust goes roughly with the square of the signal.
-            Firmware::Px4 => (params.hover_signal() * level.sqrt()).min(1.0),
+            Firmware::Px4 | Firmware::Rotorflight => (params.hover_signal() * level.sqrt()).min(1.0),
         }
     }
 }
@@ -206,6 +219,11 @@ fn fly(firmware: Firmware, airframe: Airframe) {
     let s = rt.snapshot();
     println!("loop: {:?}", s.stats);
     assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
+    if firmware == Firmware::Rotorflight {
+        // In lockstep every step should be answered in full.
+        let link = s.stats.fc_link.expect("link stats");
+        assert!(link.missed * 100 < link.steps, "firmware misses steps: {link:?}");
+    }
 
     hub.set_arm_switch(false);
     wait_for("motors stop", Duration::from_secs(3), &rt, |s| s.motor_commands == [0.0; MAX_ROTORS]);
@@ -243,6 +261,123 @@ flies! {
     px4_flies_the_hexa: Px4, Hexa;
     px4_flies_the_x8: Px4, X8;
     px4_flies_the_x12: Px4, X12;
+}
+
+/// The helicopter on Rotorflight: its governor spools the rotor up, then
+/// the take-off, the sticks and the hover as for the others.
+#[test]
+#[ignore = "needs scripts/build-rotorflight.sh"]
+fn rotorflight_flies_the_heli() {
+    fly(Firmware::Rotorflight, Airframe::Heli);
+}
+
+/// The helicopter on Rotorflight, measured: the firmware's own word on
+/// arming, how long its governor takes to bring the rotor up (in sim time:
+/// the firmware runs in lockstep), how well it holds the headspeed, and a
+/// hover in angle mode at the hover collective.
+#[test]
+#[ignore = "needs scripts/build-rotorflight.sh"]
+fn rotorflight_spools_up_and_hovers_the_heli() {
+    let _one = exclusive();
+    let params = Airframe::Heli.params();
+    let h = params.heli.unwrap();
+    let dir = Workdir::new("heli-rf-hover");
+    let fc = Firmware::Rotorflight.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    rt.set_mode(FlightMode::Angle);
+    let rpm = |s: &Snapshot| s.state.rotor_speed[0] * 60.0 / std::f32::consts::TAU;
+    let s = wait_for_status("firmware ready to arm", Duration::from_secs(30), &rt, |s| s.message.is_empty() && s.armed == Some(false));
+    println!("  {s:?}");
+
+    let start = Instant::now();
+    loop {
+        hub.set_arm_switch(true);
+        if rt.fc_status().armed == Some(true) || start.elapsed() > Duration::from_secs(5) {
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    let s = wait_for_status("firmware armed", Duration::from_secs(5), &rt, |s| s.armed == Some(true));
+    // Rotorflight levels only once it reckons itself airborne.
+    assert_eq!(s.mode, "ACRO");
+    let armed_at = rt.snapshot().sim_time;
+    // (The sim arms only with the stick low.) The collective at zero while
+    // it spools up.
+    hub.set_sticks(0.5, 0.0, 0.0, 0.0);
+    let s = wait_for("rotor at 97 % of the headspeed", Duration::from_secs(20), &rt, |s| {
+        s.state.rotor_speed[0] > 0.97 * h.headspeed
+    });
+    let spool = s.sim_time - armed_at;
+    println!("spool-up: {spool:.1} s of sim time from armed to 97 %");
+    assert!((2.0..10.0).contains(&spool), "spool-up took {spool:.1} s");
+    // Overshoot, then the hold on the ground.
+    let mut highest = 0.0f32;
+    let until = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < until {
+        highest = highest.max(rpm(&rt.snapshot()));
+        sleep(Duration::from_millis(5));
+    }
+    let ground = rpm(&rt.snapshot());
+    println!("headspeed on the ground {ground:.0} rpm (highest {highest:.0}), ESC signal {:.3}", rt.snapshot().motor_commands[0]);
+    assert!((ground - 1800.0).abs() < 30.0, "{ground} rpm");
+
+    // Take off and hover at the hover collective.
+    hub.set_sticks(params.hover_throttle() + 0.08, 0.0, 0.0, 0.0);
+    wait_for("climb to 4 m", Duration::from_secs(10), &rt, |s| s.state.position.y > 4.0);
+    hub.set_sticks(params.hover_throttle(), 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(4));
+    let a = rt.snapshot();
+    sleep(Duration::from_secs(4));
+    let b = rt.snapshot();
+    let up = b.state.rotation * Vec3::Y;
+    let drift = (b.state.position - a.state.position).with_y(0.0).length() / 4.0;
+    let w = mean_rates(&rt);
+    println!(
+        "hover: climb {:.2} m/s, drifting {drift:.2} m/s, {:.0} rpm, up {up}, rates {w}, collective {:.1} deg, tail servo {:.3}, {:?}",
+        b.state.velocity.y,
+        rpm(&b),
+        b.state.heli.collective.to_degrees(),
+        b.surface_commands[polot_core::TAIL_SERVO],
+        b.stats
+    );
+    assert!(b.state.velocity.y.abs() < 0.5, "climbing {}", b.state.velocity.y);
+    assert!(w.length() < 0.1, "turning {w}");
+    assert!(up.y > 0.98, "not level: {up}");
+    assert!((rpm(&b) - 1800.0).abs() < 40.0, "{} rpm", rpm(&b));
+    assert_eq!(rt.fc_status().mode, "ANGLE");
+
+    // In angle mode a stick held out banks it and holds the bank.
+    for (roll, pitch, what) in [(0.4, 0.0, "right"), (0.0, 0.4, "forward")] {
+        hub.set_sticks(params.hover_throttle() + 0.02, roll, pitch, 0.0);
+        sleep(Duration::from_millis(1500));
+        let up = rt.snapshot().state.rotation * Vec3::Y;
+        let w = mean_rates(&rt);
+        println!("angle mode, stick {what}: up {up}, rates {w}");
+        let tilt = if roll > 0.0 { up.x } else { -up.z };
+        assert!(tilt > 0.15 && w.length() < 0.3, "{what}: up {up}, rates {w}");
+        hub.set_sticks(params.hover_throttle(), 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(1500));
+        let up = rt.snapshot().state.rotation * Vec3::Y;
+        assert!(up.y > 0.98, "not level again: {up}");
+    }
+
+    // The configurator's port answers while it flies: MSP_API_VERSION.
+    {
+        use std::io::{Read, Write};
+        let mut tcp = std::net::TcpStream::connect("127.0.0.1:5761").expect("configurator port");
+        tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        tcp.write_all(&[b'$', b'M', b'<', 0, 1, 1]).unwrap();
+        let mut reply = [0u8; 9];
+        tcp.read_exact(&mut reply).expect("MSP reply on 5761");
+        assert_eq!(&reply[..5], b"$M>\x03\x01");
+        println!("configurator port: MSP API {}.{}", reply[6], reply[7]);
+    }
+
+    hub.set_arm_switch(false);
+    wait_for_status("firmware disarmed", Duration::from_secs(3), &rt, |s| s.armed == Some(false));
+    wait_for("motor stops", Duration::from_secs(1), &rt, |s| s.motor_commands[0] == 0.0);
 }
 
 /// The helicopter on ArduCopter: arm, the rotor spun up through the motor

@@ -12,8 +12,8 @@ use polot_core::{
 use polot_core::{Gps, GpsMode};
 use polot_runtime::{
     spawn_device_reader, stick_device_names, ArmControl, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
-    BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Setup, Px4Sitl, Runtime,
-    Snapshot,
+    BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Setup, Px4Sitl, RotorflightConfig,
+    RotorflightSitl, Runtime, Snapshot,
 };
 use godot::classes::{
     AudioServer, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamPlayer, INode3D,
@@ -639,6 +639,25 @@ impl Drone {
         let fc = BetaflightSitl::launch(&BetaflightConfig {
             binary: sitl_binary.to_string().into(),
             workdir: workdir.to_string().into(),
+        });
+        self.start_or_fall_back(fc)
+    }
+
+    /// Fly the helicopter with real Rotorflight firmware running as a
+    /// separate SITL process in lockstep with the sim. `sitl_binary` is
+    /// `rotorflight_SITL.elf`, `workdir` where it keeps its `eeprom.bin`.
+    /// Returns as `use_betaflight` does.
+    #[func]
+    fn use_rotorflight_sitl(&mut self, sitl_binary: GString, workdir: GString) -> GString {
+        if !self.params.is_heli() {
+            self.start(None);
+            return GString::from("Rotorflight flies the helicopter only: pick the built-in controller, Betaflight, ArduPilot or PX4 for this airframe");
+        }
+        self.runtime = None;
+        let fc = RotorflightSitl::launch(&RotorflightConfig {
+            binary: sitl_binary.to_string().into(),
+            workdir: workdir.to_string().into(),
+            params: self.params.clone(),
         });
         self.start_or_fall_back(fc)
     }

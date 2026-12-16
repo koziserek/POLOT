@@ -41,6 +41,8 @@ extends Node3D
 ## Their GPS: `--gps=ideal` (the default) or `--gps=realistic`.
 ## `--fc=px4-autonomy` is PX4 set up for offboard programs and missions
 ## (stock modes and failsafes) instead of acro, see the README.
+## `--fc=rotorflight-sitl` flies the helicopter with Rotorflight, after
+## scripts/build-rotorflight.sh.
 ##
 ## Airframes: `-- --drone=racer` (the default), `whoop`, `three`,
 ## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
@@ -93,7 +95,7 @@ const PX4_AUTONOMY_MODES := [
 	["STABILIZED", "stabilized: the stick sets the bank, the throttle is yours"],
 ]
 
-enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_COUNT }
+enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_ROTORFLIGHT_SITL, FC_COUNT }
 enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
 const VIEW_NAMES := ["on board", "chase", "from the ground"]
 
@@ -394,6 +396,8 @@ func _ready() -> void:
 	elif controller == "px4-sitl" or controller == "px4-autonomy":
 		px4_setup = "autonomy" if controller == "px4-autonomy" else "fpv"
 		_use_fc(FC_PX4_SITL)
+	elif controller == "rotorflight-sitl":
+		_use_fc(FC_ROTORFLIGHT_SITL)
 
 	var video_to: String = preload("res://video_feed.gd").target_for(args, Settings.from_menu)
 	if not video_to.is_empty():
@@ -422,6 +426,8 @@ func _use_fc(which: int) -> void:
 			# PX4 runs from its own build directory, beside ours.
 			var px4 := Settings.px4_dir()
 			fc_error = drone.use_px4_sitl_setup(px4, ProjectSettings.globalize_path("user://px4"), px4_setup)
+		FC_ROTORFLIGHT_SITL:
+			fc_error = drone.use_rotorflight_sitl(Settings.rotorflight_binary(), ProjectSettings.globalize_path("user://rotorflight"))
 		_:
 			drone.use_builtin_fc()
 	current_fc = which if fc_error.is_empty() else FC_BUILTIN

@@ -20,7 +20,7 @@ const DRONES := {
 	"plane": "Plane, 1.5 m trainer, 1.8 kg",
 	"heli": "Helicopter, 700 size, 12S, 3.8 kg",
 }
-const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy"]
+const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy", "rotorflight-sitl"]
 const CONTROLLER_NAMES := {
 	"builtin": "Built-in (simple, no setup)",
 	"betaflight": "Betaflight, in-process",
@@ -28,6 +28,7 @@ const CONTROLLER_NAMES := {
 	"ardupilot-sitl": "ArduPilot SITL (ArduCopter, acro)",
 	"px4-sitl": "PX4 SITL (acro)",
 	"px4-autonomy": "PX4 SITL, autonomy setup (offboard, missions, failsafes)",
+	"rotorflight-sitl": "Rotorflight SITL (helicopter)",
 }
 
 ## The GPS a flight controller that navigates by it (PX4, ArduPilot) is
@@ -53,6 +54,18 @@ static func firmware_dir() -> String:
 	return OS.get_executable_path().get_base_dir().path_join("firmware")
 
 
+## Rotorflight's SITL: beside the others when handed out, else in its own
+## build folder in the source tree (`POLOT_ROTORFLIGHT_DIR` names another).
+static func rotorflight_binary() -> String:
+	var named := OS.get_environment("POLOT_ROTORFLIGHT_DIR")
+	if not named.is_empty():
+		return named.path_join("rotorflight_SITL.elf")
+	var beside := firmware_dir().path_join("rotorflight_SITL.elf")
+	if FileAccess.file_exists(beside):
+		return beside
+	return firmware_dir().path_join("../rotorflight/build/rotorflight_SITL.elf").simplify_path()
+
+
 ## PX4 runs from its own build folder.
 static func px4_dir() -> String:
 	var named := OS.get_environment("POLOT_PX4_DIR")
@@ -70,6 +83,8 @@ static func controller_flies(id: String, drone_id: String) -> bool:
 		# Not set up for a helicopter (ArduPilot flies it); the autonomy
 		# setup's modes and failsafes are for multirotors.
 		return drone_id != "heli" and (id == "px4-sitl" or drone_id != "plane")
+	if id == "rotorflight-sitl":
+		return drone_id == "heli"
 	return true
 
 
@@ -85,6 +100,8 @@ static func controller_available(id: String) -> bool:
 			return FileAccess.file_exists(firmware_dir().path_join("arducopter"))
 		"px4-sitl", "px4-autonomy":
 			return DirAccess.dir_exists_absolute(px4_dir())
+		"rotorflight-sitl":
+			return FileAccess.file_exists(rotorflight_binary())
 	return true
 static var map := "res://maps/valley.tscn"
 static var time := "default"

@@ -219,6 +219,13 @@ stops the rotor's drive; autorotation through ArduPilot (the interlock off
 while armed) has not been tried, nor has inverted flight. Betaflight and PX4 do not
 fly it.
 
+On Rotorflight (`--fc=rotorflight-sitl`, see
+[Rotorflight](#rotorflight-the-helicopter)) the arm switch arms, and once the
+firmware has armed its own governor spools the rotor up: about three seconds
+to the headspeed. The collective is the same straight line from -12 to +12
+degrees; acro flies by rates, angle and horizon level it once it is in the
+air.
+
 ## Collisions
 
 Because the sim runs off Godot's thread it cannot use Godot's physics, so the
@@ -710,8 +717,9 @@ Directly: `--track=<id>` (`first_laps`, `sprint`, `flow`, `figure_eight`,
 
 Choose one on the start screen, press F2 in flight to cycle, or start with
 `-- --map=... --fc=betaflight`, `betaflight-sitl`, `ardupilot-sitl`,
-`px4-sitl` or `px4-autonomy` (PX4 set up for offboard programs and
-missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)).
+`px4-sitl`, `px4-autonomy` (PX4 set up for offboard programs and
+missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
+`rotorflight-sitl` (the helicopter only).
 
 | | What it is | Sensor → motor delay |
 | --- | --- | --- |
@@ -721,6 +729,7 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)).
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
 | PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors only. | 1 ms, loop at 250 Hz |
+| Rotorflight SITL | Real, unmodified Rotorflight as a separate process in lockstep, flying the helicopter. | none, loop at 4 kHz |
 
 Both Betaflight options need a one-off build (git, make, gcc, python3, openssl;
 on NixOS the script fetches them itself):
@@ -742,11 +751,12 @@ you fly Betaflight's defaults.
 
 Betaflight needs about six seconds after starting before it will arm.
 
-### Rotorflight (build only, not yet flyable)
+### Rotorflight (the helicopter)
 
 [Rotorflight](https://github.com/rotorflight/rotorflight-firmware), the
-Betaflight fork for RC helicopters, builds as a SITL too, but POLOT cannot fly
-it yet: that waits for the helicopter flight model.
+Betaflight fork for RC helicopters, flies the helicopter (`--drone=heli
+--fc=rotorflight-sitl`, or "Rotorflight SITL" on the start screen, which
+greys it out for every other airframe). It needs a one-off build:
 
 ```sh
 scripts/build-rotorflight.sh    # -> third_party/rotorflight/build/rotorflight_SITL.elf
@@ -754,12 +764,55 @@ scripts/build-rotorflight.sh    # -> third_party/rotorflight/build/rotorflight_S
 
 It is pinned to a master commit (4.7.0-dev), not a release: the SITL target
 does not build in 4.6.0 and was only brought back to life upstream after it.
-The SITL takes sensor data on UDP 9003 as Betaflight's does, but in its own
-layout (no RC packet: sticks come as `MSP_SET_RAW_RC` on its MSP port), and
-answers on UDP 9002 with 4 motors (0..1), 8 servos (µs) and the 5 stabilized
-mixer inputs. `scripts/rotorflight-defaults.cli` holds the settings POLOT
-will apply: arming on AUX1, 120° swash on S1-S3, tail servo on S4, main
-motor on M1 and the electric governor.
+The game looks for `rotorflight_SITL.elf` beside the other firmwares, then in
+that build folder (`POLOT_ROTORFLIGHT_DIR` names another folder).
+
+**How it is flown.** The firmware runs unmodified as a separate process, in
+lockstep with the sim (`SITL_LOCKSTEP=1`): its clock is the timestamp of the
+sensor packets (UDP 9003), and it answers each with its outputs (UDP 9002).
+Its gyro and PID loop are built for 4 kHz and run once per packet, so each
+1 ms step sends four packets a quarter of a millisecond apart and waits for
+each answer; fed once a step, everything it reckons by its loop time (the
+governor's ramps, the integrators, the filters) ran four times too slow.
+The outputs of the step's last answer are flown in the same step. The
+sticks go over MSP (`MSP_SET_RAW_RC`) on TCP 5762 a hundred times a second,
+in Rotorflight's channel order: roll, pitch, throttle, yaw, collective (the
+throttle stick), arm (AUX1) and the flight mode (AUX2: acro, angle, horizon on
+`/`). The throttle channel is the governor's: it goes up once the firmware
+says it has armed, and Rotorflight's electric governor then spools the rotor
+up to 1800 rpm in about three seconds, holding it from the motor's electrical
+rpm, which goes back in the sensor packet (a 10-pole motor geared 10.5 to 1).
+Its M1 output is the model's ESC signal; S1 is the swashplate servo behind
+the shaft, S2 left front, S3 right front, S4 the tail. The HUD shows the
+firmware's own arm state and mode, and what keeps it from arming.
+
+Self-levelling (angle, horizon) takes over only once Rotorflight reckons the
+helicopter airborne; until then it flies by rates. Disarming stops the motor
+but not the servos, as a throttle hold.
+
+**Its settings** are in `eeprom.bin` under Godot's user data folder
+(`rotorflight/`). On first start, and again whenever POLOT's settings change,
+POLOT lays them over the saved config through the CLI (the SITL has no
+config-file option): the fixed ones of `scripts/rotorflight-defaults.cli`
+(switches, swash and tail type, the governor) and those worked out from the
+airframe in `crates/runtime/src/rotorflight.rs`: the mixer's rates and limits
+so that full stick is the model's ±12° of collective and 10° of cyclic
+(Rotorflight counts 1000 as 12°; ±500 µs is a full servo throw, 24° of blade
+pitch), the pitch and tail directions, the tail servo's hover centre, the
+hover's 5° bank against the tail rotor's push as the level (`acc_trim_roll`),
+the governor's headspeed, poles and gearing, straight rates (360°/s roll and
+pitch, 270°/s yaw), and PID gains from the hub's lag and stiffness and the
+body's inertia (feed-forward 63, roll P 120 I 32, pitch P 402 I 107, tail P
+68 I 91). What it applied is in `rotorflight/polot-defaults.cli`, the CLI's
+answers in `provision.log`. Delete `eeprom.bin` to start again from scratch.
+
+**Rotorflight Configurator** connects to `tcp://127.0.0.1:5761` (manual
+connection) while the game flies it. As the firmware only runs while the sim
+steps it, the configurator stalls while the game is paused. Saving reboots
+the firmware, which in the SITL ends the process: pick the controller again
+(F2) to start it on the new settings. The SITL keeps a blackbox in
+`blackbox_flash.bin` (up to 128 MiB) beside `eeprom.bin`, which the
+configurator can download.
 
 ### ArduPilot and PX4
 
