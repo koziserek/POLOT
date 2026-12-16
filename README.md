@@ -1270,6 +1270,30 @@ that is not installed as such and does not offer it; a folder `firmware/`
 beside the executable, holding what `third_party/build/` holds here, would
 bring them back.
 
+### Terrain3D
+
+[Terrain3D](https://github.com/TokisanGames/Terrain3D) (MIT) is a terrain
+plugin for Godot: a height map in regions of up to 2048 m, sculpted and
+painted in the editor, drawn as one mesh that is finer near the camera. It
+is not in the repository; one command fetches release 1.1.0 (for Godot 4.5
+to 4.8) and builds it, debug and release, into `godot/addons/terrain_3d/`:
+
+    scripts/build-terrain3d.sh
+
+It needs git and Nix (for scons and zig) and takes about 6 minutes the first
+time, seconds after that. zig compiles it against glibc 2.31, as
+`cargo zigbuild` does our library, so the same build serves the editor and
+the build handed out. In the editor, turn the plugin on under Project
+Settings, Plugins, to get its sculpting tools.
+
+The drone does not collide with Godot's physics, so it does not feel
+Terrain3D's own collision: a map hands it the terrain's triangles
+(`Terrain3D.generate_nav_mesh_source_geometry(aabb, false)`, as the
+`collision_faces` metadata `_add_colliders` reads), for the part of it that
+can be flown into. A height map has one height per point: overhangs, sheer
+faces and tunnels stay meshes laid over it, with holes painted into the
+terrain where they go in.
+
 ### Real Betaflight (optional)
 
 Needs make, gcc, python3 and openssl; on NixOS the script fetches them itself.
