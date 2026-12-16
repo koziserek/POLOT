@@ -346,6 +346,30 @@ impl Gps {
         self.mode
     }
 
+    /// Change to the other kind in flight (the F7 key). To the realistic
+    /// one: the receiver is taken as having been on all along, its
+    /// satellites found and its fix held, so the first fix comes one
+    /// latency later and, till then, the last ideal report stands (as a
+    /// realistic one, not fresh: nothing is sent on as new). To the ideal
+    /// one: the truth from the next step. Either way the position moves by
+    /// the receiver's error, a metre or two.
+    pub fn set_mode(&mut self, mode: GpsMode) {
+        if mode == self.mode {
+            return;
+        }
+        self.mode = mode;
+        self.on_the_way.clear();
+        self.next_fix = 0.0;
+        self.fresh_start = true;
+        self.could_fix_since = None;
+        self.recovered_at = None;
+        for s in &mut self.satellites {
+            s.seen_since = None;
+        }
+        self.held = self.last;
+        self.last = GpsReading { realistic: mode == GpsMode::Realistic, fresh: false, ..self.last };
+    }
+
     /// The latest report (for display).
     pub fn reading(&self) -> GpsReading {
         self.last
@@ -616,6 +640,38 @@ mod tests {
         let jumps: Vec<f32> = fixes.windows(2).map(|w| (w[1].1.position - w[0].1.position).length()).collect();
         let mean = jumps.iter().sum::<f32>() / jumps.len() as f32;
         assert!(mean < 0.6, "jumps {mean} m between fixes");
+    }
+
+    /// Switched in flight (F7): a 3D fix throughout, the first realistic
+    /// one a latency later, and the truth again at once on the way back.
+    #[test]
+    fn switches_in_flight_without_losing_the_fix() {
+        let world = World::flat_ground();
+        let mut gps = Gps::with_seed(GpsMode::Ideal, 5);
+        let at = |t: f64| standing_at(Vec3::new(2.0 * t as f32, 20.0, 0.0));
+        let mut time = 0.0;
+        for _ in 0..3000 {
+            gps.update(&at(time), &world, time);
+            time += 0.001;
+        }
+        gps.set_mode(GpsMode::Realistic);
+        assert_eq!(gps.mode(), GpsMode::Realistic);
+        let mut first = None;
+        for _ in 0..3000 {
+            let r = gps.update(&at(time), &world, time);
+            assert!(r.realistic);
+            assert_eq!(r.fix, GpsFix::Fix3d, "at {time}");
+            if r.fresh {
+                first.get_or_insert(time);
+                assert!(r.error.length() < 6.0, "{:?}", r.error);
+            }
+            time += 0.001;
+        }
+        let first = first.expect("a fresh fix") - 3.0;
+        assert!((LATENCY - 0.002..LATENCY + 0.002).contains(&first), "first after {first} s");
+        gps.set_mode(GpsMode::Ideal);
+        let r = gps.update(&at(time), &world, time);
+        assert_eq!(r, GpsReading::ideal(&at(time)));
     }
 
     /// The same seed and the same flight give the same readings.

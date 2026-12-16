@@ -89,6 +89,8 @@ struct Shared {
     owed: std::sync::atomic::AtomicU32,
     /// Steady wind the sim flies in, world frame, m/s.
     wind: Mutex<Vec3>,
+    /// The GPS the flight controller gets (`Sim::gps`'s mode).
+    gps: Mutex<polot_core::GpsMode>,
     snapshot: Mutex<Snapshot>,
     /// What the flight controller last said of itself, refreshed every
     /// `FC_STATUS_EVERY` steps.
@@ -121,6 +123,7 @@ impl Runtime {
             manual: AtomicBool::new(false),
             owed: std::sync::atomic::AtomicU32::new(0),
             wind: Mutex::new(sim.wind),
+            gps: Mutex::new(sim.gps.mode()),
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
                 motor_commands: [0.0; MAX_ROTORS],
@@ -214,6 +217,12 @@ impl Runtime {
         *self.shared.wind.lock().unwrap() = wind;
     }
 
+    /// The ideal GPS or the realistic one, changed in flight
+    /// (`polot_core::Gps::set_mode`).
+    pub fn set_gps(&self, mode: polot_core::GpsMode) {
+        *self.shared.gps.lock().unwrap() = mode;
+    }
+
     pub fn is_paused(&self) -> bool {
         self.shared.paused.load(Ordering::Relaxed)
     }
@@ -302,6 +311,10 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             continue;
         }
         sim.wind = *shared.wind.lock().unwrap();
+        let gps = *shared.gps.lock().unwrap();
+        if gps != sim.gps.mode() {
+            sim.gps.set_mode(gps);
+        }
         sim.noclip = shared.noclip.load(Ordering::Relaxed);
         sim.turtle = shared.turtle.load(Ordering::Relaxed);
         sim.tutor = shared.tutor.load(Ordering::Relaxed);

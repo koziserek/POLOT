@@ -76,12 +76,15 @@ Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
 `ardupilot-sitl`, `px4-sitl`, `px4-autonomy`, `rotorflight-sitl` (heli
 only). F2 cycles them in flight.
 `--gps=ideal|realistic` (PX4 and ArduPilot), `--video[=udp://host:port]`
-(H.264 to QGroundControl, needs GStreamer). Other switches:
+(H.264 to QGroundControl, needs GStreamer), `--video-range=low|stock|long`
+(the video link's radios: 1.5, 6.5 and 20 km in the open). Other switches:
 `--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
 `--aa=off|smaa|2x|4x|8x` (default `2x`), `--hud=0..3` (flight display:
 text, analog, digital, glass cockpit).
 
-Keys added last: `F8` the flight director on the glass cockpit display,
+Keys added last: `F6` the video link ideal or as its budget has it, `F7`
+the GPS realistic or ideal (both in flight, announced by the radio), `F8`
+the flight director on the glass cockpit display,
 `Y` next flight display, `Z` turtle mode, `X` noclip.
 
 Environment: `POLOT_RECEIVER=off|auto|<port>` (the radio through a
@@ -234,8 +237,8 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (69 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget | pass |
-| Runtime units (44, and 1 ignored) | Frames (and back from the globe), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer | pass |
+| Core (72 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines, the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
+| Runtime units (44, and 1 ignored) | Frames (and back from the globe), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
 | `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
@@ -279,8 +282,18 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 
 ### What has not been checked
 
-- The video in QGroundControl itself (it was received with GStreamer), and
-  the in-game view does not show the link's degradation.
+- The video in QGroundControl itself (it was received with GStreamer).
+- The video link's readout on the flight displays was checked off-screen
+  with the craft held 50 m up at 300 m, 3 km and 9 km (lost), F6 making it
+  ideal at 9 km and back, and reacquiring on the way back in; not yet by a
+  pilot flying out. The link's figures are the makers' (DJI O3 10 km at
+  the FCC's power and 2 km at Europe's, Walksnail Avatar HD 4 km), not
+  measured; buildings cost a flat 12 dB a wall.
+- F7 switching the GPS in flight was tried once each with PX4 (position
+  mode) and ArduPilot (loiter) holding a hover: both held on (see the
+  README). Once, with ArduPilot sitting on the ground in loiter (it had not
+  taken off), it reported a GPS glitch and an EKF failsafe 15 s after the
+  switch to realistic and slid about; not seen in the air.
 - PX4's low-battery and ground-station-loss failsafes (its simulated
   battery never runs below half), and the autonomy setup on any airframe but
   the hexacopter.

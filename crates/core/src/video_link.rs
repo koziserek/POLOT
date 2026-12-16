@@ -17,7 +17,21 @@
 //! - slow fading (shadowing) of 2 dB around that, changing over half a second.
 //!
 //! With these, in the open, at 50 m up: 25 Mbit/s to about 800 m, a few
-//! Mbit/s at 2-4 km, lost at about 6.5 km.
+//! Mbit/s at 2-4 km, lost at about 6.5 km. That is between what the makers
+//! give for their systems with stock antennas in the open: DJI's O3 air unit
+//! 10 km at the FCC's power (under 33 dBm radiated) and 2 km at Europe's
+//! (under 14 dBm), Walksnail's Avatar HD 4 km.
+//!
+//! Other radios, as `PRESETS` (`LinkBudget::preset`): the same stock
+//! antennas at Europe's 25 mW (lost at about 1.5 km), and a long range
+//! setup of 1 W with a directional antenna of 10 dBi aimed at the craft
+//! from the ground (about 20 km, as Walksnail claims for its 2 W Avatar
+//! GT). Low down all of them reach less: at 2 m up 1, 2 and 4 km, the
+//! ground's reflection cancelling the signal. Behind a building (two walls)
+//! the stock link is gone beyond about 400 m. The range is what the signal
+//! allows, never a distance cut off: each wall costs every preset the same,
+//! so the long range setup goes further behind a building, not through any
+//! number of them.
 
 use crate::world::World;
 use glam::Vec3;
@@ -61,6 +75,16 @@ impl Default for LinkBudget {
     }
 }
 
+/// The radios the link can be made of, by the names the command line
+/// (`--video-range=`) and the start screen use, and what each is.
+pub const PRESETS: [(&str, &str); 3] = [
+    ("low", "25 mW, stock antennas (Europe's limit)"),
+    ("stock", "500 mW, stock antennas"),
+    ("long", "1 W, a 10 dBi patch aimed from the ground"),
+];
+/// The preset `LinkBudget::default` is.
+pub const DEFAULT_PRESET: &str = "stock";
+
 /// Free-space path loss over `distance_m` at `frequency_hz`, dB.
 pub fn free_space_loss_db(distance_m: f32, frequency_hz: f32) -> f32 {
     let d = distance_m.max(1.0);
@@ -78,6 +102,34 @@ pub fn ground_loss_db(distance_m: f32, height_a_m: f32, height_b_m: f32, frequen
 }
 
 impl LinkBudget {
+    /// One of `PRESETS` by name: its power and antennas, the rest as the
+    /// default.
+    pub fn preset(name: &str) -> Option<Self> {
+        let stock = Self::default();
+        match name {
+            "low" => Some(Self { tx_dbm: 14.0, ..stock }),
+            "stock" => Some(stock),
+            "long" => Some(Self { tx_dbm: 30.0, rx_gain_dbi: 10.0, ..stock }),
+            _ => None,
+        }
+    }
+
+    /// How far the link reaches in the open with the craft `height_m` over
+    /// flat ground (no walls, no fading), m: where the signal falls to the
+    /// sensitivity.
+    pub fn range_m(&self, height_m: f32) -> f32 {
+        let (mut near, mut far) = (1.0f32, 200_000.0f32);
+        for _ in 0..60 {
+            let mid = (near * far).sqrt();
+            if self.received_dbm(mid, 0, height_m, self.home_antenna_m) >= self.sensitivity_dbm {
+                near = mid;
+            } else {
+                far = mid;
+            }
+        }
+        near
+    }
+
     /// Received signal, dBm, over `distance_m`, through `surfaces` solid
     /// surfaces, with the two antennas `height_a_m` and `height_b_m` over
     /// the ground (no fading).
@@ -183,6 +235,9 @@ pub struct Link {
     /// Bumped each time the link is taken up again: the picture must
     /// restart from a keyframe.
     pub reacquired: u32,
+    /// An ideal link (`set_ideal`): the signal is still worked out, for
+    /// showing, but nothing is made of it.
+    ideal: bool,
 }
 
 impl Link {
@@ -198,7 +253,30 @@ impl Link {
             bad: false,
             rng: seed | 1,
             reacquired: 0,
+            ideal: false,
         }
+    }
+
+    /// An ideal link (true): up whatever the distance and the walls, at the
+    /// highest bitrate, losing nothing, with the base latency. False: the
+    /// budget decides again, from the next `advance` on. A link that was
+    /// down comes up at once, from a keyframe.
+    pub fn set_ideal(&mut self, on: bool) {
+        if on && !self.ideal && !self.is_up() {
+            self.reacquired += 1;
+        }
+        self.ideal = on;
+        if on {
+            self.phase = Phase::Up;
+            self.tier = 0;
+            self.up_for = 0.0;
+            self.bad = false;
+            self.grade = grade(f32::INFINITY);
+        }
+    }
+
+    pub fn is_ideal(&self) -> bool {
+        self.ideal
     }
 
     pub fn margin_db(&self) -> f32 {
@@ -237,6 +315,9 @@ impl Link {
             self.fade_db = 0.0;
         }
         self.signal_dbm = path_dbm + self.fade_db;
+        if self.ideal {
+            return;
+        }
         let margin = self.margin_db();
         self.phase = match self.phase {
             Phase::Up | Phase::Reacquiring(_) if margin < 0.0 => Phase::Lost,
@@ -422,6 +503,67 @@ mod tests {
         // Clean link: nothing lost.
         link.advance(0.05, s + 20.0, false);
         assert!((0..10_000).all(|_| !link.drop_packet()));
+    }
+
+    #[test]
+    fn presets_reach_as_the_systems_they_stand_for() {
+        let km = |name: &str| LinkBudget::preset(name).unwrap().range_m(50.0) / 1000.0;
+        assert_eq!(LinkBudget::preset(DEFAULT_PRESET).unwrap().tx_dbm, LinkBudget::default().tx_dbm);
+        assert!(PRESETS.iter().all(|(n, _)| LinkBudget::preset(n).is_some()));
+        assert!(LinkBudget::preset("far").is_none());
+        let (low, stock, long) = (km("low"), km("stock"), km("long"));
+        // DJI O3 in Europe 2 km, Walksnail Avatar HD 4 km, O3 at the FCC's
+        // power 10 km, Walksnail's 2 W Avatar GT 20 km.
+        assert!((1.0..2.0).contains(&low), "{low}");
+        assert!((5.0..8.0).contains(&stock), "{stock}");
+        assert!((12.0..25.0).contains(&long), "{long}");
+        // Low down the ground takes its share.
+        assert!(LinkBudget::default().range_m(2.0) < 0.5 * stock * 1000.0);
+        // Behind a building (two walls) 300 m away the stock link is barely
+        // up, the low one gone, the long range one still at a few Mbit/s.
+        let behind = |n: &str| {
+            let b = LinkBudget::preset(n).unwrap();
+            b.received_dbm(300.0, 2, 50.0, 1.5) - b.sensitivity_dbm
+        };
+        assert!(behind("stock") > 0.0 && behind("stock") < 6.0, "{}", behind("stock"));
+        assert!(behind("low") < 0.0, "{}", behind("low"));
+        assert_eq!(grade(behind("long")).tier, 2, "{}", behind("long"));
+    }
+
+    #[test]
+    fn an_ideal_link_ignores_the_budget_and_gives_it_back() {
+        let b = LinkBudget::default();
+        let s = b.sensitivity_dbm;
+        let mut link = Link::new(b, 11);
+        link.advance(0.05, s - 20.0, true);
+        assert_eq!(link.phase, Phase::Lost);
+        assert!(link.drop_packet());
+        let before = link.reacquired;
+        link.set_ideal(true);
+        assert!(link.is_ideal());
+        assert_eq!(link.reacquired, before + 1, "restarts from a keyframe");
+        for _ in 0..100 {
+            link.advance(0.05, s - 40.0, true);
+            assert_eq!((link.phase, link.bitrate_kbps()), (Phase::Up, BITRATES_KBPS[0]));
+            assert_eq!(link.grade.latency_ms, BASE_LATENCY_MS);
+            assert!(!link.drop_packet());
+        }
+        // The signal is still worked out, for showing.
+        assert!(link.signal_dbm < s - 30.0);
+        // Back to the budget: lost again at once.
+        link.set_ideal(false);
+        link.advance(0.05, s - 40.0, false);
+        assert_eq!(link.phase, Phase::Lost);
+        // Going ideal while up is no restart.
+        let mut steps = 0;
+        while !link.is_up() && steps < 100 {
+            link.advance(0.05, s + 30.0, false);
+            steps += 1;
+        }
+        assert!(link.is_up());
+        let before = link.reacquired;
+        link.set_ideal(true);
+        assert_eq!(link.reacquired, before);
     }
 
     #[test]

@@ -15,13 +15,20 @@ extends Node
 ##
 ## On from the start screen ("Video to QGroundControl"), or with
 ## `--video=udp://host:port` (`--video=off` for none) on the command line.
+## The radios at either end, from the start screen or `--video-range=`:
+## `low` (25 mW, Europe's limit), `stock` (500 mW, the default) or `long`
+## (1 W and a directional antenna on the ground); see `video_link.rs`. F6
+## makes the link ideal (and back): full bitrate, nothing lost, however
+## far and whatever is in the way.
 
+const Settings := preload("res://settings.gd")
 const WIDTH := 1280
 const HEIGHT := 720
 const FPS := 30
 ## Where the start screen's choice is kept (a file of its own).
 const FILE := "user://video.cfg"
 const DEFAULT_TARGET := "udp://127.0.0.1:5600"
+const DEFAULT_RANGE := "stock"
 ## Copies still on their way back from the graphics card at most; past
 ## that, frames are left out rather than queued.
 const IN_FLIGHT_MAX := 3
@@ -53,6 +60,28 @@ static func keep_on(on: bool) -> void:
 	file.load(FILE)
 	file.set_value("video", "on", on)
 	file.save(FILE)
+
+
+## The start screen's radios for the link (one of `VideoLink.range_names()`).
+static func saved_range() -> String:
+	var file := ConfigFile.new()
+	return String(file.get_value("video", "range", DEFAULT_RANGE)) if file.load(FILE) == OK else DEFAULT_RANGE
+
+
+static func keep_range(preset: String) -> void:
+	var file := ConfigFile.new()
+	file.load(FILE)
+	file.set_value("video", "range", preset)
+	file.save(FILE)
+
+
+## The radios for this flight: the command line's `--video-range=`, else
+## the start screen's choice (when started from it), else the stock ones.
+static func range_for(args: PackedStringArray, from_menu: bool) -> String:
+	for arg in args:
+		if arg.begins_with("--video-range="):
+			return arg.trim_prefix("--video-range=")
+	return saved_range() if from_menu else DEFAULT_RANGE
 
 
 ## Where the video goes for this flight, "" for nowhere: the command line's
@@ -91,6 +120,9 @@ func setup(main_node: Node, where: String) -> void:
 	follow.remote_path = follow.get_path_to(eye)
 	_rd = RenderingServer.get_rendering_device()
 	link = VideoLink.new()
+	var radios := range_for(OS.get_cmdline_user_args(), Settings.from_menu)
+	if not link.set_range(radios):
+		push_warning("No video range '%s': the stock one (there are %s)" % [radios, ", ".join(VideoLink.range_names())])
 	var error: String = link.start(where, main.drone, WIDTH, HEIGHT, FPS)
 	if _rd == null:
 		error = "needs the Forward+ or Mobile renderer"
@@ -99,7 +131,7 @@ func setup(main_node: Node, where: String) -> void:
 		Radio.say("video off: " + error)
 		return
 	RenderingServer.frame_post_draw.connect(_after_draw)
-	Radio.say("video to " + where.trim_prefix("udp://") + ", for QGroundControl")
+	Radio.say("video to " + where.trim_prefix("udp://") + ", for QGroundControl, " + link.get_range() + " radios")
 
 
 func _exit_tree() -> void:
@@ -112,6 +144,24 @@ func _exit_tree() -> void:
 ## One line for the flight readout.
 func status_line() -> String:
 	return link.status_line() if link else "video off"
+
+
+## The link for the flight display: `VideoLink.get_stats()` (phase,
+## signal_dbm, margin_db, bitrate_kbps, ideal, ...), empty with no video.
+func link_info() -> Dictionary:
+	return link.get_stats() if link else {}
+
+
+## F6: an ideal link, or the link budget's. False if there is no video.
+func set_ideal(on: bool) -> bool:
+	if link == null:
+		return false
+	link.set_ideal(on)
+	return true
+
+
+func is_ideal() -> bool:
+	return link != null and link.is_ideal()
 
 
 func _process(_delta: float) -> void:

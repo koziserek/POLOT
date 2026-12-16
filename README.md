@@ -923,7 +923,9 @@ on every start (`settings_for` in `crates/runtime/src/px4.rs`).
 
 The GPS the firmware gets is a choice on the start screen (under the flight
 controller), or `--gps=ideal` / `--gps=realistic` on the command line, and
-is kept with the other settings.
+is kept with the other settings. F7 switches between the two in flight,
+without starting the flight or the firmware again (the switch lasts for
+that flight only); the radio says which is on.
 
 - **Ideal** (the default) is the true position and velocity ten times a
   second, a 3D fix on 12 satellites said to be good to 30 cm. It is what
@@ -981,7 +983,21 @@ gate it saw 7 satellites, an accuracy of 5.8 m, and PX4 would not arm (it
 wants 3 m).
 
 ArduPilot keeps a parameter it is sent; a flight with the ideal GPS after a
-realistic one sets these back to ArduPilot's own values.
+realistic one sets these back to ArduPilot's own values, and so does F7
+going back to the ideal GPS in flight.
+
+Switched in flight (F7) the position the firmware is given moves by the
+receiver's error, a metre or two, at once: the realistic receiver is taken
+to have been on all along, so its first fix comes 120 ms after the key with
+a 3D fix, and on the way back the truth comes on the next step. Neither
+firmware minded. Tried with the hexacopter holding its place on the flat
+field, ideal, realistic for 30 s, ideal for 25 s and realistic again: PX4
+(autonomy setup, position mode, 7.6 m up) said nothing, followed the
+receiver's wander up to 2.4 m away from where it had been and came back
+to within 5 cm 4 s after the switch back, its height steady (it takes it
+from the barometer). ArduPilot (loiter, 21.6 m up) the same: no warning,
+2.4 m at most, back to within 3 cm 6 s after the switch back, its height
+within 0.1 m.
 
 ### Optical flow: holding a place without the GPS
 
@@ -1510,8 +1526,39 @@ receiver's sensitivity (-95 dBm) sets:
 
 In the open at 50 m up that is 25 Mbit/s to about 800 m, a few Mbit/s at
 2 to 4 km, and lost at about 6.5 km; behind a wall the bitrate drops, behind
-a building or in a tunnel the picture is gone. The flight readout (U) says
-how it goes, e.g. `video 720p30 8 Mbit/s, signal -84 dBm, 2.1% lost`.
+a building (two walls, 24 dB) the picture is gone beyond about 400 m, and in
+a tunnel at once. Low down it reaches less: 2 km at 2 m up, where the
+ground's reflection cancels the signal.
+
+That is what the makers give for such systems with their stock antennas in
+the open: DJI's O3 air unit 10 km at the power the FCC allows (under 33 dBm
+radiated) and 2 km at Europe's (under 14 dBm), Walksnail's Avatar HD 4 km
+(from their spec sheets). Through buildings all of them do far worse. Other
+radios are a choice on the start screen (under the video), or
+`--video-range=` on the command line; each is a transmit power and antennas
+in the same budget, not a distance cut off, so a wall costs all of them the
+same:
+
+| `--video-range=` | Radios | Lost in the open, 50 m up | 2 m up |
+| --- | --- | --- | --- |
+| `low` | 25 mW (14 dBm), stock 2 dBi antennas: Europe's limit | 1.5 km | 1 km |
+| `stock` (the default) | 500 mW (27 dBm), stock 2 dBi antennas | 6.5 km | 2 km |
+| `long` | 1 W (30 dBm), and a 10 dBi patch aimed at the craft from the ground | 20 km | 4 km |
+
+The long range setup is what Walksnail's 2 W Avatar GT is sold for (20 km).
+
+**F6** switches the link's realism off and on in flight: off, the link is
+ideal, full bitrate, nothing lost and 5 ms of latency, however far and
+whatever is in the way; on (the default, every flight starts with it), the
+budget above. The radio says which. Only the video link is simulated: the
+pilot's control link (the sticks to the flight controller) is not, it
+reaches everywhere.
+
+The flight displays show the link while the video is on: signal bars (five
+with the 18 dB the full bitrate needs, one in the last 3 dB), the bitrate
+and the signal in dBm, VIDEO LOST and REACQUIRING when it goes (see Flight
+displays). The flight readout (U) says it in words, e.g.
+`video 720p30 8 Mbit/s, signal -84 dBm, 2.1% lost`.
 
 What it costs: drawing the world a second time at 720p, 30 times a
 second. In a 4K window on the Citadel that took the game from 18.8 to
@@ -1539,7 +1586,7 @@ not to fly by.
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
-F2 switches flight controller, F3 shows the racing line (above), F8 the flight director (under Flight displays), / the flight mode (above), J and K tilt the camera down and up by 5
+F2 switches flight controller, F3 shows the racing line (above), F6 switches the video link's realism (distance and walls fade it, or it is ideal; under Video to QGroundControl), F7 the GPS between realistic and ideal (under GPS), F8 the flight director (under Flight displays), / the flight mode (above), J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
 degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
 of a small camera (blur while turning and while flying fast and low, colour
@@ -1641,6 +1688,16 @@ command line. They are drawn by `godot/osd.gd`.
 | analog | Big blocky characters with a black edge on a coarse grid, as a flight controller burns them into an analog video feed: battery and cell voltage, flight time, speed, altitude, mAh, current, throttle, a crosshair with a horizon bar, the distance home and an arrow towards it, warnings in the middle. |
 | digital | Small clean readouts on dark plates, as digital goggles show them: battery along the bottom left, distance, height and speeds in the middle, time on the right, a compass strip with a home marker on top. |
 | glass cockpit | A business jet's primary flight display laid over the view: a pitch ladder lying on the real horizon, roll scale, speed and altitude tapes with the height over the ground, vertical speed, a compass tape, a green flight path marker where the craft is actually going, a magenta diamond on the next gate and a bug for it on the compass, power and battery as an engine page, wind, load in g. |
+
+With the video to QGroundControl on, each style shows the video link too:
+the analog one compactly under the cell voltage (bars and the bitrate, `VID
+LOST` blinking with VIDEO LOST in the middle when it goes, `VID ACQ` while
+it locks on again), the digital one on a plate under the armed state (bars,
+bitrate and signal, the plate red when lost), the glass cockpit under the
+clock (bars, `VID 15 MB/S -78 DBM`, cyan when ideal) with VIDEO LINK LOST or
+VIDEO REACQUIRING flashing over the ladder. The bars go green, amber, red as
+the margin falls, so the picture can be seen going before it goes. With the
+video off nothing of it is shown.
 
 The analog and digital styles show the craft's own attitude, as a flight
 controller would; the glass cockpit follows the camera when the view is from

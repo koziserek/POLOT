@@ -72,6 +72,8 @@ pub struct VideoStatus {
     /// Frames are being encoded and sent.
     pub streaming: bool,
     pub phase: Option<Phase>,
+    /// The link is ideal (`VideoStream::set_ideal`), whatever the budget says.
+    pub ideal: bool,
     pub signal_dbm: f32,
     pub margin_db: f32,
     pub bitrate_kbps: u32,
@@ -98,6 +100,8 @@ struct Shared {
     places: Mutex<(Vec3, Vec3)>,
     /// A margin over the sensitivity to use instead of the world's, dB.
     forced_margin: Mutex<Option<f32>>,
+    /// An ideal link instead of the budget's.
+    ideal: AtomicBool,
     /// What the link asks of the encoder: a bitrate, and a fresh start
     /// from a keyframe each time this count changes.
     wanted_kbps: AtomicU32,
@@ -142,6 +146,7 @@ impl VideoStream {
             status: Mutex::new(VideoStatus::default()),
             places: Mutex::new((Vec3::ZERO, Vec3::ZERO)),
             forced_margin: Mutex::new(None),
+            ideal: AtomicBool::new(false),
             wanted_kbps: AtomicU32::new(BITRATES_KBPS[0]),
             wanted_restart: AtomicU32::new(0),
             active_ssrc: AtomicU32::new(0),
@@ -186,6 +191,12 @@ impl VideoStream {
     /// in the way (`None`: work it out from the world again). For tests.
     pub fn force_margin(&self, margin_db: Option<f32>) {
         *self.shared.forced_margin.lock().unwrap() = margin_db;
+    }
+
+    /// An ideal link (true): full bitrate, nothing lost, the base latency,
+    /// whatever the distance and the walls. False: the budget again.
+    pub fn set_ideal(&self, on: bool) {
+        self.shared.ideal.store(on, Ordering::Relaxed);
     }
 
     /// Hand over a frame, RGBA rows top to bottom, taken at sim time
@@ -476,6 +487,10 @@ fn relay(shared: Arc<Shared>, config: VideoConfig, world: Arc<World>, from_encod
                 Some(m) => (link.budget.sensitivity_dbm + m, 0),
                 None => link.budget.signal_in(&world, craft, home),
             };
+            let ideal = shared.ideal.load(Ordering::Relaxed);
+            if ideal != link.is_ideal() {
+                link.set_ideal(ideal);
+            }
             link.advance(dt.min(0.5), path_dbm, forced.is_none());
             shared.wanted_kbps.store(link.bitrate_kbps(), Ordering::Relaxed);
             if link.reacquired != restarts {
@@ -484,6 +499,7 @@ fn relay(shared: Arc<Shared>, config: VideoConfig, world: Arc<World>, from_encod
             }
             let mut status = shared.status.lock().unwrap();
             status.phase = Some(link.phase);
+            status.ideal = link.is_ideal();
             status.signal_dbm = link.signal_dbm;
             status.margin_db = link.margin_db();
             status.bitrate_kbps = link.bitrate_kbps();
@@ -621,10 +637,30 @@ mod tests {
         packets.clear();
         run(&stream, 125, 20, &mut packets);
         assert!(packets.is_empty(), "{}", packets.len());
+        // An ideal link, still far out of reach: full rate, nothing lost.
+        // (Taken up at the link's next turn, within 50 ms.)
+        stream.set_ideal(true);
+        run(&stream, 145, 3, &mut Vec::new());
+        packets.clear();
+        let lost_before = stream.status().packets_lost;
+        run(&stream, 148, 27, &mut packets);
+        let status = stream.status();
+        assert!(status.ideal);
+        assert_eq!((status.phase, status.bitrate_kbps), (Some(Phase::Up), 25_000));
+        assert_eq!(status.packets_lost, lost_before);
+        assert!(packets.len() > 30, "{}", packets.len());
+        assert!(packets.windows(2).all(|w| seq(&w[1]) == seq(&w[0]).wrapping_add(1)));
+        // Realistic again: gone again.
+        stream.set_ideal(false);
+        run(&stream, 175, 5, &mut Vec::new());
+        packets.clear();
+        run(&stream, 180, 10, &mut packets);
+        assert!(packets.is_empty(), "{}", packets.len());
+        assert_eq!(stream.status().phase, Some(Phase::Lost));
         // Back: after the receiver locks on again, from a keyframe (SPS, 7).
         stream.force_margin(Some(30.0));
         packets.clear();
-        run(&stream, 145, 45, &mut packets);
+        run(&stream, 190, 45, &mut packets);
         assert!(!packets.is_empty());
         let nal = |p: &[u8]| p[12] & 31;
         let first_sps = packets.iter().position(|p| nal(p) == 7).expect("an SPS");
@@ -632,7 +668,7 @@ mod tests {
         // A spare encoder, idle until now, still says which frame is which.
         let frames: Vec<u32> = packets.iter().map(|p| ts(p) / 3000).collect();
         assert!(frames.windows(2).all(|w| w[1] >= w[0]));
-        assert!(frames.iter().all(|&f| (150..190).contains(&f)), "{frames:?}");
+        assert!(frames.iter().all(|&f| (195..235).contains(&f)), "{frames:?}");
         assert!(frames.last().unwrap() - frames[first_sps] > 10, "{frames:?}");
     }
 }

@@ -16,7 +16,8 @@
 //!
 //! ArduPilot keeps a parameter it is sent, so a flight with the realistic
 //! GPS leaves a mark (`gps-realistic` in its folder) and the next one with
-//! the ideal GPS sets them back to ArduPilot's own values.
+//! the ideal GPS sets them back to ArduPilot's own values, as a switch
+//! back to the ideal one in flight (F7) does at once.
 //!
 //! The optical flow sensor goes over the same link, as `OPTICAL_FLOW`
 //! messages (its `FLOW_TYPE 5`, a MAVLink flow sensor): the JSON interface
@@ -129,6 +130,11 @@ impl GpsLink {
                     self.accuracy_at = time;
                 }
             }
+        } else if self.realistic {
+            // Back to the ideal one in flight (F7): ArduPilot's own values,
+            // and a fix whatever the realistic one last said.
+            self.realistic = false;
+            self.wanted = STOCK.map(|(_, v)| v);
         } else if !self.mark.exists() {
             // Ideal, and nothing of ours left over: leave it be.
             return;

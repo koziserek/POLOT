@@ -313,6 +313,14 @@ func _ready() -> void:
 	video.select(1 if preload("res://video_feed.gd").saved_on() else 0)
 	video.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_on(i == 1))
 	right.add_child(video)
+	# The radios at either end of the link: how far the picture reaches.
+	var radios := OptionButton.new()
+	var presets: PackedStringArray = VideoLink.range_names()
+	for preset in presets:
+		radios.add_item("Range: " + preset + ", " + VideoLink.describe_range(preset))
+	radios.select(maxi(0, presets.find(preload("res://video_feed.gd").saved_range())))
+	radios.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_range(presets[i]))
+	right.add_child(radios)
 
 	var fly := Button.new()
 	fly.text = "Fly  (Enter)"

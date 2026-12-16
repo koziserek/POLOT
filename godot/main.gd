@@ -659,6 +659,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_use_fc((current_fc + 1) % FC_COUNT)
 			KEY_F3:
 				racing_line.toggle()
+			KEY_F6:
+				_toggle_link_realism()
+			KEY_F7:
+				_toggle_gps()
 			KEY_F8:
 				_toggle_director()
 			KEY_J:
@@ -748,6 +752,8 @@ const HELP := [
 		["T", "catapult the plane into the air"],
 		["F2", "next flight controller"],
 		["F3", "racing line: the fastest line round the course for this drone"],
+		["F6", "radio link realism: the video link fades with distance and walls, or is ideal"],
+		["F7", "GPS realism: the realistic receiver (wanders, lost under cover) or the ideal one"],
 		["F8", "flight director on the glass cockpit display: bank, pitch and speed to fly"],
 		["P", "pause"],
 		["/", "next flight mode: acro, view only (sticks not passed on), angle, horizon"],
@@ -1123,6 +1129,29 @@ func _show_flight(on: bool) -> void:
 	osd.visible = on and osd.mode != 0
 
 
+## F6: the video link as its budget has it (distance and walls fade it,
+## the default) or ideal (full bitrate, nothing lost, however far).
+func _toggle_link_realism() -> void:
+	if video == null or not video.set_ideal(not video.is_ideal()):
+		Radio.say("radio link realism: no video link this flight (turn it on at the start screen, or --video)")
+		return
+	if video.is_ideal():
+		Radio.say("radio link realism off: the video link is ideal, full bitrate however far")
+	else:
+		Radio.say("radio link realism on: distance and walls fade the video link")
+
+
+## F7: the ideal GPS or the realistic one, without starting the flight or
+## the firmware again (`Drone.set_gps`).
+func _toggle_gps() -> void:
+	var realistic := not drone.is_gps_realistic()
+	drone.set_gps("realistic" if realistic else "ideal")
+	var said := "GPS realistic: wanders a metre or two, lost under cover" if realistic else "GPS ideal: the true position"
+	if current_fc not in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
+		said += " (only PX4 and ArduPilot fly by it)"
+	Radio.say(said)
+
+
 ## F8: the flight director on or off. It is drawn on the glass cockpit
 ## display only, so turning it on switches to that display (and shows it).
 func _toggle_director() -> void:
@@ -1209,6 +1238,7 @@ func _update_osd(state: String, armed: bool) -> void:
 		var number := int(piece.get_meta("course_number"))
 		osd.target_name = "START" if race.state == 0 else ("FINISH" if number == 0 else "GATE %d" % number)
 	osd.director = director if director_on else null
+	osd.video = video.link_info() if video else {}
 	osd.advance(0.0 if drone.is_paused() else get_process_delta_time())
 
 

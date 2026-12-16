@@ -3,7 +3,7 @@
 
 use godot::prelude::*;
 use polot_core::glam::Vec3;
-use polot_core::video_link::{LinkBudget, Phase};
+use polot_core::video_link::{LinkBudget, Phase, DEFAULT_PRESET, PRESETS};
 use polot_runtime::video::{VideoConfig, VideoStream};
 
 use crate::Drone;
@@ -26,6 +26,10 @@ pub struct VideoLink {
     /// must not.
     last_sim: f64,
     offset: f64,
+    /// The radios (`video_link::PRESETS`), "" for the default.
+    range: String,
+    /// The link is ideal (F6), not the budget's.
+    ideal: bool,
 }
 
 #[godot_api]
@@ -53,10 +57,61 @@ impl VideoLink {
             width: self.width,
             height: self.height,
             fps: self.fps,
-            budget: LinkBudget::default(),
+            budget: LinkBudget::preset(&self.range).unwrap_or_default(),
         };
-        self.stream = Some(VideoStream::start(config, world));
+        let stream = VideoStream::start(config, world);
+        stream.set_ideal(self.ideal);
+        self.stream = Some(stream);
         GString::new()
+    }
+
+    /// Which radios the link is made of, one of `range_names` (before
+    /// `start`). False if there is no such preset: the stock one then.
+    #[func]
+    fn set_range(&mut self, preset: GString) -> bool {
+        let name = preset.to_string();
+        let known = LinkBudget::preset(&name).is_some();
+        self.range = if known { name } else { DEFAULT_PRESET.to_owned() };
+        known
+    }
+
+    #[func]
+    fn get_range(&self) -> GString {
+        GString::from(if self.range.is_empty() { DEFAULT_PRESET } else { self.range.as_str() })
+    }
+
+    /// The presets' names, and what each is (`describe_range`).
+    #[func]
+    fn range_names() -> PackedStringArray {
+        PRESETS.iter().map(|(n, _)| GString::from(*n)).collect()
+    }
+
+    /// What the preset `name` is, with how far it reaches in the open
+    /// (the craft 50 m up).
+    #[func]
+    fn describe_range(name: GString) -> GString {
+        let name = name.to_string();
+        let Some(budget) = LinkBudget::preset(&name) else { return GString::new() };
+        let what = PRESETS.iter().find(|(n, _)| *n == name).map_or("", |(_, w)| *w);
+        // To the half km, or beyond 10 km to the 5 km.
+        let km = budget.range_m(50.0) / 1000.0;
+        let km = if km < 10.0 { (km * 2.0).round() / 2.0 } else { (km / 5.0).round() * 5.0 };
+        GString::from(format!("{what}: about {km} km in the open").as_str())
+    }
+
+    /// An ideal link (true): full bitrate, nothing lost, whatever the
+    /// distance and the walls. False: the link budget decides.
+    #[func]
+    fn set_ideal(&mut self, on: bool) {
+        self.ideal = on;
+        if let Some(s) = &self.stream {
+            s.set_ideal(on);
+        }
+    }
+
+    #[func]
+    fn is_ideal(&self) -> bool {
+        self.ideal
     }
 
     #[func]
@@ -124,6 +179,9 @@ impl VideoLink {
                         fmt_mbit(s.bitrate_kbps),
                         s.signal_dbm
                     );
+                    if s.ideal {
+                        l += " (ideal link, F6)";
+                    }
                     if s.loss > 0.0005 {
                         l += &format!(", {:.1}% lost", s.loss * 100.0);
                     }
@@ -154,6 +212,7 @@ impl VideoLink {
                 Some(Phase::Reacquiring(_)) => "reacquiring",
             },
         );
+        d.set("ideal", s.ideal);
         d.set("signal_dbm", s.signal_dbm);
         d.set("margin_db", s.margin_db);
         d.set("bitrate_kbps", s.bitrate_kbps as i64);

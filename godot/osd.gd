@@ -15,6 +15,10 @@ extends Control
 ##    gate with a bug for it on the compass; with the flight director on
 ##    (F8, flight_director.gd), its command bars, speed and heading bugs.
 ##
+## With the video to QGroundControl on (video_feed.gd), each of them shows
+## the video link too: its signal as bars, the bitrate, and LOST or
+## REACQUIRING when it goes, so that the pilot sees it fading first.
+##
 ## Mode 0 is the plain text readout that main.gd keeps itself. main.gd sets
 ## the variables below every frame and this redraws.
 
@@ -58,6 +62,9 @@ var target := Vector3.ZERO
 var target_name := ""
 ## The flight director when on (glass cockpit only), else null.
 var director: RefCounted
+## The video link to the ground station (`VideoLink.get_stats()`) when the
+## video is on, else empty: then nothing of it is shown.
+var video := {}
 
 var _cells := 0
 var _flown := 0.0
@@ -178,6 +185,42 @@ func _project(point: Vector3) -> Array:
 	return [true, lens.unproject_position(point) * (size / get_viewport_rect().size)]
 
 
+## The video link in short: [what it is doing ("off", "starting", "ideal",
+## "lost", "reacquiring", "up"), signal bars 0 to 5, their colour].
+## The bars stand for the margin over the receiver's sensitivity: five from
+## the 18 dB the full bitrate needs, one in the last 3 dB before it goes.
+func _link() -> Array:
+	if str(video.get("failed", "")) != "":
+		return ["off", 0, AMBER]
+	var phase := str(video.get("phase", "starting"))
+	if phase == "starting":
+		return ["starting", 0, Color(1, 1, 1, 0.6)]
+	if bool(video.get("ideal", false)):
+		return ["ideal", 5, CYAN]
+	if phase != "up":
+		return [phase, 0, RED if phase == "lost" else AMBER]
+	var margin := float(video.get("margin_db", 0.0))
+	var bars := 1 + int(margin >= 3.0) + int(margin >= 6.0) + int(margin >= 10.0) + int(margin >= 18.0)
+	return ["up", bars, GREEN if margin >= 10.0 else (AMBER if margin >= 3.0 else RED)]
+
+
+## The bitrate in Mbit/s, as few figures as it takes.
+func _mbit() -> String:
+	var kbps := int(video.get("bitrate_kbps", 0))
+	return "%d" % (kbps / 1000) if kbps % 1000 == 0 else "%.1f" % (kbps / 1000.0)
+
+
+## Five signal bars rising to the right, their bottom left at `at`, `tall`
+## px high: the first `lit` of them filled.
+func _bars(at: Vector2, tall: float, lit: int, color: Color) -> void:
+	var wide := tall * 0.22
+	for i in 5:
+		var h := tall * (i + 1) / 5.0
+		var bar := Rect2(at + Vector2(i * wide * 1.45, -h), Vector2(wide, h))
+		draw_rect(bar.grow(_k), Color(0, 0, 0, 0.6))
+		draw_rect(bar, color if i < lit else Color(1, 1, 1, 0.22))
+
+
 # --- Drawing helpers ------------------------------------------------------------
 
 func _text(at: Vector2, text: String, points: float, color := WHITE, align := -1, font: Font = null, edge := 0.0) -> void:
@@ -246,6 +289,21 @@ func _draw_analog() -> void:
 		put.call(15, 10, warning, 0)
 	if lap != "":
 		put.call(15, 3, lap.to_upper().split("\n")[0], 0)
+	if not video.is_empty():
+		# The video link, below the cell voltage: bars and the bitrate.
+		var link := _link()
+		match link[0]:
+			"up", "ideal":
+				_bars(Vector2(1.1 * cell.x, 3.75 * cell.y), cell.y * 0.6, link[1], WHITE)
+				put.call(2.4, 3, _mbit() + "M" + (" ID" if link[0] == "ideal" else ""))
+			"lost":
+				if blink:
+					put.call(1, 3, "VID LOST")
+					put.call(15, 11, "VIDEO LOST", 0)
+			"reacquiring":
+				put.call(1, 3, "VID ACQ")
+			_:
+				put.call(1, 3, "VID " + ("OFF" if link[0] == "off" else "..."))
 	# Crosshair, and a horizon bar that tilts and slides about it.
 	var centre := size * 0.5
 	var mark := cell.x * 0.35
@@ -317,6 +375,18 @@ func _draw_digital() -> void:
 	_text(Vector2(pad + 14 * k, pad + 23 * k), ("ARMED" if armed else "DISARMED") + "  ·  " + controller, 14, GREEN if armed else AMBER)
 	if lap != "":
 		_text(Vector2(size.x - pad, pad + 23 * k), lap.split("\n")[0], 15, WHITE, 1, null, 4.0)
+	if not video.is_empty():
+		# The video link, under the armed state.
+		var link := _link()
+		var plate := Rect2(pad, pad + 42 * k, 250 * k, 34 * k)
+		_plate(plate, Color(0.5, 0.05, 0.03, 0.7) if link[0] == "lost" else PLATE)
+		_bars(Vector2(pad + 14 * k, plate.end.y - 8 * k), 18 * k, link[1], link[2])
+		var said: String = {"lost": "VIDEO LOST", "reacquiring": "REACQUIRING", "off": "video off", "starting": "video starting"}.get(link[0], "")
+		if said == "":
+			said = "%s Mbps  ·  %.0f dBm" % [_mbit(), float(video.get("signal_dbm", 0.0))]
+			if link[0] == "ideal":
+				said = "%s Mbps  ·  ideal link" % _mbit()
+		_text(Vector2(pad + 62 * k, pad + 65 * k), said, 14, WHITE if link[0] in ["up", "lost"] else link[2])
 	var warning := _warning()
 	if warning != "":
 		var box := Rect2(size.x * 0.5 - 220 * k, size.y * 0.3, 440 * k, 44 * k)
@@ -536,6 +606,29 @@ func _glass_corners() -> void:
 	if lap != "":
 		_text(Vector2(size.x - pad, pad + 16 * k), lap.split("\n")[0], 15, WHITE, 1, null, 3.0)
 	_text(Vector2(size.x - pad, pad + 40 * k), "T+ " + _clock(_flown), 15, WHITE, 1, null, 3.0)
+	if not video.is_empty():
+		# The video link, under the clock: bars, bitrate and signal; when it
+		# goes, said in the middle as well.
+		var link := _link()
+		var line := ""
+		match link[0]:
+			"up":
+				line = "VID %s MB/S  %.0f DBM" % [_mbit(), float(video.get("signal_dbm", 0.0))]
+			"ideal":
+				line = "VID %s MB/S  IDEAL" % _mbit()
+			"lost":
+				line = "VIDEO LOST"
+			"reacquiring":
+				line = "VIDEO REACQ"
+			"off":
+				line = "VIDEO OFF"
+			_:
+				line = "VIDEO ..."
+		_text(Vector2(size.x - pad, pad + 64 * k), line, 15, link[2], 1, null, 3.0)
+		var wide := _sans.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * k)).x
+		_bars(Vector2(size.x - pad - wide - 36 * k, pad + 64 * k), 16 * k, link[1], link[2])
+		if link[0] in ["lost", "reacquiring"] and fmod(Time.get_ticks_msec() / 1000.0, 1.0) < 0.6:
+			_text(Vector2(size.x * 0.5, size.y * 0.27), "VIDEO LINK LOST" if link[0] == "lost" else "VIDEO REACQUIRING", 20, link[2], 0, null, 4.0)
 	# Bottom left: power, as an engine page has it.
 	var hub := Vector2(pad + 62 * k, size.y - bottom - pad - 70 * k)
 	var from := PI * 0.75

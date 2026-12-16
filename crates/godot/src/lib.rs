@@ -859,13 +859,16 @@ impl Drone {
     /// gets: "ideal" (the truth, the default) or "realistic" (a u-blox
     /// class receiver that wanders by a metre or two and loses its fix
     /// under cover, see `polot_core::gps`). False if there is no such kind.
-    /// Takes effect when the flight controller next starts: call it before
-    /// the drone enters the tree.
+    /// Before the drone enters the tree, or in flight (F7): the flight
+    /// controller goes on with the other kind, see `Gps::set_mode`.
     #[func]
     fn set_gps(&mut self, kind: GString) -> bool {
         match GpsMode::from_name(&kind.to_string()) {
             Some(mode) => {
                 self.gps = mode;
+                if let Some(runtime) = &self.runtime {
+                    runtime.set_gps(mode);
+                }
                 true
             }
             None => false,
