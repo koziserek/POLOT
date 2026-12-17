@@ -47,6 +47,10 @@ func _ready() -> void:
 	cover.name = "Ground_cover"
 	add_child(cover)
 	cover.grow_cover($Model, get_meta("no_cover", []))
+	# On the terrain where it rises over the plain (maps/citadel_v2/terrain/).
+	var terrain := get_node_or_null("Terrain3D")
+	if terrain and terrain.has_method("lift_cover"):
+		terrain.lift_cover(cover)
 	var seen := {}
 	for node in find_children("*", "GeometryInstance3D", true, false):
 		var mats: Array = [(node as GeometryInstance3D).material_override]
