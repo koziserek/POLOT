@@ -19,12 +19,14 @@ extends RefCounted
 ## back to where it was 25 m earlier): points passing that boundary changed
 ## twice as much as points that did not, and got darker.
 ##
-## So: a bias of a quarter of that, the normal bias (which keeps flat ground
-## clean of speckle, in texels) a little more, a narrower soft edge, and the
+## So: a bias of a quarter of that, a normal bias of 2 texels (it keeps
+## surfaces the sun grazes clean of speckle), a narrower soft edge, and the
 ## nearest range reaching twice as far (its boundary passes at 104 m, where
-## it is half the size on screen and the bias steps less). It costs the same
-## to draw: a shadow map four times smaller or a shorter reach measured no
-## cheaper (all within 0.2 ms of 10.3 ms at 3840x2160 on Citadel v2).
+## it is half the size on screen and the bias steps less). The bigger nearest
+## range draws a little more into the shadow map: on Citadel v2 at 3840x2160,
+## 10.4 ms on the graphics card instead of 10.17 (8,160 shadow draw calls
+## instead of 7,040). A shadow map four times smaller or a shorter reach
+## measured no cheaper.
 
 ## Shadows reach `reach` m from the camera, in four ranges. `simple`: two
 ## ranges reaching `reach` (for weaker graphics cards).
