@@ -1,7 +1,7 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-17, for release
-0.4.5: Citadel v2 drawn about 1.6 times as fast (at 3840x2160 on an RTX 5090, 150 to 210 fps over the city where it was 90 to 125: the bought kits' far houses baked per square, occlusion culling, far trees as pictures, FSR 2 from 77 %), everything that used to pop in now fading, sun shadows that hold still in front of the drone, the mountain and the keel shaped and dressed as rock, a picture setting on the start screen, and a craft tumbling after a hard hit no longer spinning itself up to NaN; on top of 0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
+0.4.6: houses no longer see-through and flickering while they hand over between their near and far forms (the fades are dithered now, never alpha-blended), the outer wall's towers whole at the back again (the wall-walk passes through their flanks), and `nix run github:koziserek/POLOT` building again; on top of 0.4.5: Citadel v2 drawn about 1.6 times as fast (at 3840x2160 on an RTX 5090, 150 to 210 fps over the city where it was 90 to 125: the bought kits' far houses baked per square, occlusion culling, far trees as pictures, FSR 2 from 77 %), everything that used to pop in now fading, sun shadows that hold still in front of the drone, the mountain and the keel shaped and dressed as rock, a picture setting on the start screen, and a craft tumbling after a hard hit no longer spinning itself up to NaN; on top of 0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
 to switch the link's and the GPS's realism in flight; on top of 0.4.1's
 flight director on the glass cockpit (F8) and 0.4's
 helicopter (flown by the built-in controller, ArduPilot, PX4 and
@@ -245,7 +245,7 @@ The firmware tests use fixed ports, so run them one at a time
 | `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
 | Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
-| Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept | pass |
+| Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
 | Shipped racing lines (`godot --headless --path godot -s tests/racing_lines_test.gd`) | `godot/racing_lines.res` is from the planner the game has (its version is `racing_line::VERSION` and `racing_line.gd`'s, which a core test also holds equal), a line comes back from it to the centimetre, and all 1267 read back as clear laps with no jumps | pass |
 | `autopilots`, Rotorflight (2) | `rotorflight_flies_the_heli`: arm, spool-up, take-off, each stick (half stick: roll and pitch 175°/s, yaw 128°/s), hover still, every step answered, disarm. `rotorflight_spools_up_and_hovers_the_heli`: the firmware's own arm state and mode, spool-up 3.2 s of sim time, 1800 rpm held (1920 at the top of the spool-up), a hover in angle mode at 2.9° of collective banked 5° right, angle mode holding a bank and a pitch, the configurator's port answering | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
@@ -458,9 +458,21 @@ wants tangents its mesh has not got. Harmless; not silenced.
   compositor without explicit sync (`wp_linux_drm_syncobj_manager_v1`) the
   NVIDIA driver waits for each frame and the main thread's and the graphics
   card's times add up instead of overlapping (about 90 instead of 150 fps).
-  Not run on the user's own display. The baked far houses take an estimated
+  0.4.6's dithered fades and whole tower backs, measured back to back with
+  0.4.5's code the same day: streets 134 to 135 fps against 139 to 140
+  (slowest 1 % 78 to 81 against 80), along the walls 142 to 144 against 142
+  to 143. The fades cost the streets about 3 %: through the 20 m hand-over
+  both forms of a house are drawn opaque, where Godot's fade drew them once,
+  see-through. Not run on the user's own display. The baked far houses take an estimated
   0.5 GB more graphics memory (not measured). `POLOT_NO_KIT_LOD=1` and
   `POLOT_NO_IMPOSTORS=1` switch the baking and the far trees off, for comparison.
+- Fades are dithered (`maps/dither_fade.gd`): in a hand-over a house is a
+  fine pixel mix of its two forms, which FSR 2 smooths. The kit trees, the
+  far-tree cards and any kit material with emission or see-through parts
+  still use Godot's own fade, which draws them half see-through while they
+  fade. The kits' materials are drawn by shaders written out to look as
+  Godot's StandardMaterial3D draws them, for the features the kits use;
+  checked side by side in pictures, not in flight.
 - The far kit houses (beyond 200 m) are baked without their corner, ridge and
   edge pieces and with 512 px pictures: plainer than the originals, not yet
   looked at in flight. On the generated citadels the bake has not been

@@ -15,7 +15,8 @@ extends RefCounted
 ##
 ## - Houses (`Kit_houses`): the pieces whole up to `HOUSE_NEAR`; past it the
 ##   pared-down pieces (`citadel_kits.gd`, `_far_mesh`) baked together per
-##   square. The two cross-fade over `HOUSE_FADE` either side, dithered, so
+##   square. The two cross-fade over `HOUSE_FADE` either side, dithered
+##   (`dither_fade.gd`: never drawn see-through, as Godot's own fade is), so
 ##   no house ever appears or vanishes: it only goes from one form to the
 ##   other.
 ## - Small things (`Kit_props`): whole up to `PROP_NEAR`, then baked per
@@ -28,9 +29,12 @@ extends RefCounted
 ## POLOT_NO_KIT_LOD=1 leaves everything as it was saved, to compare.
 
 ## Houses: whole within this (m, to the middle of a square of pieces), then
-## baked; the cross-fade runs `HOUSE_FADE` either side of it.
-const HOUSE_NEAR := 200.0
-const HOUSE_FADE := 30.0
+## baked; the cross-fade runs `HOUSE_FADE` either side of it. The whole
+## pieces are the heaviest thing drawn: through the cross-fade both forms
+## are drawn (opaque, dithered), so it ends where the whole pieces ended
+## when Godot's own fade drew them see-through (200 m), and is short.
+const HOUSE_NEAR := 190.0
+const HOUSE_FADE := 10.0
 ## Small things: whole within PROP_NEAR, baked out to PROP_FAR.
 const PROP_NEAR := 90.0
 const PROP_FADE := 15.0
@@ -68,6 +72,8 @@ const ATLAS_SIZE := 512
 ## across and the game's 95 degree (vertical) view, the finest it is seen.
 const PIXEL_PER_M := 2.0 * 1.94 / 3840.0
 
+
+const DitherFade := preload("res://maps/dither_fade.gd")
 
 static var ATLAS := not OS.has_environment("POLOT_KIT_NO_ATLAS")
 static func enabled() -> bool:
@@ -112,14 +118,29 @@ static func _fade(layer: Node) -> void:
 	if layer is GeometryInstance3D:
 		nodes.append(layer)
 	for node: GeometryInstance3D in nodes:
-		if node.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED:
+		if node.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED or node.has_meta("dither"):
 			continue
-		if node.visibility_range_end > 0.0:
-			node.visibility_range_end_margin = maxf(node.visibility_range_end * CLUTTER_FADE, CLUTTER_FADE_MIN)
-		if node.visibility_range_begin > 0.0:
-			node.visibility_range_begin_margin = maxf(node.visibility_range_begin * CLUTTER_FADE, CLUTTER_FADE_MIN)
-		if node.visibility_range_end > 0.0 or node.visibility_range_begin > 0.0:
-			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		var begin := node.visibility_range_begin
+		var end := node.visibility_range_end
+		if begin <= 0.0 and end <= 0.0:
+			continue
+		var band := Vector4.ZERO
+		if begin > 0.0:
+			var half := maxf(begin * CLUTTER_FADE, CLUTTER_FADE_MIN) * 0.5
+			band = DitherFade.in_at(begin, half)
+		if end > 0.0:
+			var half := maxf(end * CLUTTER_FADE, CLUTTER_FADE_MIN) * 0.5
+			band.z = end - half
+			band.w = end + half
+		# A far form fades from the same middle as its near form ("X" and
+		# "X_far"), so that the two leave out opposite pixels.
+		var partner := node
+		if String(node.name).ends_with("_far"):
+			var near := node.get_parent().get_node_or_null(NodePath(String(node.name).trim_suffix("_far"))) as GeometryInstance3D
+			if near != null:
+				partner = near
+		node.set_meta("dither", true)
+		DitherFade.setup(node, band, _middle(partner))
 
 
 # --- Houses -------------------------------------------------------------------
@@ -128,6 +149,7 @@ static func _houses(group: Node) -> void:
 	# Squares of ground: the near and far multimeshes of one hang from the
 	# same point, its middle.
 	var squares := {}
+	var near: Array[MultiMeshInstance3D] = []
 	for node in group.get_children():
 		var mmi := node as MultiMeshInstance3D
 		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
@@ -138,9 +160,7 @@ static func _houses(group: Node) -> void:
 				squares[key] = []
 			squares[key].append(mmi)
 		else:
-			mmi.visibility_range_end = HOUSE_NEAR
-			mmi.visibility_range_end_margin = HOUSE_FADE
-			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			near.append(mmi)
 	# One material for all the far pieces' materials.
 	var atlas := _atlas(_materials_of(squares)) if ATLAS else {}
 	var cache := {}
@@ -152,19 +172,24 @@ static func _houses(group: Node) -> void:
 		if baked == null:
 			continue
 		baked.name = "Far_%d_%d_%d" % [key.x, key.y, key.z]
-		baked.visibility_range_begin = HOUSE_NEAR
-		baked.visibility_range_begin_margin = HOUSE_FADE
-		baked.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(baked)
+		DitherFade.setup(baked, DitherFade.in_at(HOUSE_NEAR, HOUSE_FADE))
 		for mmi: MultiMeshInstance3D in list:
 			mmi.queue_free()
+	# Faded out from the middle of their square, as the baked squares fade
+	# in; after baking, which reads their materials as the kits made them.
+	for mmi in near:
+		DitherFade.setup(mmi, DitherFade.out_at(HOUSE_NEAR, HOUSE_FADE))
 
 
 # --- Small things ---------------------------------------------------------------
 
 static func _props(group: Node) -> void:
 	var squares := {}
+	# [node, band]: set up after baking, which reads their materials as the
+	# kits made them.
+	var fades: Array = []
 	for node in group.get_children():
 		var mmi := node as MultiMeshInstance3D
 		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
@@ -172,16 +197,13 @@ static func _props(group: Node) -> void:
 		var size := _placed_size(mmi)
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if size >= PROP_SHADOW_SIZE \
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		if size < PROP_BAKE_SIZE and not _lit(mmi.multimesh.mesh):
 			# Small enough to leave out once it is a few pixels across.
 			var reach := clampf(size * PROP_PIXELS_REACH, PROP_SMALL_MIN, PROP_SMALL_MAX)
-			mmi.visibility_range_end = reach
-			mmi.visibility_range_end_margin = reach * 0.15
+			fades.append([mmi, Vector4(0.0, 0.0, reach * 0.85, reach)])
 			continue
 		mmi.set_meta("kit_size", size)
-		mmi.visibility_range_end = PROP_NEAR
-		mmi.visibility_range_end_margin = PROP_FADE
+		fades.append([mmi, DitherFade.out_at(PROP_NEAR, PROP_FADE)])
 		var key := Vector3i((mmi.position * 4.0).round())
 		if not squares.has(key):
 			squares[key] = []
@@ -203,14 +225,17 @@ static func _props(group: Node) -> void:
 			if baked == null:
 				continue
 			baked.name = "Far_%d_%d_%d%s" % [key.x, key.y, key.z, "_casting" if casting else ""]
-			baked.visibility_range_begin = PROP_NEAR
-			baked.visibility_range_begin_margin = PROP_FADE
-			baked.visibility_range_end = PROP_FAR
-			baked.visibility_range_end_margin = PROP_FAR_FADE
-			baked.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casting \
 					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			parent.add_child(baked)
+			DitherFade.setup(baked, DitherFade.in_at(PROP_NEAR, PROP_FADE, PROP_FAR, PROP_FAR_FADE))
+	for fade: Array in fades:
+		DitherFade.setup(fade[0], fade[1])
+
+
+## The middle of `node`'s box, in the world.
+static func _middle(node: GeometryInstance3D) -> Vector3:
+	return (node.global_transform * node.get_aabb()).get_center()
 
 
 ## {material key: material} of every surface of the multimeshes in

@@ -99,5 +99,57 @@ func _initialize() -> void:
 		_check("material kept", baked.mesh.surface_get_material(0) == mat)
 		baked.free()
 	group.free()
+	_dither()
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
+
+
+## maps/dither_fade.gd: kit materials written out as faded shaders, a near
+## and a far form leaving out opposite pixels.
+func _dither() -> void:
+	var Dither := preload("res://maps/dither_fade.gd")
+	var plain := StandardMaterial3D.new()
+	plain.albedo_color = Color(0.5, 0.4, 0.3)
+	plain.albedo_texture = PlaceholderTexture2D.new()
+	plain.roughness = 0.7
+	plain.normal_enabled = true
+	plain.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var faded := Dither.material(plain) as ShaderMaterial
+	_check("a kit material gets a faded shader", faded != null and faded.shader.code.contains("dither_at") and faded.shader.code.contains("cull_disabled"))
+	if faded:
+		_check("its values kept", faded.get_shader_parameter("albedo") == plain.albedo_color and faded.get_shader_parameter("texture_albedo") == plain.albedo_texture
+				and is_equal_approx(float(faded.get_shader_parameter("roughness")), 0.7))
+		_check("made once", Dither.material(plain) == faded and Dither.material(faded) == faded)
+	var glowing := StandardMaterial3D.new()
+	glowing.emission_enabled = true
+	_check("one it cannot write out keeps Godot's fade", Dither.material(glowing) == null)
+	var source := Shader.new()
+	# Named first: its include is found from where it is.
+	source.resource_path = "res://maps/shaders/test_only.gdshader"
+	source.code = "shader_type spatial;\n#include \"veg_lod.gdshaderinc\"\nvoid fragment() {\n\tALBEDO = vec3(1.0);\n}\n"
+	var custom := ShaderMaterial.new()
+	custom.shader = source
+	var custom_faded := Dither.material(custom) as ShaderMaterial
+	var code := custom_faded.shader.code if custom_faded else ""
+	_check("a shader of the game's gets it too, its includes named from the root",
+			code.contains("#include \"res://maps/shaders/veg_lod.gdshaderinc\"") and code.find("discard") < code.find("ALBEDO"), code)
+	source.resource_path = ""
+	# The two forms of a square: every pixel drawn by exactly one, at every
+	# distance through the band (the shader's test, here in numbers).
+	var near := Dither.out_at(200.0, 30.0)
+	var far := Dither.in_at(200.0, 30.0)
+	var both := 0
+	var neither := 0
+	for d in range(150, 260, 5):
+		for k in 64:
+			var h := fposmod(52.9829189 * fposmod(0.06711056 * k * 7.0 + 0.00583715 * k * 13.0, 1.0), 1.0)
+			var shown := []
+			for band: Vector4 in [near, far]:
+				var fade_in := smoothstep(band.x, band.y, d) if band.y > 0.0 else 1.0
+				var fade_out := smoothstep(band.z, band.w, d) if band.w > 0.0 else 0.0
+				shown.append(not (fade_in < 1.0 - h or 1.0 - fade_out <= h))
+			if shown[0] and shown[1]:
+				both += 1
+			elif not shown[0] and not shown[1]:
+				neither += 1
+	_check("near and far forms leave out opposite pixels", both == 0 and neither == 0, "(%d drawn twice, %d by neither)" % [both, neither])

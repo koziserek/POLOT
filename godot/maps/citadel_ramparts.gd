@@ -910,10 +910,13 @@ func _tower(bearing: float, radius: float, floor_y: float) -> void:
 	var upper := maxi(1, roundi((floor_y - WALK) / 5.5))
 	for n in range(1, upper + 1):
 		floors.append(lerpf(WALK, floor_y, float(n) / upper))
-	# The wall-walk goes in and out at a slant through the shell: the pieces
-	# of shell that a passage `PASSAGE_HALF` either side of its middle line
-	# crosses are left out up to the passage's height.
-	var walk := R - THICK * 0.5 - TOWER_AT
+	# The wall-walk goes in and out through the tower's flanks: a passage
+	# 2 x `PASSAGE_HALF` wide along the field half of the walk, against the
+	# wall's face, and the pieces of shell it crosses are left out up to the
+	# passage's height (two a side). Along the walk's middle it would cross
+	# the shell at a slant, nearly along it, and take four pieces a side:
+	# the whole back of the tower, which would stand on a post.
+	var walk := R - TOWER_AT - PASSAGE_HALF
 	var crossing: Array[float] = []
 	for r: float in [radius - TOWER_SHELL, radius]:
 		for off: float in [walk - PASSAGE_HALF, walk + PASSAGE_HALF]:

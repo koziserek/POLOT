@@ -440,7 +440,10 @@ and one or more above it, and a newel stair in a round shaft against the
 wall from the bottom to the deck on top, with a doorway on to every floor.
 Each gallery has a doorway into the tower behind its middle, the wall's 22
 towers have a passage in from the street through the wall's foot, and the
-wall-walk passes through every tower across its floor. Below the wall-walk
+wall-walk passes through every tower by doorways in its flanks, along the
+field half of the walk, so that the back of the tower stands whole down to
+the walk (along the walk's middle the passage would cross the curved shell
+nearly lengthwise and take away most of the back). Below the wall-walk
 the towers have only arrow loops; windows (open, to fly through) are only
 above it, out of a ladder's reach. The two towers either side of each of
 gates 2 to 6 are hollow and square, built in place of the greybox's
@@ -605,6 +608,17 @@ window, since the kits' textures are read back from the graphics card):
 godot --path godot -s tools/bake_citadel_v2.gd    # -- --no-kits for the city without them
 ```
 
+When the outer wall's generator (`maps/citadel_ramparts.gd`) changes, v2's
+copy of it (`maps/citadel_v2/areas/Ramparts.scn`) can be brought up to date
+without baking v2 again: the tool builds the generated wall, compares it
+mesh by mesh with v2's, and replaces only the meshes that differ, keeping
+the nodes and their materials and settings. Then make the occluders again
+(below) and check the courses (above):
+
+```sh
+godot --headless --path godot -s tools/rebuild_citadel_v2_ramparts.gd    # -- --dry-run to only list what differs
+```
+
 What the hill, the walls and the houses hide from the camera is not drawn
 (Godot's occlusion culling, `rendering/occlusion_culling/use_occlusion_culling`).
 The occluder that does the hiding is worked out from what is solid, as the
@@ -759,8 +773,8 @@ How the kit pieces are drawn with distance is set up as the map loads, by
 are saved, edits included; nothing is written back) and on the generated
 citadels. Each piece the kits place is one instance of a multimesh per piece
 and square of ground, some fifteen thousand multimeshes in all, each drawn
-once per material of its piece. Within 200 m of a square its houses are
-drawn so, whole; beyond, the pared-down pieces of the square (no ironwork,
+once per material of its piece. Within 180 to 200 m of a square its houses
+are drawn so, whole; beyond, the pared-down pieces of the square (no ironwork,
 flat roof slopes, the simplest forms of each) are baked into one mesh with
 one material (`maps/shaders/kit_far.gdshader`, the kits' pictures as layers
 of texture arrays at 512 pixels), one draw call a square instead of about
@@ -770,11 +784,20 @@ ones whole to 90 m and then baked per square, with simpler forms of their
 own, to 400 m. Only things over 1.4 m cast a shadow (2.5 m once baked). The
 baking itself (placing the copies) is done by `MeshMerge` in the game's
 library, a few seconds as v2 loads. Nothing appears or goes at a fixed
-distance any more: whole and baked forms cross-fade (dithered) over 30 m,
-small things fade out, and so do the kit trees at 1 km and the other ranged
+distance any more: whole and baked houses cross-fade over 20 m, small
+things fade out, and so do the kit trees at 1 km and the other ranged
 dressing (awnings, dirt, street life, wall openings, the works, the
-ramparts' near and far forms). `POLOT_NO_KIT_LOD=1` draws the kits as
-saved, to compare.
+ramparts' near and far forms). The fades are dithered (`maps/dither_fade.gd`):
+a fading thing stays opaque and leaves out some of its pixels in a fixed
+screen pattern, and a near and a far form fading over the same band from
+the same middle leave out exactly opposite pixels, so every pixel is drawn
+by one of them. Godot's own visibility-range fade draws a fading thing
+half see-through instead (alpha-blended, without depth and without motion
+for FSR 2), which made a ring of glassy, flickering houses round the
+camera. For this the kits' materials are drawn by shaders of the same look
+written out for them; the few with features those do not cover, and the
+kit trees, keep Godot's fade. `POLOT_NO_KIT_LOD=1` draws the kits as saved,
+to compare.
 
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 
