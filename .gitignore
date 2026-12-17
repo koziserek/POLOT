@@ -24,3 +24,4 @@ godot/addons/terrain_3d/
 
 # Builds to hand out (scripts/build-release.sh).
 /dist/
+/bench-results/
