@@ -17,6 +17,8 @@ extends Node3D
 ##     (`polot_colliders.bin`) so the work is done once.
 ##   - Spawn points: open, level ground near the middle of the scenery.
 
+const SunShadow := preload("res://maps/sun_shadow.gd")
+
 ## Where converted packs live, one folder each.
 const PACKS_DIR := "res://fab_assets/"
 ## The picture of a pack for the start screen, in the pack's folder.
@@ -258,22 +260,11 @@ func _add_environment(sun: DirectionalLight3D) -> void:
 	sun.visible = true
 	sun.light_energy = 2.6
 	sun.light_color = Color(1.0, 0.96, 0.90)
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	# Shadows a long way out (a tower's shadow is seen from high above it),
-	# finest close by, each range melting into the next. No widening of the
-	# soft edge with distance from what casts it: that is worked out apart
-	# for each range and jumps where two meet.
-	sun.directional_shadow_max_distance = 1200.0
-	sun.directional_shadow_split_1 = 0.04
-	sun.directional_shadow_split_2 = 0.13
-	sun.directional_shadow_split_3 = 0.4
-	sun.directional_shadow_blend_splits = true
+	# set up as on the other big maps (sun_shadow.gd), fading out over the
+	# last tenth.
+	SunShadow.apply(sun, 1200.0)
 	sun.directional_shadow_fade_start = 0.9
-	sun.light_angular_distance = 0.0
-	sun.shadow_blur = 1.0
-	sun.shadow_bias = 0.1
-	sun.shadow_normal_bias = 2.0
 
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.007
