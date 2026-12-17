@@ -1,27 +1,26 @@
 [gd_resource type="ShaderMaterial" format=3]
 
-[ext_resource type="Shader" path="res://maps/shaders/stone.gdshader" id="1_14ag6"]
+[ext_resource type="Shader" path="res://maps/shaders/hill.gdshader" id="1_14ag6"]
 [ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="2_etdms"]
+[ext_resource type="Texture2D" path="res://maps/citadel/fancy/cliff_albedo.jpg" id="3_cliff"]
+[ext_resource type="Texture2D" path="res://maps/citadel/fancy/cliff_normal.jpg" id="4_cliff"]
 
 [resource]
 render_priority = 0
 shader = ExtResource("1_14ag6")
 shader_parameter/noise_tex = ExtResource("2_etdms")
 shader_parameter/stone = Color(0.84, 0.83, 0.8, 1)
+shader_parameter/raw_stone = Color(0.7, 0.69, 0.66, 1)
 shader_parameter/top = Color(0.6, 0.6, 0.58, 1)
 shader_parameter/block = Vector2(1.04, 0.52)
 shader_parameter/slab = 0.5599999999999999
 shader_parameter/rock = 0.72
-shader_parameter/foot = -1000.0
 shader_parameter/storey = 35.56
-shader_parameter/arcade = 0.0
 shader_parameter/capped = 3.0
-shader_parameter/band_every = 0.0
-shader_parameter/fancy = false
-shader_parameter/side_mean = Vector3(0.5, 0.5, 0.5)
-shader_parameter/side_size = 2.0
-shader_parameter/top_mean = Vector3(0.5, 0.5, 0.5)
-shader_parameter/top_size = 2.0
-shader_parameter/uneven = 1.0
-shader_parameter/rock_mean = Vector3(0.5, 0.5, 0.5)
-shader_parameter/rock_size = 2.7
+shader_parameter/natural_to = 135.0
+shader_parameter/built_from = 182.0
+shader_parameter/keel_from = 40.0
+shader_parameter/detail_albedo = ExtResource("3_cliff")
+shader_parameter/detail_normal = ExtResource("4_cliff")
+shader_parameter/detail_mean = Vector3(0.236, 0.148, 0.086)
+shader_parameter/detail_size = 5.0

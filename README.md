@@ -604,17 +604,25 @@ terrain in when the plugin is there. The terrain is made by a tool from
 what v2 has, and can be made again after v2 is changed:
 
 ```sh
-godot --headless --path godot -s tools/build_citadel_v2_terrain.gd   # -- --preview=/tmp/t.png for a shaded map of it
+godot --headless --path godot -s tools/build_citadel_v2_terrain.gd   # -- --preview=/tmp/t.png for a shaded map of it, --dry to write nothing
 ```
 
 It starts from the mountain mesh, the saddle (a box of rock 80 m wide and
 152 m high) and the plain's ground, and lays on them: flanks of rock
 leaning on the saddle's sides, sheer and cut into terraces by the wall,
 spreading wider further out, so that the saddle is a spur of the mountain
-with its paved top as it was; gullies down the mountain's fall line,
-ledges where the beds of limestone crop out, crags, and fans of scree
-under the steep parts; and low foothills where the mountain meets the
-plain, in place of the circle it stood on. Everything built keeps the
+with its paved top as it was; and low foothills where the mountain meets
+the plain, their edge wandering, in place of the circle it stood on. Then
+it weathers it all, with `tools/erode_citadel_v2_terrain.py` (Python and
+numpy, which the tool runs through Nix; about 1.5 minutes, the same result
+every time): streams cut valleys into the mountain (stream-power erosion,
+at 8 m and then at 4 m for the gullies and couloirs) and leave ridges
+between them; in a few stretches harder beds of the limestone stand out as
+cliff bands; rock steeper than 60 degrees falls and lies as talus at 36
+degrees below it (thermal erosion), which is where the scree is drawn; an
+apron of debris lies against the foot; and snow lies above about 1050 m
+where the ground is not too steep for it (lower on faces turned from the
+sun, and down the couloirs). Everything built keeps the
 ground it stands on: every mesh and multimesh instance standing on the
 ground there (houses, walls, roads, streams, trees, the water works on the
 mountain) keeps the height that was under it, with the shaping fading in
@@ -630,13 +638,32 @@ and all.
 The terrain is not painted with Terrain3D's textures: its shader
 (`maps/citadel_v2/terrain/terrain.gdshader`, Terrain3D's own with the
 colouring replaced) draws it as v2's shaders draw the rest, so it meets
-their meshes without a seam: grass as the plain's, scrub higher up, the
-hill's white limestone where it is steep (greyer up the mountain), pale
-scree, snow on the heights, coursed blocks where the builders cut it,
-darker in gullies, and the shadows of clouds. The tool leaves masks for it
-in the colour map (cut, grass, scree, hollow). The scattered grass and
+their meshes without a seam: grass as the plain's where it meets the
+plain, scrub higher up, the mountain's limestone weathered grey (as light
+as the range behind it, not as white as the city's cut stone), paler
+scree, snow where the tool found it lies, coursed blocks where the builders
+cut it, darker in gullies, and the shadows of clouds; towards the west edge
+it goes over to the mountain mesh's colours. Close up, a photographed rock
+(`maps/citadel/fancy/cliff_*`) is laid on from three sides for its grain
+and bumps. The tool leaves masks for it in the colour map (cut, snow,
+scree, hollow). The scattered grass and
 flowers stand on the terrain where it rises over the plain, and keep off
 its rock.
+
+The hill itself (the ring cliffs between the tiers and the keel, the blade
+of rock the upper city stands on; `model/hill/rock_mesh.res`) is drawn by
+`maps/shaders/hill.gdshader` as half the rock as it lay and half the
+builders' work. On the keel, natural white limestone up to about 135 m:
+beds some 9 m thick of differing tone with a band of shade under each,
+master joints opened into dark clefts every few tens of metres, rain
+streaks, lichen low down; the masons cut it back plumb for a few metres
+where a street runs along its foot. Above that, faces cut back to a plane
+in quarried blocks, ending in benches along the bed joints; from about
+180 m, coursed masonry. On the ring cliffs, rock shows through the
+dressed face in patches, with a few metres of masonry capping each storey.
+The heights are uniforms of `materials/rock_material.tres` (`natural_to`,
+`built_from`); it changes only how the hill is drawn, not its shape or
+what the drone collides with.
 
 Without the plugin built v2 still loads, with the mountain as it was
 before, and says so (`POLOT_NO_TERRAIN=1` does the same, to compare). The

@@ -1,11 +1,13 @@
 [gd_scene format=3]
 
-[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="1_a287d"]
-[ext_resource type="Shader" path="res://maps/citadel_v2/terrain/terrain.gdshader" id="2_8vt7i"]
-[ext_resource type="Texture2D" path="res://maps/citadel_v2/terrain/plain.res" id="3_mpoc7"]
-[ext_resource type="Texture2D" path="res://maps/citadel_v2/terrain/plain_normal.res" id="4_vwiva"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/materials/noise_tex_1.tres" id="1_mpoc7"]
+[ext_resource type="Texture2D" path="res://maps/citadel/fancy/cliff_albedo.jpg" id="2_vwiva"]
+[ext_resource type="Texture2D" path="res://maps/citadel/fancy/cliff_normal.jpg" id="3_bpksw"]
+[ext_resource type="Shader" path="res://maps/citadel_v2/terrain/terrain.gdshader" id="4_68uhi"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/terrain/plain.res" id="5_d2mu0"]
+[ext_resource type="Texture2D" path="res://maps/citadel_v2/terrain/plain_normal.res" id="6_40y8f"]
 
-[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_bpksw"]
+[sub_resource type="Terrain3DMaterial" id="Terrain3DMaterial_o5yh7"]
 _shader_parameters = {
 &"auto_base_texture": null,
 &"auto_height_reduction": null,
@@ -16,26 +18,33 @@ _shader_parameters = {
 &"blend_sharpness": null,
 &"block": null,
 &"depth_blur": null,
+&"detail_albedo": ExtResource("2_vwiva"),
+&"detail_mean": null,
+&"detail_normal": ExtResource("3_bpksw"),
+&"detail_size": null,
 &"distant_normal_scale": null,
+&"dressed_stone": null,
 &"flat_terrain_normals": null,
 &"general_uniforms": null,
 &"ground_level": null,
+&"loose_stone": null,
+&"mesh_edge": null,
 &"mipmap_bias": null,
 &"mipmaps": null,
-&"noise_tex": ExtResource("1_a287d"),
+&"noise_tex": ExtResource("1_mpoc7"),
 &"plain": null,
 &"polot": null,
 &"private": null,
 &"region_blend": null,
-&"snow_line": null,
+&"snow_colour": null,
 &"stone": null
 }
 world_background = 0
 auto_shader_enabled = true
 shader_override_enabled = true
-shader_override = ExtResource("2_8vt7i")
+shader_override = ExtResource("4_68uhi")
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_68uhi"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_w4ui2"]
 transparency = 4
 cull_mode = 2
 vertex_color_use_as_albedo = true
@@ -46,28 +55,28 @@ distance_fade_min_distance = 128.0
 distance_fade_max_distance = 96.0
 metadata/terrain3d_generated_material = true
 
-[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_d2mu0"]
+[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_rgirv"]
 generated_type = 1
 height_offset = 0.5
 density = 10.0
-material_override = SubResource("StandardMaterial3D_68uhi")
+material_override = SubResource("StandardMaterial3D_w4ui2")
 last_lod = 0
 last_shadow_lod = 0
 lod0_range = 128.0
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_40y8f"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_o2kos"]
 name = "plain"
-albedo_texture = ExtResource("3_mpoc7")
-normal_texture = ExtResource("4_vwiva")
+albedo_texture = ExtResource("5_d2mu0")
+normal_texture = ExtResource("6_40y8f")
 
-[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_o5yh7"]
-mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_d2mu0")])
-texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_40y8f")])
+[sub_resource type="Terrain3DAssets" id="Terrain3DAssets_nem5s"]
+mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_rgirv")])
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_o2kos")])
 
-[node name="Terrain" type="Terrain3D" unique_id=664419705]
+[node name="Terrain" type="Terrain3D" unique_id=1779887337]
 data_directory = "res://maps/citadel_v2/terrain/data"
-material = SubResource("Terrain3DMaterial_bpksw")
-assets = SubResource("Terrain3DAssets_o5yh7")
+material = SubResource("Terrain3DMaterial_o5yh7")
+assets = SubResource("Terrain3DAssets_nem5s")
 collision_mode = 0
 vertex_spacing = 2.0
 displacement_sharpness = 0.5

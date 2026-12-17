@@ -98,25 +98,47 @@ uniform float mipmap_bias : hint_range(0.5, 1.5, 0.01) = 1.0;
 uniform float depth_blur : hint_range(0.0, 35.0, 0.1) = 0.0;
 group_uniforms;
 
-// POLOT: the ground is not painted with textures but drawn as Citadel v2's
-// own shaders draw theirs (field, stone and mountain .gdshader), so that
-// it meets their meshes without a seam. The colour map carries masks the
-// terrain tool paints (tools/build_citadel_v2_terrain.gd): red is 1 less
-// how much is cut and dressed by the builders, green how much grass may
-// grow, blue 1 less how much loose scree lies there, alpha how hollow the
+// POLOT: the ground is not painted with Terrain3D's textures but drawn as
+// Citadel v2's own shaders draw theirs (field, hill and mountain
+// .gdshader), so that it meets their meshes without a seam. The colour map
+// carries masks the terrain tool works out (tools/build_citadel_v2_terrain.gd
+// and erode_citadel_v2_terrain.py): red is 1 less how much is cut and
+// dressed by the builders, green 1 less how much snow lies there, blue 1
+// less how much loose scree and talus lies there, alpha how hollow the
 // ground is (0.5 level, 1 the bottom of a gully, 0 a ridge).
 group_uniforms polot;
 uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 /// The plain's grass, as field.gdshader's `crop`.
 uniform vec3 plain : source_color = vec3(0.17, 0.20, 0.085);
-/// The hill's white rock, as stone.gdshader's `stone` on the rock.
-uniform vec3 stone : source_color = vec3(0.84, 0.83, 0.80);
+/// The mountain's limestone, weathered grey.
+uniform vec3 stone : source_color = vec3(0.50, 0.495, 0.485);
+/// Broken stone, fresher and paler: scree and talus.
+uniform vec3 loose_stone : source_color = vec3(0.58, 0.57, 0.55);
+/// The city's white stone, where the builders cut the spur.
+uniform vec3 dressed_stone : source_color = vec3(0.84, 0.83, 0.80);
 /// Dressed faces: width and height of a block, m.
 uniform vec2 block = vec2(1.04, 0.52);
-uniform float snow_line = 1050.0;
+/// Snow, as mountain.gdshader has it.
+uniform vec3 snow_colour : source_color = vec3(0.93, 0.95, 0.97);
+/// Photographed rock for its grain and bumps close up (Poly Haven, CC0),
+/// laid on from the three sides; its colour counts only as light and dark.
+uniform sampler2D detail_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D detail_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform vec3 detail_mean = vec3(0.236, 0.148, 0.086);
+/// Width of rock one repeat of the picture covers, m.
+uniform float detail_size = 7.0;
+/// West of this the mountain mesh (mountain.gdshader) takes over: the
+/// colours go over to its over the last few hundred metres.
+uniform float mesh_edge = -3060.0;
 group_uniforms;
 
 #include "res://maps/shaders/clouds.gdshaderinc"
+
+/// A normal map's direction, from its red and green.
+vec3 unpack_normal(vec4 t) {
+	vec2 xy = t.rg * 2.0 - 1.0;
+	return vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
+}
 
 
 
@@ -570,56 +592,112 @@ void fragment() {
 	vec3 wpos = v_vertex;
 	vec3 n = w_normal;
 	float slope = 1.0 - n.y;
+	float dist = length(wpos - v_camera_pos);
 	// The colour map is read as sRGB: the masks are linear.
 	vec3 masks = pow(clamp(color_map.rgb, 0.0, 1.0), vec3(1.0 / 2.2));
 	float carved = 1.0 - masks.r;
-	float green_ok = masks.g;
+	float snow_lies = 1.0 - masks.g;
 	float scree = 1.0 - masks.b;
 	float hollow = color_map.a * 2.0 - 1.0;
 	float n_mid = texture(noise_tex, wpos.xz / 140.0).r;
 	float n_mid2 = texture(noise_tex, wpos.xz / 310.0 + 0.4).r;
 	float n_fine = texture(noise_tex, wpos.xz / 9.0).r;
 	float n_grain = texture(noise_tex, wpos.xz / 1.3).r;
+	float n_patch = texture(noise_tex, wpos.xz / 420.0 + vec2(0.61, 0.17)).r;
 
 	// Grass as field.gdshader draws the plain where no plot is, going over
 	// to the mountain's scrub higher up.
 	vec3 field = plain * vec3(1.01, 0.99, 0.875) * (0.8 + 0.4 * n_mid);
 	field = mix(field, field * vec3(1.35, 1.12, 0.75), smoothstep(0.35, 0.7, texture(noise_tex, wpos.xz / 1700.0 + 0.2).r) * 0.55);
 	field *= 0.84 + 0.16 * n_fine + 0.16 * n_grain;
-	vec3 scrub = mix(vec3(0.10, 0.17, 0.05), vec3(0.16, 0.17, 0.07), n_mid2) * (0.8 + 0.4 * texture(noise_tex, wpos.xz / 37.0).r);
-	vec3 grass = mix(field, scrub, smoothstep(25.0, 180.0, wpos.y));
+	vec3 scrub = mix(vec3(0.035, 0.05, 0.015), vec3(0.075, 0.075, 0.03), n_mid2) * (0.8 + 0.4 * texture(noise_tex, wpos.xz / 37.0).r);
+	scrub *= 0.84 + 0.16 * n_fine + 0.16 * n_grain;
+	vec3 grass = mix(field, scrub, smoothstep(25.0, 200.0, wpos.y));
 
-	// Rock: the hill's white limestone (stone.gdshader's natural rock), its
-	// beds level, its cracks drawn on whichever plane the face is nearest.
-	vec3 bw = pow(abs(n), vec3(4.0));
-	bw /= bw.x + bw.y + bw.z;
-	float crags = texture(noise_tex, vec2(wpos.z / 31.0, wpos.y / 47.0) + 0.3).r * bw.x
-			+ texture(noise_tex, wpos.xz / 31.0 + 0.3).r * bw.y
-			+ texture(noise_tex, vec2(wpos.x / 31.0, wpos.y / 47.0) + 0.3).r * bw.z;
-	float streak = texture(noise_tex, vec2(wpos.z / 6.0, wpos.y / 110.0)).r * bw.x
-			+ 0.5 * bw.y
-			+ texture(noise_tex, vec2(wpos.x / 6.0, wpos.y / 110.0)).r * bw.z;
-	float beds = texture(noise_tex, vec2(wpos.x / 700.0 + wpos.z / 1100.0, wpos.y / 9.0 + n_mid2 * 0.25)).r;
-	vec3 rock = stone * mix(vec3(0.62, 0.60, 0.58), vec3(0.95, 0.93, 0.90), beds) * (0.68 + 0.64 * crags);
-	// Joints in the rock: thin dark seams where the crack pattern crosses its middle.
-	float seam = 1.0 - smoothstep(0.0, 0.035, abs(crags - 0.5));
-	rock *= 1.0 - 0.35 * seam * (1.0 - smoothstep(150.0, 600.0, length(wpos - v_camera_pos)));
-	rock *= 0.82 + 0.3 * streak;
-	// Whole faces lighter or darker, warmer or greyer.
+	// The photographed rock, from the three sides (each side's picture
+	// mirrored to its normal), for grain and bumps; not seen from far off.
+	float near = 1.0 - smoothstep(100.0, 260.0, dist);
+	float grain = 1.0;
+	vec3 rock_n = n;
+	if (near > 0.0) {
+		vec3 bw = pow(abs(n), vec3(6.0));
+		bw /= bw.x + bw.y + bw.z;
+		// (Sides that would add little are not read at all.)
+		bw *= step(0.06, bw);
+		bw /= bw.x + bw.y + bw.z;
+		vec3 s = sign(n);
+		// (Warped by a slow wobble, so that its repeats do not line up.)
+		vec3 p = wpos / detail_size + (vec3(n_mid, n_fine, n_mid2) - 0.5) * 1.7;
+		vec3 lum = vec3(0.0);
+		vec3 tx = vec3(0.0, 0.0, 1.0);
+		vec3 ty = tx;
+		vec3 tz = tx;
+		// (Coordinates and their slopes across the pixel are worked out
+		// before the branches, where every pixel still runs alongside its
+		// neighbours.)
+		vec2 ux = vec2(p.z * s.x, -p.y);
+		vec2 uy = vec2(p.x * s.y, p.z) * 0.71 + 0.37;
+		vec2 uz = vec2(-p.x * s.z, -p.y) + 0.53;
+		vec4 gx = vec4(dFdx(ux), dFdy(ux));
+		vec4 gy = vec4(dFdx(uy), dFdy(uy));
+		vec4 gz = vec4(dFdx(uz), dFdy(uz));
+		if (bw.x > 0.0) {
+			lum.x = dot(textureGrad(detail_albedo, ux, gx.xy, gx.zw).rgb, vec3(0.3, 0.6, 0.1));
+			tx = unpack_normal(textureGrad(detail_normal, ux, gx.xy, gx.zw));
+		}
+		if (bw.y > 0.0) {
+			lum.y = dot(textureGrad(detail_albedo, uy, gy.xy, gy.zw).rgb, vec3(0.3, 0.6, 0.1));
+			ty = unpack_normal(textureGrad(detail_normal, uy, gy.xy, gy.zw));
+		}
+		if (bw.z > 0.0) {
+			lum.z = dot(textureGrad(detail_albedo, uz, gz.xy, gz.zw).rgb, vec3(0.3, 0.6, 0.1));
+			tz = unpack_normal(textureGrad(detail_normal, uz, gz.xy, gz.zw));
+		}
+		grain = mix(1.0, clamp(dot(lum, bw) / dot(detail_mean, vec3(0.3, 0.6, 0.1)), 0.6, 1.4), 0.7 * near);
+		// Whiteout blend of the three into a world normal.
+		// (Its bumps fade sooner than its grain: further off they would show
+		// as a pattern repeating every few metres.)
+		float k = (1.0 - smoothstep(40.0, 180.0, dist)) * 0.8;
+		tx.xy *= k;
+		ty.xy *= k;
+		tz.xy *= k;
+		// (Each picture's top is up the face, or north on level ground.)
+		vec3 wx = vec3(abs(tx.z) * n.x, tx.y + n.y, tx.x * s.x + n.z);
+		vec3 wy = vec3(ty.x * s.y + n.x, abs(ty.z) * n.y, -ty.y + n.z);
+		vec3 wz = vec3(-tz.x * s.z + n.x, tz.y + n.y, abs(tz.z) * n.z);
+		rock_n = normalize(wx * bw.x + wy * bw.y + wz * bw.z);
+	}
+
+	// Rock: the mountain's limestone, weathered grey, whole faces lighter
+	// or darker, warmer or cooler; on the steep faces faint bands where the
+	// beds crop out (dipping as the beds in the shape do), and grey streaks
+	// where water runs down.
 	float n_face = texture(noise_tex, wpos.xz / 260.0 + vec2(0.3, 0.7)).r;
-	rock *= mix(vec3(0.78, 0.76, 0.74), vec3(1.04, 1.0, 0.94), n_face);
-	// Weathered greyer up the mountain, towards the range behind.
-	rock = mix(rock, rock * vec3(0.46, 0.46, 0.49), smoothstep(250.0, 1300.0, wpos.y + (n_mid2 - 0.5) * 300.0));
-	// Loose stone below the faces: paler, finer.
-	vec3 gravel = stone * vec3(0.86, 0.84, 0.80) * (0.78 + 0.22 * n_grain) * (0.85 + 0.3 * n_fine);
+	vec3 rock = stone * mix(vec3(0.78, 0.78, 0.80), vec3(1.13, 1.10, 1.05), n_face);
+	rock *= 0.9 + 0.2 * n_mid2;
+	float steep = smoothstep(0.2, 0.5, slope);
+	float yb = wpos.y + 0.035 * wpos.x - 0.02 * wpos.z;
+	float band = texture(noise_tex, vec2(wpos.x / 900.0 + wpos.z / 1300.0, yb / 13.0 + n_mid2 * 0.3)).r;
+	rock *= mix(1.0, 0.92 + 0.16 * band, steep);
+	vec3 bw2 = abs(n) / (abs(n.x) + abs(n.z) + 1e-4);
+	float streak = texture(noise_tex, vec2(wpos.z / 5.0, wpos.y / 90.0)).r * bw2.x + texture(noise_tex, vec2(wpos.x / 5.0, wpos.y / 90.0)).r * bw2.z;
+	rock *= 1.0 - 0.24 * smoothstep(0.45, 0.85, streak) * steep;
+	rock *= grain;
+	// Lower down, where grass grows round it, the rock is greyer and
+	// greener with lichen and damp.
+	rock *= mix(vec3(0.80, 0.84, 0.76), vec3(1.0), smoothstep(150.0, 800.0, wpos.y + (n_mid2 - 0.5) * 300.0));
+	// Loose stone: paler, finer, a little warmer.
+	vec3 gravel = loose_stone * (0.86 + 0.14 * n_fine) * (0.9 + 0.2 * n_grain) * mix(1.0, sqrt(grain), 0.8);
 
-	// Grass holds on steeper ground low down than high up.
-	float hold = mix(0.42, 0.22, smoothstep(80.0, 600.0, wpos.y));
-	float n_patch = texture(noise_tex, wpos.xz / 420.0 + vec2(0.61, 0.17)).r;
-	float bare = smoothstep(hold - 0.12, hold + 0.12, slope + (n_patch - 0.5) * 0.35 + (n_mid - 0.5) * 0.15 + (crags - 0.5) * 0.1);
-	float green = green_ok * (1.0 - bare) * (1.0 - smoothstep(520.0, 950.0, wpos.y + (n_mid2 - 0.5) * 400.0));
-	vec3 col = mix(rock, gravel, scree * (1.0 - bare * 0.6));
-	col = mix(col, grass, green * (1.0 - scree * 0.8));
+	// Grass holds on steeper ground low down than high up, more in hollows
+	// (where soil gathers), less on scree; none high up.
+	float hold = mix(0.42, 0.2, smoothstep(80.0, 700.0, wpos.y));
+	float soil = hold + (n_patch - 0.5) * 0.3 + (n_fine - 0.5) * 0.12 + (n_grain - 0.5) * 0.05 + 0.08 * hollow;
+	float green = 1.0 - smoothstep(soil - 0.05, soil + 0.05, slope);
+	green *= 1.0 - smoothstep(700.0, 1050.0, wpos.y + (n_mid2 - 0.5) * 400.0);
+	green *= (1.0 - smoothstep(0.2, 0.7, scree + (n_fine - 0.5) * 0.3)) * (1.0 - carved);
+	vec3 col = mix(rock, gravel, smoothstep(0.15, 0.6, scree + (n_fine - 0.5) * 0.25 + (n_grain - 0.5) * 0.1));
+	col = mix(col, grass, green);
 
 	// Cut and dressed by the builders: coursed blocks on the faces, a
 	// tooled floor on the level.
@@ -629,27 +707,50 @@ void fragment() {
 		float row = floor(wpos.y / block.y);
 		float bx = u / block.x + 0.5 * mod(row, 2.0) + random(vec2(row, 2.0)) * 0.4;
 		float shade = random(vec2(floor(bx), row));
-		float dist = length(wpos - v_camera_pos);
 		float detail = (1.0 - smoothstep(60.0, 260.0, dist)) * (1.0 - smoothstep(0.25, 0.8, max(fwidth(u / block.x), fwidth(wpos.y / block.y))));
 		vec2 f = vec2(fract(bx), fract(wpos.y / block.y));
 		float edge = min(min(f.x, 1.0 - f.x) * block.x, min(f.y, 1.0 - f.y) * block.y);
-		vec3 built = stone * (0.90 + 0.14 * mix(0.5, shade, detail));
+		vec3 built = dressed_stone * (0.90 + 0.14 * mix(0.5, shade, detail));
 		built *= 1.0 - 0.2 * detail * (1.0 - smoothstep(0.0, 0.018, edge));
-		vec3 floor_ = stone * vec3(0.80, 0.79, 0.76) * (0.86 + 0.28 * texture(noise_tex, wpos.xz / 23.0).r);
+		vec3 floor_ = dressed_stone * vec3(0.80, 0.79, 0.76) * (0.86 + 0.28 * texture(noise_tex, wpos.xz / 23.0).r);
 		built = mix(floor_, built, smoothstep(0.25, 0.5, slope));
 		col = mix(col, built * (0.88 + 0.2 * streak), carved);
 	}
 
 	// Gullies and the feet of faces in shade and damp, ridges catching light.
-	col *= 1.0 - 0.38 * max(hollow, 0.0) + 0.08 * max(-hollow, 0.0);
+	// (Less on grass, which fills the small hollows.)
+	col *= 1.0 - (0.4 - 0.25 * green) * max(hollow, 0.0) + 0.1 * max(-hollow, 0.0);
 
-	// Higher up, snow holds on steeper rock (as mountain.gdshader).
-	float steep = mix(0.38, 0.72, smoothstep(snow_line, snow_line + 650.0, wpos.y));
-	float snow = smoothstep(snow_line - 120.0, snow_line + 160.0, wpos.y + (n_mid2 - 0.5) * 500.0 + (n_fine - 0.5) * 120.0)
-			* (1.0 - smoothstep(steep, steep + 0.24, slope + (n_fine - 0.5) * 0.15));
-	col = mix(col, vec3(0.86, 0.89, 0.94), snow);
+	// Snow where the tool found it lies (high, not too steep, in couloirs),
+	// its edge broken up; not on what is too steep close up.
+	float sn = snow_lies + (n_fine - 0.5) * 0.3 + (n_grain - 0.5) * 0.12 + (n_mid - 0.5) * 0.15;
+	float snow = smoothstep(0.38, 0.62, sn) * (1.0 - smoothstep(0.6, 0.85, slope - 0.3 * snow_lies));
+	col = mix(col, snow_colour * (0.94 + 0.06 * n_fine), snow);
+
+	// Towards the west edge, over to the mountain mesh's colours
+	// (mountain.gdshader), which carries on from there.
+	float to_mesh = smoothstep(mesh_edge + 400.0, mesh_edge + 20.0, wpos.x);
+	if (to_mesh > 0.0) {
+		float beds = texture(noise_tex, vec2(wpos.x / 700.0 + wpos.z / 1100.0, wpos.y / 25.0 + n_mid2 * 0.25)).r;
+		float m_fine = texture(noise_tex, wpos.xz / 37.0).r;
+		vec3 m_rock = mix(vec3(0.10, 0.095, 0.095), vec3(0.20, 0.19, 0.18), beds) * (0.75 + 0.5 * m_fine);
+		m_rock = mix(m_rock, m_rock * vec3(1.12, 1.0, 0.86), texture(noise_tex, wpos.xz / 2300.0).r);
+		vec3 m_scrub = mix(vec3(0.10, 0.17, 0.05), vec3(0.16, 0.17, 0.07), n_mid2) * (0.8 + 0.4 * m_fine);
+		float m_green = (1.0 - smoothstep(60.0, 520.0, wpos.y + (n_mid2 - 0.5) * 300.0)) * (1.0 - smoothstep(0.25, 0.5, slope));
+		vec3 m_col = mix(m_rock, m_scrub, m_green);
+		float m_steep = mix(0.38, 0.72, smoothstep(1050.0, 1700.0, wpos.y));
+		float m_snow = smoothstep(930.0, 1210.0, wpos.y + (n_mid2 - 0.5) * 500.0 + (m_fine - 0.5) * 120.0)
+				* (1.0 - smoothstep(m_steep, m_steep + 0.24, slope + (m_fine - 0.5) * 0.15));
+		m_col = mix(m_col, vec3(0.86, 0.89, 0.94), m_snow);
+		col = mix(col, m_col, to_mesh);
+	}
+
+	// The rock's bumps, not under grass or snow.
+	float bumpy = (1.0 - green) * (1.0 - snow * 0.8) * (1.0 - carved) * (1.0 - to_mesh);
+	vec3 shade_n = normalize(mix(n, rock_n, bumpy));
+	NORMAL = mat3(VIEW_MATRIX) * shade_n;
 
 	ALBEDO = col * cloud_light(wpos);
-	ROUGHNESS = mix(mix(0.92, 1.0, green), 0.6, snow);
-	SPECULAR = mix(0.25, 0.15, green);
+	ROUGHNESS = mix(mix(0.9, 1.0, green), 0.6, snow);
+	SPECULAR = mix(mix(0.3, 0.15, green), 0.3, snow);
 }
