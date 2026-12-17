@@ -275,6 +275,11 @@ func _ready() -> void:
 	Daylight.apply(map, time)
 	cloud_shade = Daylight.cloud_shadows(map, time)
 	RenderingServer.global_shader_parameter_set("cloud_shade", cloud_shade)
+	# The clouds' texture is set here, not in project.godot: a texture named
+	# there is loaded by the render thread as it starts, which with
+	# `--render-thread separate` waits for the main thread while the main
+	# thread waits for it (Godot 4.7 hangs before the first frame).
+	RenderingServer.global_shader_parameter_set("cloud_tex", preload("res://maps/clouds.tres"))
 
 	# The drone simulates on its own thread, so it needs its own copy of
 	# everything solid, handed over before it enters the tree.

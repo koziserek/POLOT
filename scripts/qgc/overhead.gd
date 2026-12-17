@@ -28,6 +28,7 @@ func _initialize() -> void:
 	var daylight = load("res://maps/daylight.gd")
 	daylight.apply(map, hour)
 	RenderingServer.global_shader_parameter_set("cloud_shade", daylight.cloud_shadows(map, hour))
+	RenderingServer.global_shader_parameter_set("cloud_tex", load("res://maps/clouds.tres"))
 	for i in 10:
 		await process_frame
 	# From this far up nothing would show its detail: everything is drawn
