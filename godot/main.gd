@@ -52,6 +52,7 @@ const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
 const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
+const Picture := preload("res://picture.gd")
 const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
 const CAMERA_TILT_STEP_DEG := 5.0
@@ -246,21 +247,16 @@ func _ready() -> void:
 				var parts := arg.trim_prefix("--gates=").split(",")
 				gate_size = parts[0]
 				gate_style = parts[1] if parts.size() > 1 else gate_style
-	# Smoothed edges: `--aa=off`, `smaa` (edges found in the finished
-	# picture, nearly free), `2x` (the default: each edge also drawn at two
-	# points a pixel, which steadies thin things and leaves in flight), `4x`
-	# or `8x`. Given on the command line, it holds from the start screen too.
+	# Smoothed edges and the resolution the world is drawn at (picture.gd):
+	# the start screen's choice (FSR 2 from 77 % unless changed), or
+	# `--aa=off`, `smaa`, `2x`, `4x`, `8x`,
+	# `taa`, `fsr2` or `fsr2-0.77` on the command line, which holds from
+	# the start screen too.
 	# `--borderless`: no title bar, so that a recording of the window is
 	# the picture alone.
 	if "--borderless" in args:
 		Settings.borderless(get_window())
-	var smoothing := "2x"
-	for arg in args:
-		if arg.begins_with("--aa="):
-			smoothing = arg.trim_prefix("--aa=")
-	var view := get_viewport()
-	view.msaa_3d = {"2x": Viewport.MSAA_2X, "4x": Viewport.MSAA_4X, "8x": Viewport.MSAA_8X}.get(smoothing, Viewport.MSAA_DISABLED)
-	view.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if smoothing == "off" else Viewport.SCREEN_SPACE_AA_SMAA
+	Picture.apply(get_viewport(), Picture.chosen(args))
 	var map: Node
 	if map_path.begins_with(FabMap.PACKS_DIR):
 		# The demo level of a converted scenery pack, see maps/fab_map.gd.
@@ -940,6 +936,8 @@ func _apply_lens() -> void:
 		fisheye_view.msaa_3d = root.msaa_3d
 		fisheye_view.screen_space_aa = root.screen_space_aa
 		fisheye_view.use_taa = root.use_taa
+		fisheye_view.scaling_3d_mode = root.scaling_3d_mode
+		fisheye_view.scaling_3d_scale = root.scaling_3d_scale
 		fisheye_view.use_debanding = root.use_debanding
 		fisheye_view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
 		add_child(fisheye_view)
@@ -1277,6 +1275,11 @@ func _fc_arm_state(fc: Dictionary) -> String:
 	return state
 
 
+## The numbers of the settings lines (`hud_info`) and when they are next read.
+var _info_numbers := [0.0, "", 0.0, 0.0, 0]
+var _info_due := 0
+
+
 func _update_hud() -> void:
 	var state := "DISARMED"
 	var paused := "PAUSED (P)\n" if drone.is_paused() else ""
@@ -1309,7 +1312,6 @@ func _update_hud() -> void:
 	var device := drone.get_stick_device()
 	if device.is_empty():
 		device = "keyboard"
-	var loop := drone.get_loop_stats()
 	var fc := drone.get_flight_controller()
 	# From one step in a hundred it can be felt.
 	if drone.get_fc_missed_fraction() >= 0.01:
@@ -1354,6 +1356,16 @@ func _update_hud() -> void:
 	var air := drone.get_wind()
 	if track_name != "":
 		device += "  |  track: " + track_name
+	if not hud_info.visible:
+		return
+	# The sim's rate and lateness and the frame rate, four times a second:
+	# read no faster, and a line written anew is laid out anew (a quarter
+	# of a millisecond of the main thread at 4K, every frame).
+	var now := Time.get_ticks_msec()
+	if now >= _info_due:
+		_info_due = now + 250
+		var loop := drone.get_loop_stats()
+		_info_numbers = [loop.x, drone.get_loop_scheduling(), loop.y, drone.get_late_step_fraction() * 100.0, Engine.get_frames_per_second()]
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
 	hud_info.text = "camera %s %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (E), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc then Q quit, F1 or ? all keys  |  radio: %s (M)" % [
 		"on its gimbal (G, arrows)," if gimbal else "tilt",
@@ -1366,11 +1378,11 @@ func _update_hud() -> void:
 		device,
 		fc,
 		wind_text,
-		loop.x,
-		drone.get_loop_scheduling(),
-		loop.y,
-		drone.get_late_step_fraction() * 100.0,
-		Engine.get_frames_per_second(),
+		_info_numbers[0],
+		_info_numbers[1],
+		_info_numbers[2],
+		_info_numbers[3],
+		_info_numbers[4],
 		Radio.status(),
 	]
 
