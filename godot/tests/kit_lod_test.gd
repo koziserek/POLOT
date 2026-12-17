@@ -122,7 +122,17 @@ func _dither() -> void:
 		_check("made once", Dither.material(plain) == faded and Dither.material(faded) == faded)
 	var glowing := StandardMaterial3D.new()
 	glowing.emission_enabled = true
-	_check("one it cannot write out keeps Godot's fade", Dither.material(glowing) == null)
+	glowing.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	glowing.emission_texture = PlaceholderTexture2D.new()
+	glowing.emission_energy_multiplier = 2.0
+	var glowing_faded := Dither.material(glowing) as ShaderMaterial
+	_check("a glowing one (the kits' window glass) keeps its glow", glowing_faded != null
+			and glowing_faded.shader.code.contains("EMISSION = emission.rgb * texture(texture_emission")
+			and glowing_faded.get_shader_parameter("texture_emission") == glowing.emission_texture
+			and is_equal_approx(float(glowing_faded.get_shader_parameter("emission_energy")), 2.0))
+	var rim := StandardMaterial3D.new()
+	rim.rim_enabled = true
+	_check("one it cannot write out keeps Godot's fade", Dither.material(rim) == null)
 	var source := Shader.new()
 	# Named first: its include is found from where it is.
 	source.resource_path = "res://maps/shaders/test_only.gdshader"

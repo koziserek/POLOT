@@ -20,7 +20,7 @@
 # graphics card has finished the frame, since weston's headless backend
 # offers no explicit sync (wp_linux_drm_syncobj); the main thread and the
 # graphics card then take turns and their times add up. Through XWayland
-# they overlap. Each run writes
+# they overlap. The game runs without sound. Each run writes
 # <out-dir>/<map>-<label>-<n>.json and the table lines to <out-dir>/bench.log.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -114,7 +114,7 @@ i=1
 while [ $i -le "$REPEAT" ]; do
 	FILE="$OUT/$MAP-$LABEL-${RES}-$i.json"
 	echo "== $MAP $LABEL $RES run $i" | tee -a "$OUT/bench.log"
-	run timeout -k 10 "${BENCH_TIMEOUT:-900}" "$GODOT" $GODOT_ARGS --path "$ROOT/godot" --resolution "$RES" -s res://tools/bench.gd -- "$@" --out="$FILE" 2>&1 \
+	run timeout -k 10 "${BENCH_TIMEOUT:-900}" "$GODOT" --audio-driver Dummy $GODOT_ARGS --path "$ROOT/godot" --resolution "$RES" -s res://tools/bench.gd -- "$@" --out="$FILE" 2>&1 \
 		| grep --line-buffered "^BENCH\|ERROR\|SCRIPT ERROR" | tee -a "$OUT/bench.log"
 	i=$((i + 1))
 done

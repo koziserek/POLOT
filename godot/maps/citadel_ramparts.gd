@@ -936,10 +936,52 @@ func _tower(bearing: float, radius: float, floor_y: float) -> void:
 	Towers.build(_tower_tools(), {"centre": centre, "u": u, "radius": radius, "thick": TOWER_SHELL,
 			"foot": -1.0, "floors": floors, "doors": doors, "face": R - TOWER_AT, "clip_to": WALK,
 			"stair": PI / 3.0, "loops_from": 7.0, "window_from": WALK})
+	_passage_sides(centre, u, radius, walk, doors)
 	var face := R - 0.4
 	var meets := acos(clampf((face * face - TOWER_AT * TOWER_AT - radius * radius) / (2.0 * TOWER_AT * radius), -1.0, 1.0))
 	_batter(centre, u, radius, meets)
 	_crown(centre, u, radius, floor_y)
+
+
+## The passage's doorways are whole pieces of the shell left out, wider than
+## the passage: what of them lies either side of it is walled up again, so
+## the doorway is the passage's width. On the field side it would otherwise
+## open past the walk's edge, down to the ground. The field side's wall
+## stands a little into the passage, over the walk's curved edge.
+func _passage_sides(centre: Vector3, u: Vector3, radius: float, walk: float, doors: Array) -> void:
+	var t := _tower_tools()
+	var frame := Transform3D(Basis(u, Vector3.UP, Vector3.UP.cross(u)), centre)
+	var half_seg := PI / 24
+	var inner := radius - TOWER_SHELL
+	var inner_line := inner * cos(half_seg)
+	var big := 100.0
+	var field := walk + PASSAGE_HALF - 0.25
+	var city := walk - PASSAGE_HALF
+	var sides := [PackedVector2Array([Vector2(field, -big), Vector2(big, -big), Vector2(big, big), Vector2(field, big)]),
+			PackedVector2Array([Vector2(-big, -big), Vector2(city, -big), Vector2(city, big), Vector2(-big, big)])]
+	for d: Array in doors:
+		# The passage's doorways only (not a gate tower's doors).
+		if absf(float(d[1]) - WALK) > 0.05 or float(d[2]) < radius - 0.01:
+			continue
+		var at: float = d[0]
+		var piece := PackedVector2Array([Vector2.from_angle(at - half_seg) * inner, Vector2.from_angle(at + half_seg) * inner,
+				Vector2.from_angle(at + half_seg) * radius, Vector2.from_angle(at - half_seg) * radius])
+		var dir := Vector2.from_angle(at)
+		for side: PackedVector2Array in sides:
+			for poly: PackedVector2Array in Geometry2D.intersect_polygons(piece, side):
+				var mid := Vector2.ZERO
+				for p in poly:
+					mid += p / poly.size()
+				for k in poly.size():
+					var p: Vector2 = poly[k]
+					var q: Vector2 = poly[(k + 1) % poly.size()]
+					if p.distance_to(q) < 0.001:
+						continue
+					# The shell's inside face is limewashed.
+					var inside := absf(p.dot(dir) - inner_line) < 0.01 and absf(q.dot(dir) - inner_line) < 0.01
+					var e := (p + q) * 0.5 - mid
+					Towers._quad(t["pale"] if inside else t["stone"], frame * Vector3(p.x, WALK, p.y), frame * Vector3(q.x, WALK, q.y),
+							frame * Vector3(q.x, WALK + PASSAGE_HEIGHT, q.y), frame * Vector3(p.x, WALK + PASSAGE_HEIGHT, p.y), frame.basis * Vector3(e.x, 0.0, e.y))
 
 
 ## The towers either side of gates 2 to 6: the greybox has them as blocks

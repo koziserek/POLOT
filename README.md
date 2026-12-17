@@ -6,6 +6,12 @@ low-latency control loop and real Betaflight firmware.
 What state it is all in, what has been checked, the caveats, and how to
 reach the firmwares' configurators: [docs/STATUS.md](docs/STATUS.md).
 
+A film of Citadel v2 (65 s, with music), made with the game's film rig
+(`scripts/film/`): [3840x2160](https://github.com/koziserek/POLOT/releases/download/v0.4.6/POLOT-citadel-2160p.mp4)
+(1.1 GB) or [1280x720](https://github.com/koziserek/POLOT/releases/download/v0.4.6/POLOT-citadel-720p.mp4)
+(97 MB). They hang on the 0.4.6 release but are not part of the game's
+download.
+
 ## How the loop works
 
 ```text
@@ -443,7 +449,10 @@ towers have a passage in from the street through the wall's foot, and the
 wall-walk passes through every tower by doorways in its flanks, along the
 field half of the walk, so that the back of the tower stands whole down to
 the walk (along the walk's middle the passage would cross the curved shell
-nearly lengthwise and take away most of the back). Below the wall-walk
+nearly lengthwise and take away most of the back). The doorways are the
+passage's width: they are whole pieces of the shell left out, and what of
+those lies either side of the passage is walled up again (on the field
+side it would open past the walk's edge, down to the ground). Below the wall-walk
 the towers have only arrow loops; windows (open, to fly through) are only
 above it, out of a ladder's reach. The two towers either side of each of
 gates 2 to 6 are hollow and square, built in place of the greybox's
@@ -795,7 +804,9 @@ by one of them. Godot's own visibility-range fade draws a fading thing
 half see-through instead (alpha-blended, without depth and without motion
 for FSR 2), which made a ring of glassy, flickering houses round the
 camera. For this the kits' materials are drawn by shaders of the same look
-written out for them; the few with features those do not cover, and the
+written out for them, the glowing window glass of the Gothic kit's houses
+and round towers too (without it a whole house or tower with a window kept
+Godot's fade); the few with features those do not cover, and the
 kit trees, keep Godot's fade. `POLOT_NO_KIT_LOD=1` draws the kits as saved,
 to compare.
 

@@ -150,7 +150,7 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 	if m == null or base is ORMMaterial3D:
 		return null
 	if m.transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR] \
-			or m.shading_mode != BaseMaterial3D.SHADING_MODE_PER_PIXEL or m.emission_enabled \
+			or m.shading_mode != BaseMaterial3D.SHADING_MODE_PER_PIXEL or (m.emission_enabled and m.emission_on_uv2) \
 			or m.rim_enabled or m.clearcoat_enabled or m.anisotropy_enabled or m.heightmap_enabled \
 			or m.subsurf_scatter_enabled or m.subsurf_scatter_transmittance_enabled or m.backlight_enabled \
 			or m.refraction_enabled or m.detail_enabled or m.bent_normal_enabled \
@@ -176,7 +176,9 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 	if m.disable_fog:
 		modes.append("fog_disabled")
 	var scissor := m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	var key := "%s|%s|%s|%s|%s|%s" % [modes, sampling, m.normal_enabled, m.ao_enabled, scissor, m.vertex_color_use_as_albedo]
+	# Glowing: -1 none, else the operator (add, multiply).
+	var glow := m.emission_operator if m.emission_enabled else -1
+	var key := "%s|%s|%s|%s|%s|%s|%s" % [modes, sampling, m.normal_enabled, m.ao_enabled, scissor, m.vertex_color_use_as_albedo, glow]
 	if not _shaders.has(key):
 		var code := "shader_type spatial;\nrender_mode %s;\n" % ", ".join(modes)
 		code += "uniform vec4 albedo : source_color;\n"
@@ -193,6 +195,9 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 			code += "uniform vec4 ao_texture_channel;\nuniform float ao_light_affect;\n"
 		if scissor:
 			code += "uniform float alpha_scissor_threshold;\n"
+		if glow >= 0:
+			code += "uniform vec4 emission : source_color;\nuniform float emission_energy;\n"
+			code += "uniform sampler2D texture_emission : source_color, hint_default_black, %s;\n" % sampling
 		code += "void vertex() {\n\tUV = UV * uv1_scale.xy + uv1_offset.xy;\n}\n"
 		code += "void fragment() {\n"
 		code += "\tvec4 albedo_tex = texture(texture_albedo, UV);\n"
@@ -206,6 +211,10 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 			code += "\tNORMAL_MAP = texture(texture_normal, UV).rgb;\n\tNORMAL_MAP_DEPTH = normal_scale;\n"
 		if m.ao_enabled:
 			code += "\tAO = dot(texture(texture_ambient_occlusion, UV), ao_texture_channel);\n\tAO_LIGHT_AFFECT = ao_light_affect;\n"
+		if glow == BaseMaterial3D.EMISSION_OP_ADD:
+			code += "\tEMISSION = (emission.rgb + texture(texture_emission, UV).rgb) * emission_energy;\n"
+		elif glow == BaseMaterial3D.EMISSION_OP_MULTIPLY:
+			code += "\tEMISSION = emission.rgb * texture(texture_emission, UV).rgb * emission_energy;\n"
 		if scissor:
 			code += "\tALPHA = albedo.a * albedo_tex.a;\n\tALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;\n"
 		code += "}\n"
@@ -240,6 +249,14 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 		set.call("ao_light_affect", m.ao_light_affect)
 	if scissor:
 		set.call("alpha_scissor_threshold", m.alpha_scissor_threshold)
+	if glow >= 0:
+		set.call("emission", m.emission)
+		set.call("texture_emission", m.emission_texture)
+		# As Godot has it: the intensity counts only with physical light units.
+		var energy := m.emission_energy_multiplier
+		if ProjectSettings.get_setting("rendering/lights_and_shadows/use_physical_light_units", false):
+			energy *= m.emission_intensity
+		set.call("emission_energy", energy)
 	return made
 
 
