@@ -21,7 +21,15 @@
         version = "0.4.5";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ];
+          # With the files outside crates/ that the code takes in whole
+          # (include_str!).
+          fileset = lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            ./crates
+            ./scripts/rotorflight-defaults.cli
+            ./godot/racing_line.gd
+          ];
         };
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = [ "-p" "polot-godot" ];
