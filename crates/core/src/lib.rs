@@ -9,6 +9,7 @@ pub mod control;
 pub mod dynamics;
 pub mod fc;
 pub mod gps;
+pub mod occluder;
 pub mod optical_flow;
 pub mod heli;
 pub mod params;

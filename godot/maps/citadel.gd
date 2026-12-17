@@ -17,6 +17,8 @@ const Waterworks := preload("res://maps/citadel_water.gd")
 const SunShadow := preload("res://maps/sun_shadow.gd")
 
 const STEP := 35.56
+## Where occluders are worked out (x, z): the city and its hill.
+const OCCLUDER_AREA := Rect2(-950.0, -560.0, 1560.0, 1120.0)
 const TIER_RADIUS := [470.0, 400.0, 335.0, 272.0, 210.0, 150.0, 88.0]
 
 ## Direction to the sun: a morning sun, low in the east-south-east, so the
@@ -150,6 +152,9 @@ func _ready() -> void:
 	_build_trees()
 	if race_course:
 		_build_course()
+	# What the hill, the walls and the houses hide from the camera is not
+	# drawn (occlusion culling): their occluder, from what is solid.
+	preload("res://maps/occluders.gd").add_to(self, OCCLUDER_AREA, preload("res://maps/citadel_works.gd").lots())
 	# The model's own "Spawn_..." nodes are the places to start from.
 
 
