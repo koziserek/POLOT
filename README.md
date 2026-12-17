@@ -686,6 +686,28 @@ works, the outer wall with its towers, the lap and the spawn points are the
 same, so a line learnt on one map holds on the others, except round the
 white towers on the ring walls, which only the kit maps have.
 
+How the kit pieces are drawn with distance is set up as the map loads, by
+`maps/kit_lod.gd`, the same on v2 (from its `Dressing/Kit_*` nodes as they
+are saved, edits included; nothing is written back) and on the generated
+citadels. Each piece the kits place is one instance of a multimesh per piece
+and square of ground, some fifteen thousand multimeshes in all, each drawn
+once per material of its piece. Within 200 m of a square its houses are
+drawn so, whole; beyond, the pared-down pieces of the square (no ironwork,
+flat roof slopes, the simplest forms of each) are baked into one mesh with
+one material (`maps/shaders/kit_far.gdshader`, the kits' pictures as layers
+of texture arrays at 512 pixels), one draw call a square instead of about
+fifty. Small things (lanterns, barrels, carts, bushes, ivy) under 1.5 m
+are drawn until they are about four pixels across (at most 150 m); bigger
+ones whole to 90 m and then baked per square, with simpler forms of their
+own, to 400 m. Only things over 1.4 m cast a shadow (2.5 m once baked). The
+baking itself (placing the copies) is done by `MeshMerge` in the game's
+library, a few seconds as v2 loads. Nothing appears or goes at a fixed
+distance any more: whole and baked forms cross-fade (dithered) over 30 m,
+small things fade out, and so do the kit trees at 1 km and the other ranged
+dressing (awnings, dirt, street life, wall openings, the works, the
+ramparts' near and far forms). `POLOT_NO_KIT_LOD=1` draws the kits as
+saved, to compare.
+
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 
 ### The flying school

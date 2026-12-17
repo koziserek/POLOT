@@ -48,6 +48,9 @@ func _ready() -> void:
 		SunShadow.apply(sun, sun.directional_shadow_max_distance)
 	if race_course:
 		_build_course()
+	# The bought kits' pieces drawn by distance (cross-faded, baked per
+	# square of ground as the map loads): kit_lod.gd.
+	preload("res://maps/kit_lod.gd").apply(get_node_or_null("Dressing"))
 	# The grass and flowers round the camera are scattered as it moves, as on
 	# the other citadels (citadel_plants.gd): not saved.
 	var cover: Node3D = preload("res://maps/citadel_plants.gd").new()

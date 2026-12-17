@@ -504,6 +504,8 @@ func _build_street_life() -> void:
 		life.set_meta("collision_faces", life.solid)
 		_houses.kits.commit(_dressing)
 		_houses.kits.commit_props(_dressing)
+		# Drawn by distance (cross-faded, baked per square): kit_lod.gd.
+		preload("res://maps/kit_lod.gd").apply(_dressing)
 
 
 # --- Land --------------------------------------------------------------------
