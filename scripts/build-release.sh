@@ -6,7 +6,8 @@
 #
 # What goes in: the game with its own maps, the Bistro if it has been
 # fetched (scripts/fetch-bistro.sh; it more than doubles the size), the
-# built-in flight controller, and the music in Music/ if there is any. Not
+# built-in flight controller, the Terrain3D plugin (built here if it is not
+# yet: scripts/build-terrain3d.sh), and the music in Music/ if there is any. Not
 # the scenery packs from Fab (godot/fab_assets: the citadels draw their own
 # houses without them), and not the flight-controller firmwares. Citadel v2
 # goes in with the copies of the Fab pieces it is built from, if they are
@@ -43,6 +44,12 @@ else
 	echo "No godot/maps/citadel_v2/fab: Citadel v2 will not be offered in this build."
 fi
 
+# Citadel v2's mountain is a Terrain3D height map: the plugin goes in.
+if [ ! -e godot/addons/terrain_3d/bin/libterrain.linux.release.x86_64.so ]; then
+	echo "Building the Terrain3D plugin..."
+	scripts/build-terrain3d.sh
+fi
+
 echo "Exporting..."
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -74,6 +81,7 @@ fi
 mkdir -p "$OUT/credits"
 cp godot/maps/shore/LICENSE.txt "$OUT/credits/Shoreline-and-Ocean-Waves-LICENSE.txt"
 cp godot/maps/shore/ocean/LICENSE.txt "$OUT/credits/GodotOceanWaves-LICENSE.txt"
+cp godot/addons/terrain_3d/LICENSE.txt "$OUT/credits/Terrain3D-LICENSE.txt"
 cat >"$OUT/README.txt" <<'TXT'
 POLOT: a flight simulator for FPV drones
 

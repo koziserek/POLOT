@@ -283,7 +283,9 @@ where it was a millisecond before, stopped, and a warning goes to stderr
 Whatever should be solid must be registered with the `Drone` node before it
 enters the scene tree: `add_ground_collider(height)`,
 `add_box_collider(transform, size)` or, for arbitrary geometry,
-`add_mesh_collider(mesh.get_faces(), transform)`. `godot/main.gd` does this for
+`add_mesh_collider(mesh.get_faces(), transform)`, and for a height map
+`add_heightfield_collider(heights, cols, rows, spacing, origin)` (a node's
+metadata `collision_heightfields` lists them). `godot/main.gd` does this for
 every mesh in the map, see below. Geometry is static: it cannot be changed once
 the sim is running. Water is not solid; a quad that goes in sinks to the bottom.
 
@@ -578,6 +580,54 @@ godot --path godot -s tools/bake_citadel_v2.gd    # -- --no-kits for the city wi
 `maps/citadel_v2.gd` does what is left at run time: the lap, the grass and
 flowers scattered round the camera as it moves (as on the other citadels),
 the house lamps at dusk, and telling the tree shaders where the camera is.
+
+The mountain and the saddle outside the city wall are shaped as a
+[Terrain3D](#terrain3d) height map: `maps/citadel_v2/terrain/terrain3d.tscn`
+(open it to sculpt; its data is in `maps/citadel_v2/terrain/data/`, 12
+regions of 1024 m with a sample every 2 m, about 12 MB). v2 instances
+`maps/citadel_v2/terrain.tscn` as "Terrain3D", a node that puts the
+terrain in when the plugin is there. The terrain is made by a tool from
+what v2 has, and can be made again after v2 is changed:
+
+```sh
+godot --headless --path godot -s tools/build_citadel_v2_terrain.gd   # -- --preview=/tmp/t.png for a shaded map of it
+```
+
+It starts from the mountain mesh, the saddle (a box of rock 80 m wide and
+152 m high) and the plain's ground, and lays on them: flanks of rock
+leaning on the saddle's sides, sheer and cut into terraces by the wall,
+spreading wider further out, so that the saddle is a spur of the mountain
+with its paved top as it was; gullies down the mountain's fall line,
+ledges where the beds of limestone crop out, crags, and fans of scree
+under the steep parts; and low foothills where the mountain meets the
+plain, in place of the circle it stood on. Everything built keeps the
+ground it stands on: every mesh and multimesh instance standing on the
+ground there (houses, walls, roads, streams, trees, the water works on the
+mountain) keeps the height that was under it, with the shaping fading in
+around it (on the mountain, nothing rises higher than it was within 90 m
+of the waterfall). Where the terrain would lie on or under the plain it
+has holes, and the plain is drawn as before. It replaces the mountain mesh
+east of x = -3060; the rest of that mesh stays (`terrain/mountain_back.res`).
+The tool says which built things now stand in a hollow of the foothills.
+Running it again replaces the terrain, sculpting done on it in the editor
+included; `tools/bake_citadel_v2.gd` empties `maps/citadel_v2/`, terrain
+and all.
+
+The terrain is not painted with Terrain3D's textures: its shader
+(`maps/citadel_v2/terrain/terrain.gdshader`, Terrain3D's own with the
+colouring replaced) draws it as v2's shaders draw the rest, so it meets
+their meshes without a seam: grass as the plain's, scrub higher up, the
+hill's white limestone where it is steep (greyer up the mountain), pale
+scree, snow on the heights, coursed blocks where the builders cut it,
+darker in gullies, and the shadows of clouds. The tool leaves masks for it
+in the colour map (cut, grass, scree, hollow). The scattered grass and
+flowers stand on the terrain where it rises over the plain, and keep off
+its rock.
+
+Without the plugin built v2 still loads, with the mountain as it was
+before, and says so (`POLOT_NO_TERRAIN=1` does the same, to compare). The
+drone collides with the terrain through `collision_heightfields` (see
+[Collisions](#collisions)), and the lap's gates and racing lines see it.
 
 `maps/citadel_simple.tscn` is the same map with `simple` switched on, for a
 graphics card that cannot keep up with the other two. With the bought kits
@@ -1365,18 +1415,25 @@ to 4.8) and builds it, debug and release, into `godot/addons/terrain_3d/`:
     scripts/build-terrain3d.sh
 
 It needs git and Nix (for scons and zig) and takes about 6 minutes the first
-time, seconds after that. zig compiles it against glibc 2.31, as
-`cargo zigbuild` does our library, so the same build serves the editor and
-the build handed out. In the editor, turn the plugin on under Project
-Settings, Plugins, to get its sculpting tools.
+time, seconds after that. `run.sh` runs it once by itself when the plugin
+is missing and Nix is there, and `scripts/build-release.sh` puts the plugin
+in the build handed out, with its licence under `credits/`. zig compiles it
+against glibc 2.31, as `cargo zigbuild` does our library, so the same build
+serves the editor and the build handed out. In the editor, turn the plugin
+on under Project Settings, Plugins, to get its sculpting tools. The Nix
+package (`nix run`) does not have it yet: Citadel v2 is drawn there
+without its terrain.
 
 The drone does not collide with Godot's physics, so it does not feel
-Terrain3D's own collision: a map hands it the terrain's triangles
-(`Terrain3D.generate_nav_mesh_source_geometry(aabb, false)`, as the
-`collision_faces` metadata `_add_colliders` reads), for the part of it that
-can be flown into. A height map has one height per point: overhangs, sheer
-faces and tunnels stay meshes laid over it, with holes painted into the
-terrain where they go in.
+Terrain3D's own collision (turn it off: `collision_mode` Disabled). A map
+hands it the terrain's heights instead: the metadata
+`collision_heightfields` on a node, an Array of {heights, cols, rows,
+spacing, origin}, one per region, which `_add_colliders` gives to
+`Drone.add_heightfield_collider` (a parry3d height field, split along the
+same diagonals as Terrain3D draws, NaN for holes); see
+`maps/citadel_v2/terrain/terrain.gd`. A height map has one height per
+point: overhangs, sheer faces and tunnels stay meshes laid over it, with
+holes in the terrain where they go in.
 
 ### Real Betaflight (optional)
 

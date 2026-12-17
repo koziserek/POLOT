@@ -112,6 +112,8 @@ func _add_colliders(node: Node, texture := 1.0) -> void:
 	if node.get_meta("surface", "") == "plain":
 		texture = 0.2
 	_drone.set_surface_texture(texture)
+	for f: Dictionary in node.get_meta("collision_heightfields", []):
+		_drone.add_heightfield_collider(f["heights"], f["cols"], f["rows"], f["spacing"], f["origin"])
 	if node is Node3D:
 		var xf: Transform3D = node.global_transform
 		if node.has_meta("collision_faces"):

@@ -404,6 +404,7 @@
 [ext_resource type="PackedScene" path="res://maps/citadel_v2/areas/Kit_props.scn" id="402_b46v0"]
 [ext_resource type="PackedScene" path="res://maps/citadel_v2/areas/Kit_trees.scn" id="403_irllx"]
 [ext_resource type="PackedScene" path="res://maps/citadel_v2/areas/Works.scn" id="404_u67e6"]
+[ext_resource type="PackedScene" path="res://maps/citadel_v2/terrain.tscn" id="terrain_t3d"]
 [ext_resource type="Material" path="res://maps/citadel_v2/materials/Environment_material.tres" id="405_fmhus"]
 [ext_resource type="Material" path="res://maps/citadel_v2/materials/Mountain_material.tres" id="406_16ip2"]
 [ext_resource type="ArrayMesh" path="res://maps/citadel_v2/misc/Mountain_mesh.res" id="407_xe202"]
@@ -3818,3 +3819,5 @@ metadata/dive = false
 script = ExtResource("461_212a2")
 
 [node name="Cover" type="Node3D" parent="Ground_cover" unique_id=186213250 groups=["no_collision"]]
+
+[node name="Terrain3D" parent="." instance=ExtResource("terrain_t3d")]

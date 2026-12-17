@@ -1375,6 +1375,8 @@ func _update_hud() -> void:
 ## - a node with the metadata `collision_faces` (triangles as a
 ##   PackedVector3Array, in its own space) uses those instead of its mesh;
 ## - the metadata `ground_plane` adds endless level ground at that height;
+## - the metadata `collision_heightfields` (an Array of {heights, cols, rows,
+##   spacing, origin}, see `add_heightfield_collider`) adds height maps;
 ## - anything in the group "no_collision" is otherwise skipped, children included.
 ## For the optical flow sensor, which finds little to track on water or a
 ## plain floor: a mesh in the group "water" is water (seen, not solid, even
@@ -1393,6 +1395,8 @@ func _add_colliders(node: Node, texture := 1.0) -> void:
 	if node.get_meta("surface", "") == "plain":
 		texture = 0.2
 	drone.set_surface_texture(texture)
+	for f: Dictionary in node.get_meta("collision_heightfields", []):
+		drone.add_heightfield_collider(f["heights"], f["cols"], f["rows"], f["spacing"], f["origin"])
 	if node is Node3D:
 		var xf: Transform3D = node.global_transform
 		if node.has_meta("collision_faces"):
