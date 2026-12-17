@@ -39,6 +39,11 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var map: Node3D = (load(map_path) as PackedScene).instantiate()
 	root.add_child(map)
+	# This tool switches the culling itself (maps/occluder_switch.gd would
+	# switch it off out on the fields and high up).
+	var switch := map.get_node_or_null("Occluders")
+	if switch:
+		switch.set_process(false)
 	var camera := Camera3D.new()
 	camera.fov = 95.0
 	camera.near = 0.02

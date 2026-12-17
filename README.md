@@ -614,7 +614,12 @@ godot --path godot --resolution 1280x720 -s tools/check_occluders.gd -- --map=re
 ```
 
 Only the camera's picture is culled this way: the sun's shadows are still
-drawn for everything (Godot does not use occluders for shadows).
+drawn for everything (Godot does not use occluders for shadows). The
+culling costs about half a millisecond of CPU a frame whatever it hides,
+so `maps/occluder_switch.gd` (on the "Occluders" node) keeps it on only
+while the camera is over the city and lower than 200 m: from out on the
+fields, or from high over the city with all of it in view, it would hide
+almost nothing.
 
 `maps/citadel_v2.gd` does what is left at run time: the lap, the grass and
 flowers scattered round the camera as it moves (as on the other citadels),

@@ -51,13 +51,16 @@ static func build(root: Node3D, area: Rect2, skip: Array = [], floor := -80.0, c
 
 
 ## Add the occluder for `root` as an OccluderInstance3D child named
-## "Occluders", unless the Rust library (which works it out) is missing.
+## "Occluders", unless occlusion culling is off in the project settings or
+## the Rust library (which works it out) is missing.
 static func add_to(root: Node3D, area: Rect2, skip: Array = []) -> OccluderInstance3D:
-	if not ClassDB.class_exists("OccluderBuilder"):
+	if not ProjectSettings.get_setting("rendering/occlusion_culling/use_occlusion_culling", false) or not ClassDB.class_exists("OccluderBuilder"):
 		return null
 	var inst := OccluderInstance3D.new()
 	inst.name = "Occluders"
 	inst.occluder = build(root, area, skip)
+	inst.set_script(preload("res://maps/occluder_switch.gd"))
+	inst.set("area", area)
 	root.add_child(inst)
 	return inst
 
