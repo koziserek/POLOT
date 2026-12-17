@@ -26,6 +26,7 @@ func _initialize() -> void:
 	var time := args[2] if args.size() > 2 else "default"
 	Daylight.apply(map, time)
 	RenderingServer.global_shader_parameter_set("cloud_shade", Daylight.cloud_shadows(map, time))
+	RenderingServer.global_shader_parameter_set("cloud_tex", load("res://maps/clouds.tres"))
 	root.msaa_3d = Viewport.MSAA_4X
 	root.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA
 	var cam := Camera3D.new()

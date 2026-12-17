@@ -11,6 +11,7 @@ const Daylight := preload("res://maps/daylight.gd")
 const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
 const School := preload("res://maps/school.gd")
+const Picture := preload("res://picture.gd")
 ## Maps built with a course of their own, and what it is.
 const CLASSIC := {
 	"valley": "The valley's own course: 14 gates round the lake, with a dive tower.",
@@ -323,6 +324,17 @@ func _ready() -> void:
 	radios.select(maxi(0, presets.find(preload("res://video_feed.gd").saved_range())))
 	radios.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_range(presets[i]))
 	right.add_child(radios)
+
+	# How edges are smoothed and at what resolution the world is drawn
+	# (picture.gd).
+	right.add_child(_heading("Picture: smoothing"))
+	var smoothing := OptionButton.new()
+	var choices: Array = Picture.CHOICES.keys()
+	for key: String in choices:
+		smoothing.add_item(Picture.CHOICES[key])
+	smoothing.select(maxi(0, choices.find(Picture.saved())))
+	smoothing.item_selected.connect(func(i: int) -> void: Picture.keep(choices[i]))
+	right.add_child(smoothing)
 
 	var fly := Button.new()
 	fly.text = "Fly  (Enter)"

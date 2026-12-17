@@ -46,5 +46,5 @@ cloud_drift={
 }
 cloud_tex={
 "type": "sampler2D",
-"value": "res://maps/clouds.tres"
+"value": ""
 }
