@@ -655,12 +655,19 @@ of rock the upper city stands on; `model/hill/rock_mesh.res`) is drawn by
 `maps/shaders/hill.gdshader` as half the rock as it lay and half the
 builders' work. On the keel, natural white limestone up to about 135 m:
 beds some 9 m thick of differing tone with a band of shade under each,
-master joints opened into dark clefts every few tens of metres, rain
+master joints every few tens of metres, nearly straight, stepping aside a
+little at bed joints and opened into clefts the rock is rounded into, rain
 streaks, lichen low down; the masons cut it back plumb for a few metres
 where a street runs along its foot. Above that, faces cut back to a plane
 in quarried blocks, ending in benches along the bed joints; from about
-180 m, coursed masonry. On the ring cliffs, rock shows through the
+180 m, coursed masonry, each course's blocks a different length. On the ring cliffs, rock shows through the
 dressed face in patches, with a few metres of masonry capping each storey.
+Every line it draws (bed joints, clefts, mortar) is averaged over the pixel
+it falls in, so far off it pales and thins instead of breaking into dashes
+that crawl as the drone moves, and the bumps that go with each line fade
+before they get smaller than a pixel. The grain, stains and relief of the
+rock are the photographed cliff (`maps/citadel/fancy/cliff_*`) at three
+sizes (5, 17 and 62 m), its light and dark only, so the rock stays white.
 The heights are uniforms of `materials/rock_material.tres` (`natural_to`,
 `built_from`); it changes only how the hill is drawn, not its shape or
 what the drone collides with.
