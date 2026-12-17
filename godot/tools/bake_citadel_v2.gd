@@ -42,6 +42,9 @@ var _names := {}
 
 
 func _initialize() -> void:
+	# The kit pieces are baked as the kits place them; kit_lod.gd sets up
+	# their drawing by distance when v2 loads.
+	OS.set_environment("POLOT_NO_KIT_LOD", "1")
 	if "--no-kits" in OS.get_cmdline_user_args():
 		OS.set_environment("POLOT_NO_KITS", "1")
 	elif not load("res://maps/citadel_kits.gd").available():

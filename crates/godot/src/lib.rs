@@ -23,6 +23,7 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+mod mesh_merge;
 mod occluders;
 mod video;
 

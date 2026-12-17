@@ -1,0 +1,513 @@
+extends RefCounted
+## How the citadel's bought-kit pieces are drawn with distance, set up as the
+## map loads: on Citadel v2 (its `Dressing/Kit_*` nodes, as saved in the
+## scene and as edited there) and on the generated citadels (what
+## `citadel_kits.gd` makes). Nothing here is saved: the scene stays as the
+## editor shows it, and this runs again on every load.
+##
+## The kits place every piece (a 2 m length of wall, a roof slope, a
+## lantern) as one instance of a MultiMesh per piece and square of ground,
+## some fifteen thousand of them over the city, each drawn as one call per
+## material of its piece. Close to, that is what shows the pieces whole;
+## further off the same squares are drawn as one mesh per material,
+## baked from the pieces as the map loads (`MeshMerge`, in the game's
+## library), which is a few calls a square instead of a hundred.
+##
+## - Houses (`Kit_houses`): the pieces whole up to `HOUSE_NEAR`; past it the
+##   pared-down pieces (`citadel_kits.gd`, `_far_mesh`) baked together per
+##   square. The two cross-fade over `HOUSE_FADE` either side, dithered, so
+##   no house ever appears or vanishes: it only goes from one form to the
+##   other.
+## - Small things (`Kit_props`): whole up to `PROP_NEAR`, then baked per
+##   square at the detail Godot would draw them at that distance, fading out
+##   at `PROP_FAR`. Only things taller or wider than `PROP_SHADOW_SIZE` cast
+##   a shadow (a cart, a stall, a haystack; not a flower, a lantern, ivy on
+##   a wall), and baked ones only when bigger than `PROP_FAR_SHADOW_SIZE`.
+## - Trees (`Kit_trees`): as they were, but faded out at their reach.
+##
+## POLOT_NO_KIT_LOD=1 leaves everything as it was saved, to compare.
+
+## Houses: whole within this (m, to the middle of a square of pieces), then
+## baked; the cross-fade runs `HOUSE_FADE` either side of it.
+const HOUSE_NEAR := 200.0
+const HOUSE_FADE := 30.0
+## Small things: whole within PROP_NEAR, baked out to PROP_FAR.
+const PROP_NEAR := 90.0
+const PROP_FADE := 15.0
+const PROP_FAR := 400.0
+const PROP_FAR_FADE := 30.0
+## Small things under PROP_BAKE_SIZE (m, the longest side as placed) are
+## not baked: they fade out where they are about 4 pixels across
+## (PROP_PIXELS_REACH metres of distance per metre of size), within
+## PROP_SMALL_MIN and PROP_SMALL_MAX.
+const PROP_BAKE_SIZE := 1.5
+const PROP_PIXELS_REACH := 250.0
+const PROP_SMALL_MIN := 40.0
+const PROP_SMALL_MAX := 150.0
+## The baked ones are simplified as far as edges of this many pixels.
+const PROP_ERROR_PIXELS := 2.0
+## Sizes (m, the longest side of the thing as placed) above which small
+## things cast a shadow, whole and baked.
+const PROP_SHADOW_SIZE := 1.4
+const PROP_FAR_SHADOW_SIZE := 2.5
+## Trees fade out over this either side of their reach.
+const TREE_FADE := 60.0
+## The dressing's other ranged layers (and House_*): faded over this part of
+## their range, at least CLUTTER_FADE_MIN m.
+const CLUTTER := ["Street_life", "Wall_openings", "Works", "Ramparts"]
+const CLUTTER_FADE := 0.08
+const CLUTTER_FADE_MIN := 15.0
+## Baked small things get simpler forms of their own for distances 1, 2, 4
+## ... times where the square first shows.
+const LEVELS := 4
+## Pixels of the pictures of the shared far material (maps/shaders/kit_far.gdshader).
+const ATLAS_SIZE := 512
+## The picture the baked detail is chosen for: Godot picks a simpler form
+## of a mesh when its edges would be under `mesh_lod_threshold` pixels
+## (1); this is the size of a pixel per metre of distance at 3840 pixels
+## across and the game's 95 degree (vertical) view, the finest it is seen.
+const PIXEL_PER_M := 2.0 * 1.94 / 3840.0
+
+
+static var ATLAS := not OS.has_environment("POLOT_KIT_NO_ATLAS")
+static func enabled() -> bool:
+	return not OS.has_environment("POLOT_NO_KIT_LOD") and ClassDB.class_exists("MeshMerge")
+
+
+## Set up the kit layers under `dressing` (the map's "Dressing" node).
+static func apply(dressing: Node) -> void:
+	if dressing == null or not enabled():
+		return
+	var t0 := Time.get_ticks_msec()
+	var houses := dressing.get_node_or_null("Kit_houses")
+	if houses != null and not houses.has_meta("kit_lod"):
+		houses.set_meta("kit_lod", true)
+		_houses(houses)
+	var props := dressing.get_node_or_null("Kit_props")
+	if props != null and not props.has_meta("kit_lod"):
+		props.set_meta("kit_lod", true)
+		_props(props)
+	var trees := dressing.get_node_or_null("Kit_trees")
+	if trees != null:
+		for node in trees.find_children("*", "GeometryInstance3D", true, false):
+			var g := node as GeometryInstance3D
+			if g.visibility_range_end > 0.0:
+				g.visibility_range_end_margin = TREE_FADE
+				g.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	# The other small things (awnings, dirt by the doors, street life, the
+	# openings in the walls, the works) and the ramparts' near and far forms
+	# keep their ranges but fade at them instead of popping.
+	for child in dressing.get_children():
+		if String(child.name).match("House_*") or child.name in CLUTTER:
+			_fade(child)
+	print("kit_lod: kit layers set up in %d ms" % [Time.get_ticks_msec() - t0])
+
+
+## Every ranged node under `layer` fades over CLUTTER_FADE of its range
+## (at least CLUTTER_FADE_MIN m) either side of each end, dithered. A
+## begin and an end at the same distance (a near and a far form) then
+## cross-fade.
+static func _fade(layer: Node) -> void:
+	var nodes: Array = layer.find_children("*", "GeometryInstance3D", true, false)
+	if layer is GeometryInstance3D:
+		nodes.append(layer)
+	for node: GeometryInstance3D in nodes:
+		if node.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED:
+			continue
+		if node.visibility_range_end > 0.0:
+			node.visibility_range_end_margin = maxf(node.visibility_range_end * CLUTTER_FADE, CLUTTER_FADE_MIN)
+		if node.visibility_range_begin > 0.0:
+			node.visibility_range_begin_margin = maxf(node.visibility_range_begin * CLUTTER_FADE, CLUTTER_FADE_MIN)
+		if node.visibility_range_end > 0.0 or node.visibility_range_begin > 0.0:
+			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+
+
+# --- Houses -------------------------------------------------------------------
+
+static func _houses(group: Node) -> void:
+	# Squares of ground: the near and far multimeshes of one hang from the
+	# same point, its middle.
+	var squares := {}
+	for node in group.get_children():
+		var mmi := node as MultiMeshInstance3D
+		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
+			continue
+		if mmi.visibility_range_begin > 0.0:
+			var key := Vector3i((mmi.position * 4.0).round())
+			if not squares.has(key):
+				squares[key] = []
+			squares[key].append(mmi)
+		else:
+			mmi.visibility_range_end = HOUSE_NEAR
+			mmi.visibility_range_end_margin = HOUSE_FADE
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	# One material for all the far pieces' materials.
+	var atlas := _atlas(_materials_of(squares)) if ATLAS else {}
+	var cache := {}
+	for key: Vector3i in squares:
+		var list: Array = squares[key]
+		var first := list[0] as MultiMeshInstance3D
+		var parent := first.get_parent() as Node3D
+		var baked := _bake(list, parent, cache, PackedFloat32Array(), func(_m): return true, atlas)
+		if baked == null:
+			continue
+		baked.name = "Far_%d_%d_%d" % [key.x, key.y, key.z]
+		baked.visibility_range_begin = HOUSE_NEAR
+		baked.visibility_range_begin_margin = HOUSE_FADE
+		baked.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(baked)
+		for mmi: MultiMeshInstance3D in list:
+			mmi.queue_free()
+
+
+# --- Small things ---------------------------------------------------------------
+
+static func _props(group: Node) -> void:
+	var squares := {}
+	for node in group.get_children():
+		var mmi := node as MultiMeshInstance3D
+		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
+			continue
+		var size := _placed_size(mmi)
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if size >= PROP_SHADOW_SIZE \
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		if size < PROP_BAKE_SIZE and not _lit(mmi.multimesh.mesh):
+			# Small enough to leave out once it is a few pixels across.
+			var reach := clampf(size * PROP_PIXELS_REACH, PROP_SMALL_MIN, PROP_SMALL_MAX)
+			mmi.visibility_range_end = reach
+			mmi.visibility_range_end_margin = reach * 0.15
+			continue
+		mmi.set_meta("kit_size", size)
+		mmi.visibility_range_end = PROP_NEAR
+		mmi.visibility_range_end_margin = PROP_FADE
+		var key := Vector3i((mmi.position * 4.0).round())
+		if not squares.has(key):
+			squares[key] = []
+		squares[key].append(mmi)
+	var atlas := _atlas(_materials_of(squares)) if ATLAS else {}
+	var cache := {}
+	for key: Vector3i in squares:
+		var list: Array = squares[key]
+		var parent := (list[0] as Node).get_parent() as Node3D
+		# Baked at about the detail Godot gives them where the baked square
+		# first shows, then simpler further off.
+		var seen_from := maxf(PROP_NEAR - PROP_FADE - _radius(list) * 0.5, 20.0)
+		var edges := PackedFloat32Array()
+		for k in LEVELS:
+			edges.append(seen_from * PIXEL_PER_M * PROP_ERROR_PIXELS * pow(2.0, k))
+		for casting in [false, true]:
+			var baked := _bake(list, parent, cache, edges,
+					func(m: MultiMeshInstance3D) -> bool: return (float(m.get_meta("kit_size")) >= PROP_FAR_SHADOW_SIZE) == casting, atlas)
+			if baked == null:
+				continue
+			baked.name = "Far_%d_%d_%d%s" % [key.x, key.y, key.z, "_casting" if casting else ""]
+			baked.visibility_range_begin = PROP_NEAR
+			baked.visibility_range_begin_margin = PROP_FADE
+			baked.visibility_range_end = PROP_FAR
+			baked.visibility_range_end_margin = PROP_FAR_FADE
+			baked.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casting \
+					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			parent.add_child(baked)
+
+
+## {material key: material} of every surface of the multimeshes in
+## `squares` (lists of them).
+static func _materials_of(squares: Dictionary) -> Dictionary:
+	var materials := {}
+	for key: Variant in squares:
+		for mmi: MultiMeshInstance3D in squares[key]:
+			var mesh := mmi.multimesh.mesh
+			for s in mesh.get_surface_count():
+				var material := mmi.material_override if mmi.material_override else mesh.surface_get_material(s)
+				materials[_material_key(material)] = material
+	return materials
+
+
+## Whether a mesh has a surface that lights up at dusk (a lantern's glass):
+## seen from far off then, so never left out.
+static func _lit(mesh: Mesh) -> bool:
+	for s in mesh.get_surface_count():
+		var shaded := mesh.surface_get_material(s) as ShaderMaterial
+		if shaded != null and shaded.shader != null:
+			for uniform: Dictionary in shaded.shader.get_shader_uniform_list():
+				if uniform["name"] == "lamp":
+					return true
+	return false
+
+
+## The longest side of a multimesh's mesh as its first instance is scaled.
+static func _placed_size(mmi: MultiMeshInstance3D) -> float:
+	var mm := mmi.multimesh
+	var box := mm.mesh.get_aabb()
+	var scale := mm.get_instance_transform(0).basis.get_scale() if mm.instance_count > 0 else Vector3.ONE
+	var s := box.size * scale.abs()
+	return maxf(s.x, maxf(s.y, s.z))
+
+
+## How far the farthest piece of `list` stands from their middle (m).
+static func _radius(list: Array) -> float:
+	var box := AABB()
+	var first := true
+	for mmi: MultiMeshInstance3D in list:
+		var b: AABB = mmi.transform * mmi.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box.size.length() * 0.5
+
+
+# --- Baking ---------------------------------------------------------------------
+
+## One MeshInstance3D drawing what the multimeshes of `list` that `take`
+## accepts draw, one surface per material, standing where the first of them
+## stands (not yet added to the tree). With `edges` (m, growing), each
+## surface is baked at the simplest of its simpler forms whose edges are
+## under `edges[0]` (as Godot picks them), and the baked mesh gets simpler
+## forms of its own for the others; without, at full detail. Null if nothing
+## was taken.
+static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedFloat32Array, take: Callable, atlas := {}) -> MeshInstance3D:
+	var origin := (list[0] as MultiMeshInstance3D).position
+	var by_material := {}
+	var order: Array = []
+	for mmi: MultiMeshInstance3D in list:
+		if not take.call(mmi):
+			continue
+		var mm := mmi.multimesh
+		if mm.transform_format != MultiMesh.TRANSFORM_3D or mm.use_colors or mm.use_custom_data:
+			continue
+		var xforms := mm.buffer
+		if mm.visible_instance_count >= 0:
+			xforms = xforms.slice(0, mm.visible_instance_count * 12)
+		var frame := Transform3D(mmi.basis, mmi.position - origin)
+		var mesh := mm.mesh
+		for s in mesh.get_surface_count():
+			var material: Material = mmi.material_override if mmi.material_override else mesh.surface_get_material(s)
+			var surface := _surface(mesh, s, edges, cache)
+			if surface.is_empty():
+				continue
+			var key: Variant = _material_key(material)
+			var part := surface.duplicate()
+			part["xforms"] = xforms
+			part["frame"] = frame
+			if atlas.has(key):
+				# Drawn with the shared material: which of its materials
+				# this is goes with every vertex.
+				part["color"] = Color(float(atlas[key]) / 255.0, 0.0, 0.0)
+				key = "atlas"
+				material = atlas["material"]
+			if not by_material.has(key):
+				by_material[key] = [material, []]
+				order.append(key)
+			by_material[key][1].append(part)
+	if order.is_empty():
+		return null
+	var out := ArrayMesh.new()
+	for key: Variant in order:
+		var merged: Dictionary = ClassDB.class_call_static("MeshMerge", "merge", by_material[key][1])
+		if (merged["index"] as PackedInt32Array).is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = merged["vertex"]
+		arrays[Mesh.ARRAY_NORMAL] = merged["normal"]
+		if not (merged["tangent"] as PackedFloat32Array).is_empty():
+			arrays[Mesh.ARRAY_TANGENT] = merged["tangent"]
+		if not (merged["uv"] as PackedVector2Array).is_empty():
+			arrays[Mesh.ARRAY_TEX_UV] = merged["uv"]
+		if not (merged["color"] as PackedColorArray).is_empty():
+			arrays[Mesh.ARRAY_COLOR] = merged["color"]
+		arrays[Mesh.ARRAY_INDEX] = merged["index"]
+		var lods := {}
+		var levels: Array = merged["lods"]
+		for k in levels.size():
+			if (levels[k] as PackedInt32Array).size() < (merged["index"] as PackedInt32Array).size():
+				lods[edges[k + 1]] = levels[k]
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		out.surface_set_material(out.get_surface_count() - 1, by_material[key][0])
+	if out.get_surface_count() == 0:
+		return null
+	var inst := MeshInstance3D.new()
+	inst.mesh = out
+	inst.position = origin
+	return inst
+
+
+## One material for many of the kits' materials (`shaders/kit_far.gdshader`),
+## for a far square to be one draw: {material key: its number, "material":
+## the ShaderMaterial}. Materials it cannot stand for (not a plain
+## StandardMaterial3D, see-through, or with pictures in a format the others
+## are not) are left out and keep their own.
+static func _atlas(materials: Dictionary) -> Dictionary:
+	var layers := {"albedo": [], "normal": [], "rough": []}
+	var seen := {"albedo": {}, "normal": {}, "rough": {}}
+	var formats := {"albedo": -1, "normal": -1, "rough": -1}
+	var tint := PackedVector4Array()
+	var values := PackedVector4Array()
+	var which := PackedVector4Array()
+	var rough_channel := PackedVector4Array()
+	var metal_channel := PackedVector4Array()
+	var out := {}
+	for key: Variant in materials:
+		var m := materials[key] as StandardMaterial3D
+		if m == null or m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+				or m.uv1_triplanar or m.uv1_scale != Vector3.ONE or m.uv1_offset != Vector3.ZERO \
+				or m.emission_enabled or m.vertex_color_use_as_albedo or tint.size() >= 64:
+			continue
+		var slots := Vector4(-1.0, -1.0, -1.0, 0.0)
+		var ok := true
+		for kind: String in ["albedo", "normal", "rough"]:
+			var tex: Texture2D = m.roughness_texture
+			if kind == "albedo":
+				tex = m.albedo_texture
+			elif kind == "normal":
+				tex = m.normal_texture if m.normal_enabled else null
+			if tex == null:
+				continue
+			if not seen[kind].has(tex):
+				var image := _small(tex)
+				if image != null and formats[kind] != -1 and image.get_format() != formats[kind]:
+					image = _recompressed(image, kind, formats[kind])
+				if image == null:
+					ok = false
+					break
+				formats[kind] = image.get_format()
+				seen[kind][tex] = layers[kind].size()
+				layers[kind].append(image)
+			var at := float(seen[kind][tex])
+			if kind == "albedo":
+				slots.x = at
+			elif kind == "normal":
+				slots.y = at
+			else:
+				slots.z = at
+		if not ok:
+			continue
+		out[key] = tint.size()
+		var c := m.albedo_color
+		tint.append(Vector4(c.r, c.g, c.b, 1.0))
+		values.append(Vector4(m.roughness, m.metallic, m.normal_scale, 0.0))
+		which.append(slots)
+		rough_channel.append(_channel(m.roughness_texture_channel))
+		# Metalness from the roughness picture only when it is the same
+		# picture (as in both kits); else the plain value (alpha is 1).
+		metal_channel.append(_channel(m.metallic_texture_channel) if m.metallic_texture == m.roughness_texture and m.metallic_texture != null \
+				else Vector4(0.0, 0.0, 0.0, 1.0))
+	if out.is_empty():
+		return {}
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://maps/shaders/kit_far.gdshader")
+	for kind: String in ["albedo", "normal", "rough"]:
+		if layers[kind].is_empty():
+			continue
+		var array := Texture2DArray.new()
+		if array.create_from_images(layers[kind]) != OK:
+			return {}
+		material.set_shader_parameter(kind + "_tex", array)
+	material.set_shader_parameter("tint", tint)
+	material.set_shader_parameter("values", values)
+	material.set_shader_parameter("layers", which)
+	material.set_shader_parameter("rough_channel", rough_channel)
+	material.set_shader_parameter("metal_channel", metal_channel)
+	out["material"] = material
+	return out
+
+
+## A picture in another format than the rest of its array (one with alpha
+## among pictures without): made again in theirs, alpha dropped.
+static func _recompressed(image: Image, kind: String, format: int) -> Image:
+	var copy := image.duplicate() as Image
+	if copy.is_compressed() and copy.decompress() != OK:
+		return null
+	copy.clear_mipmaps()
+	copy.convert(Image.FORMAT_RG8 if kind == "normal" else Image.FORMAT_RGB8)
+	copy.generate_mipmaps()
+	var source := Image.COMPRESS_SOURCE_NORMAL if kind == "normal" else (Image.COMPRESS_SOURCE_SRGB if kind == "albedo" else Image.COMPRESS_SOURCE_GENERIC)
+	if copy.compress(Image.COMPRESS_S3TC, source) != OK or copy.get_format() != format:
+		return null
+	return copy
+
+
+static func _channel(channel: int) -> Vector4:
+	var v := Vector4.ZERO
+	v[clampi(channel, 0, 3)] = 1.0
+	return v
+
+
+## A texture at ATLAS_SIZE pixels: its own smaller copy (the mipmap of that
+## size, still compressed). Null if it has none.
+static func _small(tex: Texture2D) -> Image:
+	var image := tex.get_image()
+	if image == null or image.is_empty():
+		return null
+	if image.get_width() != image.get_height() or image.get_width() < ATLAS_SIZE:
+		return null
+	var level := 0
+	while (image.get_width() >> level) > ATLAS_SIZE:
+		level += 1
+	if level == 0:
+		return image
+	if not image.has_mipmaps() or level > image.get_mipmap_count():
+		return null
+	var data := image.get_data()
+	var from := image.get_mipmap_offset(level)
+	return Image.create_from_data(ATLAS_SIZE, ATLAS_SIZE, true, image.get_format(), data.slice(from))
+
+
+## Pieces of the kits come with their materials copied per piece, alike but
+## separate: the same name and pictures are one material here.
+static func _material_key(material: Material) -> Variant:
+	if material == null:
+		return 0
+	var base := material as BaseMaterial3D
+	if base != null and base.resource_name != "":
+		return "%s|%s|%s" % [base.resource_name, base.albedo_texture.resource_path if base.albedo_texture else "", base.albedo_color]
+	return material.get_instance_id()
+
+
+## A surface's arrays and the triangles to bake of it (see `_bake`),
+## worked out once per mesh, surface and detail.
+static func _surface(mesh: Mesh, s: int, edges: PackedFloat32Array, cache: Dictionary) -> Dictionary:
+	var key := [mesh.get_instance_id(), s, edges]
+	if cache.has(key):
+		return cache[key]
+	var out := {}
+	var arrays := mesh.surface_get_arrays(s)
+	if mesh.surface_get_primitive_type(s) == Mesh.PRIMITIVE_TRIANGLES and not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] != null:
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		out["vertex"] = vertices
+		out["normal"] = arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		out["tangent"] = arrays[Mesh.ARRAY_TANGENT] if arrays[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
+		out["uv"] = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var whole: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var levels: Array = []
+		if not edges.is_empty() and not whole.is_empty():
+			# The simpler forms Godot made on import (edge length, triangles),
+			# finest first.
+			var stored: Array = []
+			for lod: Dictionary in RenderingServer.mesh_get_surface(mesh.get_rid(), s).get("lods", []):
+				var bytes: PackedByteArray = lod["index_data"]
+				stored.append([float(lod["edge_length"]), bytes.to_int32_array() if vertices.size() > 65536 else _u16(bytes)])
+			# For each edge: the last of them whose edges are under it.
+			for edge in edges:
+				var pick := whole
+				for lod: Array in stored:
+					if lod[0] > edge:
+						break
+					pick = lod[1]
+				levels.append(pick)
+		else:
+			levels.append(whole)
+		out["index"] = levels[0]
+		out["lods"] = levels.slice(1)
+	cache[key] = out
+	return out
+
+
+static func _u16(bytes: PackedByteArray) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(bytes.size() / 2)
+	for k in out.size():
+		out[k] = bytes.decode_u16(k * 2)
+	return out
