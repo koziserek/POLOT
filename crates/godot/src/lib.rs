@@ -23,6 +23,7 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+mod occluders;
 mod video;
 
 struct PolotExtension;

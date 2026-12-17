@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://maps/occluder_switch.gd" id="1_switch"]
+[ext_resource type="ArrayOccluder3D" path="res://maps/citadel_v2/occluders.res" id="1_occluder"]
+
+[node name="Occluders" type="OccluderInstance3D"]
+occluder = ExtResource("1_occluder")
+script = ExtResource("1_switch")

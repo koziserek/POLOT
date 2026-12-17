@@ -605,6 +605,36 @@ window, since the kits' textures are read back from the graphics card):
 godot --path godot -s tools/bake_citadel_v2.gd    # -- --no-kits for the city without them
 ```
 
+What the hill, the walls and the houses hide from the camera is not drawn
+(Godot's occlusion culling, `rendering/occlusion_culling/use_occlusion_culling`).
+The occluder that does the hiding is worked out from what is solid, as the
+drone feels it (every collider within 1 km or so of the centre), by
+`maps/occluders.gd` and the Rust behind it (`polot_core::occluder`): the
+ground is cut into columns 1 m across, a slab of a column is kept only where
+no surface passes through it and it is closed above and below, and the
+slabs are merged into large faces. So it is never larger than the stone it
+stands for: gates, galleries, arrow loops, arcades and anything thinner
+than a metre stay open, and the greybox blocks that stand in for the kit
+houses are shrunk by 0.4 m first. The generated citadels work it out as
+they load (about 1.3 s); v2 keeps it in `maps/citadel_v2/occluders.res`,
+used by `maps/citadel_v2/occluders.tscn`, which v2 instances as
+"Occluders". After changing v2 by hand, make it again, and check that
+nothing has gone missing (every stop of the benchmark's paths drawn with
+the culling off and on, the pictures compared):
+
+```sh
+godot --headless --path godot -s tools/build_citadel_v2_occluders.gd
+godot --path godot --resolution 1280x720 -s tools/check_occluders.gd -- --map=res://maps/citadel_v2.tscn --every=10
+```
+
+Only the camera's picture is culled this way: the sun's shadows are still
+drawn for everything (Godot does not use occluders for shadows). The
+culling costs about half a millisecond of CPU a frame whatever it hides,
+so `maps/occluder_switch.gd` (on the "Occluders" node) keeps it on only
+while the camera is over the city and lower than 200 m: from out on the
+fields, or from high over the city with all of it in view, it would hide
+almost nothing.
+
 `maps/citadel_v2.gd` does what is left at run time: the lap, the grass and
 flowers scattered round the camera as it moves (as on the other citadels),
 the house lamps at dusk, and telling the tree shaders where the camera is.
