@@ -13,7 +13,14 @@
 # Without --offscreen the game opens a window of that size (full screen on a
 # display that size is the fair test). --offscreen draws into a private
 # headless Wayland compositor (weston) instead, on the same graphics card,
-# so the benchmark can run while the desktop is in use. Each run writes
+# so the benchmark can run while the desktop is in use. The game draws into
+# it through XWayland, as it does on a Wayland desktop (Godot's X11 driver is
+# its default): drawn into weston as a Wayland client instead
+# (--offscreen=wayland), NVIDIA's driver waits in every present until the
+# graphics card has finished the frame, since weston's headless backend
+# offers no explicit sync (wp_linux_drm_syncobj); the main thread and the
+# graphics card then take turns and their times add up. Through XWayland
+# they overlap. Each run writes
 # <out-dir>/<map>-<label>-<n>.json and the table lines to <out-dir>/bench.log.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,6 +34,7 @@ while [ $# -gt 0 ]; do
 		--resolution=*) RES=${1#*=} ;;
 		--repeat=*) REPEAT=${1#*=} ;;
 		--offscreen) OFFSCREEN=1 ;;
+		--offscreen=wayland) OFFSCREEN=wayland ;;
 		--out-dir=*) OUT=${1#*=} ;;
 		--godot=*) GODOT=${1#*=} ;;
 		--set=*) SETS="$SETS ${1#*=}" ;;
@@ -65,15 +73,31 @@ if [ -n "$SETS" ]; then
 fi
 
 run() {
-	if [ "$OFFSCREEN" = 1 ]; then
+	if [ "$OFFSCREEN" != 0 ]; then
 		export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 		SOCK=wl-bench-$$
 		# A 1000 Hz output, so that the compositor never holds a frame back.
-		weston --backend=headless --renderer=gl --idle-time=0 --socket=$SOCK \
+		XCFG=$(mktemp)
+		XWL=$(command -v Xwayland || true)
+		if [ "$OFFSCREEN" = 1 ] && [ -n "$XWL" ]; then
+			printf '[core]\nxwayland=true\n[xwayland]\npath=%s\n' "$XWL" >"$XCFG"
+		elif [ "$OFFSCREEN" = 1 ]; then
+			echo "no Xwayland found: drawing into weston as a Wayland client (CPU and GPU times add up)" >&2
+			OFFSCREEN=wayland
+		fi
+		weston --config="$XCFG" --backend=headless --renderer=gl --idle-time=0 --socket=$SOCK \
 			--width="$W" --height="$H" --refresh-rate=1000000 >"$OUT/weston.log" 2>&1 &
 		WPID=$!
 		sleep 1.5
-		env -u DISPLAY WAYLAND_DISPLAY=$SOCK "$@" || true
+		if [ "$OFFSCREEN" = 1 ]; then
+			# XWayland starts on the first X client; weston says which display.
+			sleep 1
+			DPY=$(grep -o "xserver listening on display :[0-9]*" "$OUT/weston.log" | grep -o ":[0-9]*" | head -1)
+			env -u WAYLAND_DISPLAY DISPLAY=$DPY "$@" || true
+		else
+			env -u DISPLAY WAYLAND_DISPLAY=$SOCK "$@" || true
+		fi
+		rm -f "$XCFG"
 		kill $WPID 2>/dev/null || true
 	else
 		"$@" || true
