@@ -369,6 +369,18 @@ patches drawn by the ground, stone, roof and plant shaders
 goes with the time of day (`maps/daylight.gd`); a map with a clear sky turns
 them off in its metadata `cloud_shadows`.
 
+The sun's own shadows are set up alike on the citadels, the valley, the
+islands, the Bistro and the bought levels (`maps/sun_shadow.gd`): four ranges
+ahead of the camera, the nearest to 8 % of the shadow's reach (104 m on the
+citadels), each melting into the next. Godot scales a light's shadow bias
+with the size of each range, so a large bias lifts the foot of every shadow
+off what casts it far out and lets it slide back as the boundary between two
+ranges passes: shadows changing shape in front of the drone. The bias is
+kept small (0.05) for that; flown over the Citadel, the shadows of points
+crossing a range boundary now change by a fifth more than elsewhere instead of
+twice as much, and are as near to a fine single-range reference at 100 m as at
+30 m. The simple citadel has two ranges to 600 m, the nearest to 90 m.
+
 `maps/citadel_race.tscn` is the same map with `race_course` switched on: one
 lap of about 2.5 km, a start arch and 12 numbered gates, laid out in
 `_build_course()`: along the keel and off its tip, down to the

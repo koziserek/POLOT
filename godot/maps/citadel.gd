@@ -14,6 +14,7 @@ extends Node3D
 const Kit := preload("res://maps/course_kit.gd")
 const Land := preload("res://maps/citadel_land.gd")
 const Waterworks := preload("res://maps/citadel_water.gd")
+const SunShadow := preload("res://maps/sun_shadow.gd")
 
 const STEP := 35.56
 const TIER_RADIUS := [470.0, 400.0, 335.0, 272.0, 210.0, 150.0, 88.0]
@@ -225,20 +226,9 @@ func _build_sky_and_light() -> void:
 	sun.basis = Basis.looking_at(-to_sun)
 	sun.light_color = Color(1.0, 0.91, 0.80)
 	sun.light_energy = 2.6
-	# No widening of a shadow's edge with distance from what casts it: that
-	# is worked out apart for each range of the shadow map, and shifts as
-	# you fly towards a shadow.
-	sun.light_angular_distance = 0.0
-	sun.shadow_enabled = true
-	sun.shadow_blur = 1.2
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 1300.0
-	sun.shadow_normal_bias = 4.0
-	sun.shadow_bias = 0.2
-	sun.directional_shadow_split_1 = 0.04
-	sun.directional_shadow_split_2 = 0.13
-	sun.directional_shadow_split_3 = 0.4
-	sun.directional_shadow_blend_splits = true
+	# Shadows a long way out (a tower's shadow is seen from high above it),
+	# set up as on the other big maps: see sun_shadow.gd.
+	SunShadow.apply(sun, 1300.0)
 	if fancy:
 		sun.light_color = Color(1.0, 0.96, 0.90)
 		sun.light_energy = 3.2
@@ -246,9 +236,7 @@ func _build_sky_and_light() -> void:
 		# Two ranges of shadow instead of four, reaching half as far, in a
 		# shadow map a quarter the size: every range is the whole city drawn
 		# once more.
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		sun.directional_shadow_max_distance = 600.0
-		sun.directional_shadow_split_1 = 0.12
+		SunShadow.apply(sun, 600.0, true)
 		RenderingServer.directional_shadow_atlas_set_size(4096, true)
 	add_child(sun)
 

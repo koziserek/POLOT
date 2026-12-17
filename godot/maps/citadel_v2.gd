@@ -27,6 +27,7 @@ extends Node3D
 ## tree's detail by its distance).
 
 const Kit := preload("res://maps/course_kit.gd")
+const SunShadow := preload("res://maps/sun_shadow.gd")
 
 ## Add the race lap (start arch and gates), from "Courses/classic".
 @export var race_course := false
@@ -39,6 +40,12 @@ var _lamp := -1.0
 
 func _ready() -> void:
 	set_meta("view_distance", 60000.0)
+	# The sun's shadow as on the other citadels (sun_shadow.gd): its ranges
+	# and biases are set here, over what the scene's Sun has; its direction,
+	# colour and strength are the scene's.
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun:
+		SunShadow.apply(sun, sun.directional_shadow_max_distance)
 	if race_course:
 		_build_course()
 	# The grass and flowers round the camera are scattered as it moves, as on

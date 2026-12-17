@@ -8,6 +8,7 @@ extends Node3D
 ## drone at the node named "Spawn".
 
 const Kit := preload("res://maps/course_kit.gd")
+const SunShadow := preload("res://maps/sun_shadow.gd")
 
 ## The 14-gate course the valley was built round. Off when another track is
 ## laid over the map.
@@ -169,18 +170,7 @@ func _build_sky_and_light() -> void:
 	sun.basis = Basis.looking_at(-to_sun)
 	sun.light_color = Color(1.0, 0.80, 0.60)
 	sun.light_energy = 2.4
-	# No widening of a shadow's edge with distance from what casts it: that
-	# is worked out apart for each range of the shadow map, and shifts as
-	# you fly towards a shadow.
-	sun.light_angular_distance = 0.0
-	sun.shadow_enabled = true
-	sun.shadow_blur = 1.5
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 1000.0
-	sun.directional_shadow_split_1 = 0.05
-	sun.directional_shadow_split_2 = 0.15
-	sun.directional_shadow_split_3 = 0.4
-	sun.directional_shadow_blend_splits = true
+	SunShadow.apply(sun, 1000.0)
 	add_child(sun)
 
 	var sky_mat := ShaderMaterial.new()
