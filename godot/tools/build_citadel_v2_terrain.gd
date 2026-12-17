@@ -2,7 +2,7 @@ extends SceneTree
 ## Shapes Citadel v2's mountain and the saddle outside the city wall as a
 ## Terrain3D height map (needs the plugin: scripts/build-terrain3d.sh):
 ##
-##   godot --headless --path godot -s tools/build_citadel_v2_terrain.gd [-- --preview=/tmp/t.png]
+##   godot --headless --path godot -s tools/build_citadel_v2_terrain.gd [-- --preview=/tmp/t.png] [--dry]
 ##
 ## Writes `maps/citadel_v2/terrain/data/` (the regions), the part of the
 ## mountain mesh the terrain does not replace (`terrain/mountain_back.res`),
@@ -19,10 +19,13 @@ extends SceneTree
 ## - flanks of rock leaning on the saddle's sides, sheer and cut into
 ##   terraces next to the city wall, spreading wider further out, so the
 ##   saddle is a spur of the mountain with its paved top kept as it is;
-## - on the mountain, gullies down the fall line, ledges where the beds of
-##   limestone crop out, crags, and fans of scree below the steep parts;
 ## - low foothills where the mountain meets the plain, in place of the
-##   circle it stood on.
+##   circle it stood on;
+## - then weathers it all (tools/erode_citadel_v2_terrain.py, Python with
+##   numpy, which this runs through Nix): streams cut valleys and leave
+##   ridges between them, harder beds of limestone stand out as cliff bands
+##   in a few places, rain cuts rills, rock too steep to stand falls and
+##   lies as talus and scree below, and it works out where snow lies.
 ## Everything built keeps the ground it stands on: the footprint of every
 ## mesh and multimesh instance in the map that stands above the ground
 ## (houses, walls, roads, streams, trees, the water works on the mountain)
@@ -33,8 +36,8 @@ extends SceneTree
 ##
 ## The colour map carries masks for the terrain's shader
 ## (`maps/citadel_v2/terrain/terrain.gdshader`): red is 1 less how much is
-## cut by the builders, green how much grass may grow, blue 1 less how
-## much scree lies there.
+## cut by the builders, green 1 less how much snow lies there, blue 1 less
+## how much scree lies there, alpha how hollow the ground is.
 
 const OUT := "res://maps/citadel_v2/terrain/"
 const DATA_DIR := "res://maps/citadel_v2/terrain/data"
@@ -71,6 +74,11 @@ const KEEP_FADE_LOW := 50.0
 ## On the mountain the ground rises no higher than it was within this many
 ## metres of what is built.
 const KEEP_RISE := 90.0
+## Where snow starts to lie (on ground turned neither to nor from the sun),
+## m, as the mountain's shader has it; and the sun's bearing in the map's
+## own light, as a level direction towards it (x, z).
+const SNOW_LINE := 1050.0
+const SUN_XZ := Vector2(0.862, 0.506)
 
 ## Nodes whose meshes are the ground being shaped, or not on it.
 const NOT_BUILT := ["Mountain", "Range", "Ground", "water", "rock", "Courses", "Ground_cover", "Terrain3D", "Sun", "Environment"]
@@ -87,7 +95,11 @@ var _built := PackedByteArray()
 var _h := PackedFloat32Array()
 var _cut := PackedFloat32Array()
 var _scree := PackedFloat32Array()
-var _green := PackedFloat32Array()
+var _snow := PackedFloat32Array()
+var _base := PackedFloat32Array()       # the shape before weathering
+var _allow := PackedFloat32Array()      # 0..1: how much weathering may change it
+var _m := PackedFloat32Array()          # the mountain mesh, smoothed away from what is built
+var _spur := PackedFloat32Array()       # the saddle's flanks, -INF off them
 
 
 func _initialize() -> void:
@@ -97,7 +109,7 @@ func _initialize() -> void:
 		return
 	var t0 := Time.get_ticks_msec()
 	var n := NX * NZ
-	for a: PackedFloat32Array in [_ground, _mount, _keep, _h, _cut, _scree, _green, _nat, _cavity]:
+	for a: PackedFloat32Array in [_ground, _mount, _keep, _h, _cut, _scree, _snow, _nat, _cavity, _base, _allow, _m, _spur]:
 		a.resize(n)
 	_ground.fill(-INF)
 	_mount.fill(-INF)
@@ -131,13 +143,18 @@ func _initialize() -> void:
 	print("terrain: %d built things kept, %.1f s" % [count, (Time.get_ticks_msec() - t0) / 1000.0])
 	_shape()
 	print("terrain: shaped, %.1f s" % [(Time.get_ticks_msec() - t0) / 1000.0])
-	_scree_fans()
-	print("terrain: scree, %.1f s" % [(Time.get_ticks_msec() - t0) / 1000.0])
+	if not _erode():
+		quit(1)
+		return
+	print("terrain: weathered, %.1f s" % [(Time.get_ticks_msec() - t0) / 1000.0])
+	_finish_shape()
 	_find_cavity()
 	_report_kept(map)
 	var holes := _finish()
-	_save_mountain_back(mountain)
-	await _save_terrain(holes)
+	# --dry: only the checks and the preview, nothing written.
+	if not "--dry" in OS.get_cmdline_user_args():
+		_save_mountain_back(mountain)
+		await _save_terrain(holes)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview="):
 			_preview(arg.trim_prefix("--preview="), holes)
@@ -367,12 +384,9 @@ func _noise(seed: int, octaves: int, fractal := FastNoiseLite.FRACTAL_FBM) -> Fa
 
 
 func _shape() -> void:
-	var gully := _noise(31, 2)
-	var bumps := _noise(32, 4)
-	var crag := _noise(33, 3, FastNoiseLite.FRACTAL_RIDGED)
-	var bed := _noise(34, 2)
 	var hills := _noise(35, 3)
 	var flank := _noise(36, 3)
+	var wander := _noise(37, 2)
 	for j in NZ:
 		var z := _z(j)
 		for i in NX:
@@ -404,12 +418,13 @@ func _shape() -> void:
 					spur = lerpf(SADDLE_TOP - 1.0, ground, pow(f, 0.62))
 					# Into the city wall it must not lean: fade it out by the wall.
 					spur = lerpf(ground, spur, smoothstep(CITY + 6.0, CITY + 70.0, r_city))
-			var base := maxf(maxf(ground, m), spur)
 
-			# Foothills where the mountain meets the plain.
+			# Foothills where the mountain meets the plain. How far out they
+			# reach wanders by a few hundred metres round the mountain, so
+			# that they do not end on a circle.
 			var foot := 0.0
-			var beyond := (t - 1.0) * edge
-			if beyond > -400.0 and beyond < 450.0:
+			var beyond := (t - 1.0) * edge + 260.0 * wander.get_noise_2d(x / 900.0, z / 900.0)
+			if beyond > -400.0 and beyond < 650.0:
 				var bump := 0.5 + 0.5 * hills.get_noise_2d(x / 260.0, z / 260.0)
 				var lumps := 0.5 + 0.5 * hills.get_noise_2d(x / 70.0 + 40.0, z / 70.0)
 				var reach := 1.0 - smoothstep(-150.0, 420.0 * (0.5 + bump), beyond)
@@ -421,39 +436,68 @@ func _shape() -> void:
 			# (A metre under the plain where they run out, so that they meet
 			# it along a smooth line, not a step.)
 			var h := maxf(maxf(m, spur), ground + foot - 1.0)
+			_m[k] = m
+			_spur[k] = spur
+			_base[k] = h
+			# How much weathering may change it: by how much rock stands
+			# above the plain; nothing in the city or the saddle's box, less
+			# towards the grid's west edge, where the mountain mesh takes over.
+			var allow := smoothstep(2.0, 30.0, maxf(relief, h - ground)) * smoothstep(0.0, EDGE_FADE, x - X0)
+			if r_city < CITY or _box[k]:
+				allow = 0.0
+			_allow[k] = allow
 
-			# Detail, by how much rock there is above the plain.
-			var rock := smoothstep(4.0, 60.0, maxf(relief, h - ground))
-			var fade := smoothstep(0.0, EDGE_FADE, x - X0)
-			var cut := 0.0
-			if rock > 0.0 and fade > 0.0:
-				# Gullies down the fall line (round the mountain or across
-				# the spur), deeper higher up, ridges between them.
-				# (Round the mountain on a circle in the noise, so that it
-				# has no seam.)
-				var aw := a + 0.12 * hills.get_noise_2d(x / 650.0 + 3.0, z / 650.0) + 0.04 * hills.get_noise_2d(x / 160.0, z / 160.0 + 5.0)
-				var g := gully.get_noise_3d(cos(aw) * MOUNTAIN_RADIUS / 170.0, sin(aw) * MOUNTAIN_RADIUS / 170.0, rr / 600.0)
-				if spur > m and spur > ground:
-					g = gully.get_noise_2d(x / 110.0, absf(z) / 520.0)
-				var valley := 1.0 - smoothstep(0.0, 0.2, absf(g))
-				var depth := lerpf(3.0, 30.0, smoothstep(30.0, 700.0, relief)) * smoothstep(0.02, 0.25, 1.0 - t) * smoothstep(0.08, 0.3, t)
-				h += depth * (0.35 * smoothstep(0.25, 0.8, absf(g)) - valley)
-				# Crags and knobs, in patches.
-				var patch := smoothstep(0.05, 0.5, bumps.get_noise_2d(x / 500.0 + 7.0, z / 500.0))
-				var c := crag.get_noise_2d(x / 80.0, z / 80.0)
-				h += 12.0 * smoothstep(0.4, 0.9, c) * rock * patch + 3.5 * bumps.get_noise_2d(x / 23.0, z / 23.0) * rock
-				# Beds of limestone cropping out as ledges, here and there,
-				# the beds dipping and warped.
-				var where := smoothstep(0.15, 0.55, bed.get_noise_2d(x / 300.0, z / 300.0)) * smoothstep(150.0, 350.0, h) * (1.0 - smoothstep(900.0, 1300.0, h))
-				if where > 0.0:
-					var step := 8.0 + 6.0 * (0.5 + 0.5 * bed.get_noise_2d(x / 700.0 + 9.0, z / 700.0))
-					var q := (h + 14.0 * bed.get_noise_2d(x / 120.0, z / 120.0) + 0.02 * x) / step
-					var f: float = q - floor(q)
-					var ledge: float = (smoothstep(0.2, 0.8, f) - f) * step
-					h += ledge * 0.5 * rock * where
-				h = lerpf(base, h, fade)
+
+## Weathering: tools/erode_citadel_v2_terrain.py (Python with numpy, through
+## Nix) on the shape `_shape` made, before what is built gets its ground
+## back. It writes the heights into `_h`, and where scree and snow lie.
+func _erode() -> bool:
+	var dir := ProjectSettings.globalize_path("res://.godot/citadel_v2_terrain")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var header := {"nx": NX, "nz": NZ, "spacing": SPACING, "x0": X0, "z0": Z0, "sun_xz": [SUN_XZ.x, SUN_XZ.y], "snow_line": SNOW_LINE, "city": CITY}
+	var f := FileAccess.open(dir.path_join("header.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(header))
+	f.close()
+	for pair in [["base", _base], ["ground", _ground], ["allow", _allow]]:
+		f = FileAccess.open(dir.path_join(pair[0] + ".f32"), FileAccess.WRITE)
+		f.store_buffer((pair[1] as PackedFloat32Array).to_byte_array())
+		f.close()
+	var script := ProjectSettings.globalize_path("res://tools/erode_citadel_v2_terrain.py")
+	var out := []
+	var code := OS.execute("nix", ["shell", "nixpkgs#python3Packages.numpy", "-c", "python3", "-I", script, dir], out, true)
+	for line in out:
+		print(String(line).strip_edges())
+	if code != 0:
+		push_error("terrain: the erosion step failed (it needs Nix, or python3 with numpy: run it by hand on %s)" % dir)
+		return false
+	_h = _read_grid(dir.path_join("eroded.f32"))
+	_scree = _read_grid(dir.path_join("scree.f32"))
+	_snow = _read_grid(dir.path_join("snow.f32"))
+	return _h.size() == NX * NZ and _scree.size() == NX * NZ and _snow.size() == NX * NZ
+
+
+func _read_grid(path: String) -> PackedFloat32Array:
+	return FileAccess.get_file_as_bytes(path).to_float32_array()
+
+
+## What the weathered mountain becomes where the builders cut it and where
+## things are built.
+func _finish_shape() -> void:
+	for j in NZ:
+		var z := _z(j)
+		for i in NX:
+			var x := _x(i)
+			var k := j * NX + i
+			var ground := _ground[k]
+			var r_city := sqrt(x * x + z * z)
+			var m := _m[k]
+			var spur := _spur[k]
+			var relief := maxf(m - ground, 0.0)
+			var base := maxf(maxf(ground, m), spur)
+			var h := _h[k]
 			# Cut by the builders: the faces of the spur nearest the wall,
 			# in terraces.
+			var cut := 0.0
 			if spur > ground + 2.0:
 				cut = (1.0 - smoothstep(CITY + 40.0, CITY + 170.0, r_city)) * smoothstep(0.0, 8.0, spur - ground)
 				if cut > 0.0:
@@ -480,70 +524,30 @@ func _shape() -> void:
 			h = maxf(h, ground - 0.8)
 			_h[k] = h
 			_cut[k] = cut * (1.0 - keep)
-			# Terrace treads are half grassed.
-			_green[k] = 1.0 - 0.5 * _cut[k]
+			_scree[k] *= (1.0 - keep) * (1.0 - _cut[k])
+			_snow[k] *= 1.0 - keep
 
 
-## Scree: below every steep place, down the fall line, a fan of loose
-## stone, a little raised; computed at a quarter of the samples.
-func _scree_fans() -> void:
-	var w := NX / 2
-	var hgt := NZ / 2
-	var h2 := PackedFloat32Array()
-	h2.resize(w * hgt)
-	for j in hgt:
-		for i in w:
-			h2[j * w + i] = _h[(2 * j) * NX + 2 * i]
-	var s := SPACING * 2.0
-	var steep := PackedFloat32Array()
-	steep.resize(w * hgt)
-	var gentle := PackedFloat32Array()
-	gentle.resize(w * hgt)
-	var down := PackedInt32Array()
-	down.resize(w * hgt)
-	for j in range(1, hgt - 1):
-		for i in range(1, w - 1):
-			var k := j * w + i
-			var gx := (h2[k + 1] - h2[k - 1]) / (2.0 * s)
-			var gz := (h2[k + w] - h2[k - w]) / (2.0 * s)
-			var g := sqrt(gx * gx + gz * gz)
-			steep[k] = smoothstep(1.0, 1.5, g)
-			gentle[k] = 1.0 - smoothstep(0.55, 0.75, g)
-			# The neighbour uphill.
-			var ux := 0
-			var uz := 0
-			if g > 0.05:
-				ux = roundi(gx / g)
-				uz = roundi(gz / g)
-			down[k] = (j + uz) * w + (i + ux)
-	var fan := steep.duplicate()
-	for pass_ in 24:
-		for j in range(1, hgt - 1):
-			for i in range(1, w - 1):
-				var k := j * w + i
-				var up := fan[down[k]] * 0.9
-				if up > fan[k]:
-					fan[k] = up
-	for j in NZ:
-		for i in NX:
-			var k := j * NX + i
-			var f := fan[mini(j / 2, hgt - 1) * w + mini(i / 2, w - 1)]
-			var st := steep[mini(j / 2, hgt - 1) * w + mini(i / 2, w - 1)]
-			var ge := gentle[mini(j / 2, hgt - 1) * w + mini(i / 2, w - 1)]
-			var scree := clampf(f - st, 0.0, 1.0) * ge * (1.0 - _keep[k])
-			_scree[k] = scree
-			if _h[k] > _ground[k] + 1.0:
-				_h[k] += 1.6 * scree
-
-
-## How hollow each place is: the height smoothed over some 30 m, less the
-## height, in units of 8 m, -1..1. The shader darkens the hollows (gullies,
+## How hollow each place is, -1 (ridge) .. 1 (hollow): the height smoothed
+## over some 30 m less the height, in units of 5 m, plus the same over some
+## 250 m in units of 60 m (so that whole valleys lie a little in shade and
+## whole spurs catch the light). The shader darkens the hollows (gullies,
 ## the foot of a face) and lightens the ridges.
 func _find_cavity() -> void:
-	var a := _h.duplicate()
+	var near := _box_blur(_h, 6)
+	var wide := _box_blur(_h, 60)
+	for k in _h.size():
+		# (Fading out where the terrain comes down to the plain, so that its
+		# foot shows no dark line where it meets the plain's ground.)
+		var c := (near[k] - _h[k]) / 5.0 + (wide[k] - _h[k]) / 60.0
+		_cavity[k] = clampf(c, -1.0, 1.0) * smoothstep(1.0, 12.0, _h[k] - _ground[k])
+
+
+## `src` blurred by a box of 2 r + 1 samples, twice.
+func _box_blur(src: PackedFloat32Array, r: int) -> PackedFloat32Array:
+	var a := src.duplicate()
 	var b := PackedFloat32Array()
 	b.resize(a.size())
-	var r := 6
 	for pass_ in 2:
 		for j in NZ:
 			var row := j * NX
@@ -560,8 +564,7 @@ func _find_cavity() -> void:
 			for j in NZ:
 				a[j * NX + i] = sum / (2 * r + 1)
 				sum += b[mini(j + r + 1, NZ - 1) * NX + i] - b[maxi(j - r, 0) * NX + i]
-	for k in a.size():
-		_cavity[k] = clampf((a[k] - _h[k]) / 8.0, -1.0, 1.0)
+	return a
 
 
 ## Name the built things the shaping would otherwise have raised the ground
@@ -684,7 +687,7 @@ func _save_terrain(holes: PackedByteArray) -> void:
 		hb.encode_float(k * 4, _h[k])
 		cb.encode_u32(k * 4, 0x1 | (0x4 if holes[k] else 0))
 		col[k * 4] = roundi(255.0 * (1.0 - _cut[k]))
-		col[k * 4 + 1] = roundi(255.0 * _green[k])
+		col[k * 4 + 1] = roundi(255.0 * (1.0 - _snow[k]))
 		col[k * 4 + 2] = roundi(255.0 * (1.0 - _scree[k]))
 		col[k * 4 + 3] = roundi(255.0 * (0.5 + 0.5 * _cavity[k]))
 	var himg := Image.create_from_data(NX, NZ, false, Image.FORMAT_RF, hb)
@@ -758,6 +761,8 @@ func _save_scene(terrain: Node3D) -> void:
 	mat.set("show_checkered", false)
 	await process_frame
 	mat.call("set_shader_param", "noise_tex", load("res://maps/citadel_v2/materials/noise_tex_1.tres"))
+	mat.call("set_shader_param", "detail_albedo", load("res://maps/citadel/fancy/cliff_albedo.jpg"))
+	mat.call("set_shader_param", "detail_normal", load("res://maps/citadel/fancy/cliff_normal.jpg"))
 	root.remove_child(terrain)
 	var scene := PackedScene.new()
 	scene.pack(terrain)
