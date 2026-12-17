@@ -35,6 +35,8 @@ const LANTERN_REACH := 300.0
 ## The air's own haze (volumetric fog), and how high the mist lies (m over
 ## the plain's level).
 const FOG_DENSITY := 0.0007
+## The moon's shadow: ranges (2 or 4) and reach (m).
+const MOON_SHADOW := Vector2(2.0, 400.0)
 const MIST_TOP := 22.0
 
 ## What the night changed on meshes shared with v2, to put back as it goes
@@ -84,6 +86,7 @@ func _ready() -> void:
 	super()
 	KitLod.night_glass = false
 	_reach_lanterns(lanterns)
+	_moon_shadow()
 	# Real light from the nearest lanterns (night_lights.gd).
 	if props:
 		var lights := NightLights.new()
@@ -217,6 +220,26 @@ func _reach_lanterns(lanterns: Array[MultiMeshInstance3D]) -> void:
 
 func _exit_tree() -> void:
 	NightWindows.put_back(_restore)
+
+
+## The moon's shadows: fewer ranges and a shorter reach than the sun's
+## (`MOON_SHADOW`: ranges, reach in m), which by night is hard to tell and
+## pays for the fog and the lights. POLOT_NIGHT_SHADOW="ranges,reach"
+## tries others (2 or 4 ranges).
+func _moon_shadow() -> void:
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun == null:
+		return
+	var pick := MOON_SHADOW
+	var asked := OS.get_environment("POLOT_NIGHT_SHADOW").split_floats(",")
+	if asked.size() == 2:
+		pick = Vector2(asked[0], asked[1])
+	sun.directional_shadow_max_distance = pick.y
+	if pick.x <= 2.0:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_split_1 = 0.2
+	else:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 
 
 ## Mist in the low ground: a fog volume over the land round the city whose

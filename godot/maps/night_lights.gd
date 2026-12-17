@@ -17,8 +17,11 @@ const POOL := 64
 const REACH := 60.0
 const FADE := 18.0
 const CELL := 32.0
-## How often the pool is handed out again (frames).
-const EVERY := 4
+## How often the pool is handed out again (frames), and at most how
+## seldom when the camera has not moved more than STILL m.
+const EVERY := 6
+const STILL := 1.0
+const SELDOM := 60
 ## Lantern light: colour, strength, range (m); lamp posts are taller and
 ## brighter.
 const COLOUR := Color(1.0, 0.62, 0.30)
@@ -29,6 +32,8 @@ const LAMP_POST := Vector2(3.0, 16.0)
 var _grid := {}
 var _lights: Array[OmniLight3D] = []
 var _frame := 0
+var _last_eye := Vector3(INF, INF, INF)
+var _last_frame := -1000
 var count := 0
 
 
@@ -103,6 +108,10 @@ func _process(_delta: float) -> void:
 	if camera == null:
 		return
 	var eye := camera.global_position
+	if eye.distance_squared_to(_last_eye) < STILL * STILL and _frame - _last_frame < SELDOM:
+		return
+	_last_eye = eye
+	_last_frame = _frame
 	var near: Array = []
 	var span := int(ceil(REACH / CELL))
 	var here := Vector2i(floori(eye.x / CELL), floori(eye.z / CELL))
