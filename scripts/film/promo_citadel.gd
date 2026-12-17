@@ -11,6 +11,9 @@ extends "film_base.gd"
 ## The film is the list `SHOTS` below: each a camera path at a time of day
 ## with a caption. While working on it:
 ##
+##     FILM_MAP=res://maps/citadel_v2.tscn   the film on Citadel v2 (its bought
+##                                kits drawn whole at every distance, as the
+##                                rig draws everything: kit_lod.gd is off)
 ##     FILM_ONLY=gallery,trough   only these shots (a short test film)
 ##     FILM_SAMPLES=5             no film: 5 stills along each shot, written
 ##                                to FILM_STILLS (a directory) as <shot>_<n>.jpg
@@ -20,7 +23,7 @@ extends "film_base.gd"
 ##                                {"ray": [x, y, z], "to": [x, y, z]} the place
 ##                                where that line first meets something solid.
 
-const MAP := "res://maps/citadel.tscn"
+var MAP: String = OS.get_environment("FILM_MAP") if OS.get_environment("FILM_MAP") != "" else "res://maps/citadel.tscn"
 ## Frames drawn and thrown away at the start of every shot, with the camera
 ## already in place: ground cover, shadows and shaders settle out of sight.
 const SETTLE := 40
@@ -38,6 +41,9 @@ var _time := ""
 
 
 func shoot() -> void:
+	# The rig draws every model whole at any distance (`best_picture`): the
+	# kits' pieces as saved, not baked per square and faded by kit_lod.gd.
+	OS.set_environment("POLOT_NO_KIT_LOD", "1")
 	_fade = ColorRect.new()
 	_fade.color = Color(0, 0, 0, 0)
 	_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -129,6 +135,13 @@ func _by_length(shot: Dictionary, g: float) -> float:
 	return (i + (0.0 if span <= 0.0 else (want - lengths[i]) / span)) / 800.0
 
 
+## A line of praise: its words in quotes, and who said so under them (when
+## somebody did).
+static func _press(press: Array) -> String:
+	var words := "\u201c%s\u201d" % press[2]
+	return words if String(press[3]) == "" else words + "\n\u2014 %s" % press[3]
+
+
 ## The words under shot `shot` at `f` of its length: "cap", or the last of
 ## "caps" ([[from, words], ...]) that has begun.
 func _words(shot: Dictionary, f: float) -> String:
@@ -190,7 +203,7 @@ func _shot(shot: Dictionary) -> void:
 		else:
 			var q0 := float(press[0]) * (count - 1)
 			var q1 := float(press[1]) * (count - 1)
-			_quote.text = "\u201c%s\u201d\n\u2014 %s" % [press[2], press[3]]
+			_quote.text = _press(press)
 			_quote.modulate.a = clampf(minf(i - q0, q1 - i) / 18.0, 0.0, 1.0)
 		var dark := 0.0
 		if fade_in > 0:
@@ -215,7 +228,7 @@ func _sample(shot: Dictionary, samples: int) -> void:
 	for k in samples:
 		caption(_words(shot, float(k) / maxf(1.0, samples - 1.0)))
 		var press: Array = shot.get("quote", [])
-		_quote.text = "" if press.is_empty() else "\u201c%s\u201d\n\u2014 %s" % [press[2], press[3]]
+		_quote.text = "" if press.is_empty() else _press(press)
 		_quote.modulate.a = 1.0
 		_aim(_pose(shot, float(k) / maxf(1.0, samples - 1.0)))
 		await _settle(14)
@@ -336,7 +349,7 @@ func shots() -> Array:
 			"eyes": [Vector3(112, 183.3, 0), Vector3(85, 198.5, 0), Vector3(56, 214.9, 0), Vector3(40, 218.5, 0)],
 			"looks": [Vector3(-15, 245, 0), Vector3(-15, 248, 0), Vector3(-15, 246, 0), Vector3(-15, 243, 0)]},
 		{"name": "end", "time": "golden", "secs": 4.8, "fov": 45.0, "title": "Cake Citadel City", "fade_out": 1.2,
-			"cap": "305 m3 of water a day at 20 litres a head\na siege reserve of 9,158 m3 for 60 days at 10 litres a head",
+			"quote": [0.1, 0.95, "Very original.", ""],
 			"eyes": [Vector3(600, 140, 560), Vector3(1000, 265, 935)],
 			"looks": [Vector3(0, 110, 0), Vector3(0, 110, 0)]},
 	]
