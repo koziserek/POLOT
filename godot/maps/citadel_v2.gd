@@ -101,17 +101,23 @@ func _process(_delta: float) -> void:
 	if camera:
 		for mat in _eye_mats:
 			mat.set_shader_parameter("eye", camera.global_position)
-	# Lamps come on as the sun goes down (as citadel_clutter.gd does).
-	if _sun == null:
-		_sun = find_child("Sun", true, false) as DirectionalLight3D
-		if _sun == null:
-			return
-	var lamp := 1.0 - smoothstep(3.0, 14.0, rad_to_deg(asin(clampf(_sun.global_basis.z.y, -1.0, 1.0))))
-	if is_equal_approx(lamp, _lamp):
+	var lamp := _lamp_level()
+	if is_nan(lamp) or is_equal_approx(lamp, _lamp):
 		return
 	_lamp = lamp
 	for mat in _lamp_mats:
 		mat.set_shader_parameter("lamp", lamp)
+
+
+## How far the house lamps are lit, 0 to 1 (NAN: not known yet): they come
+## on as the sun goes down (as citadel_clutter.gd does). The night map
+## (citadel_v2_night.gd) keeps them lit.
+func _lamp_level() -> float:
+	if _sun == null:
+		_sun = find_child("Sun", true, false) as DirectionalLight3D
+		if _sun == null:
+			return NAN
+	return 1.0 - smoothstep(3.0, 14.0, rad_to_deg(asin(clampf(_sun.global_basis.z.y, -1.0, 1.0))))
 
 
 ## The lap of citadel.gd's `course_layout`, from its stored markers: each

@@ -60,7 +60,8 @@ static func light_level(map: Node) -> float:
 
 ## Set `map` to the time of day `time` (a key of `NAMES`).
 static func apply(map: Node, time: String) -> void:
-	if not LOOKS.has(time):
+	# A map that is one time of day only (the citadel by night) keeps it.
+	if not LOOKS.has(time) or map.get_meta("fixed_time", false):
 		return
 	var look: Dictionary = LOOKS[time]
 	var sun := map.find_child("Sun", true, false) as DirectionalLight3D

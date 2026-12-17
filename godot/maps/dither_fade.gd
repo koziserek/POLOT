@@ -96,6 +96,13 @@ static func material(material: Material) -> Material:
 	return made
 
 
+## Take `made`, a shader already written with this fade (a night copy of a
+## faded material, night_windows.gd), as its own faded form, so that
+## `setup` uses it as it is.
+static func adopt(made: Material) -> void:
+	_materials[made] = made
+
+
 ## Faded copies of every material `node` draws with, put in place. False
 ## if one of them cannot have the fade (then nothing is changed).
 static func _give(node: GeometryInstance3D) -> bool:

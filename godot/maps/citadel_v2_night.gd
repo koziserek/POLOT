@@ -1,0 +1,190 @@
+extends "res://maps/citadel_v2.gd"
+## Citadel v2 by night, under a full moon (`citadel_v2_night.tscn`, a scene
+## inherited from `citadel_v2.tscn`: every change to v2 is here too).
+##
+## What this does over v2's own script, as the map loads:
+## - the scene's "Sun" becomes the moon: cool, weak, from `moon_bearing` at
+##   `moon_elevation`, with the sun's shadows (sun_shadow.gd);
+## - a night sky (shaders/sky_night.gdshader: moon disc and halo, stars,
+##   the Milky Way, thin moonlit clouds) and a night environment: dark
+##   ambient light, fixed exposure, stronger glow, blue-black haze, colours
+##   a little greyer, as the eye sees them by night. `darkness` picks one of
+##   three levels;
+## - the house lamps lit (v2's `_lamp_level`), no cloud shadows, and the
+##   optical flow sensor told it is dark.
+## The environment and sky are copies: v2's own (shared with any v2 loaded
+## later in the same session) are left as they are. The time of day on the
+## start screen does not apply to it (metadata `fixed_time`).
+##
+## For trying other looks without changing this file (pictures to compare):
+## POLOT_NIGHT_MOON="bearing,elevation" (degrees: bearing clockwise from
+## north) and POLOT_NIGHT_DARK=1..3.
+
+const NIGHT_SKY := preload("res://maps/shaders/sky_night.gdshader")
+const KitLod := preload("res://maps/kit_lod.gd")
+const NightWindows := preload("res://maps/night_windows.gd")
+const DitherFade := preload("res://maps/dither_fade.gd")
+const NightLights := preload("res://maps/night_lights.gd")
+## Lantern and lamp glass: how much brighter than by day, and how far off
+## the lanterns are still drawn (m; kit_lod.gd leaves small things out at
+## 150 m).
+const LANTERN_GLASS := ["GK_LanternGlass", "VK_LampGlass"]
+const LANTERN_GLOW := 3.0
+const LANTERN_REACH := 300.0
+
+## What the night changed on meshes shared with v2, to put back as it goes
+## ([mesh, surface, material]).
+var _restore: Array = []
+
+## Where the moon stands: bearing in degrees clockwise from north (the map's
+## -z), and its height over the horizon.
+@export var moon_bearing := 135.0
+@export var moon_elevation := 33.0
+## 1 a bright moonlit night, 2 between, 3 a dark one.
+@export_range(1, 3) var darkness := 1
+
+## Per darkness level: the moon's strength, the ambient light's, exposure.
+const LEVELS := {
+	1: {"moon": 1.0, "ambient": 0.75, "exposure": 1.7},
+	2: {"moon": 0.75, "ambient": 0.55, "exposure": 1.55},
+	3: {"moon": 0.5, "ambient": 0.38, "exposure": 1.4},
+}
+
+
+func _ready() -> void:
+	var moon := OS.get_environment("POLOT_NIGHT_MOON").split_floats(",")
+	if moon.size() == 2:
+		moon_bearing = moon[0]
+		moon_elevation = moon[1]
+	if OS.has_environment("POLOT_NIGHT_DARK"):
+		darkness = clampi(int(OS.get_environment("POLOT_NIGHT_DARK")), 1, 3)
+	set_meta("fixed_time", true)
+	set_meta("cloud_shadows", {"default": 0.0})
+	set_meta("light_level", 0.12)
+	_moon()
+	_night_environment()
+	# The lit windows and lanterns get their night materials before v2's
+	# script sets the kits up (kit_lod.gd), and the far squares are baked
+	# with theirs (night_windows.gd): for this load only, a day map loaded
+	# later bakes as by day.
+	var houses := get_node_or_null("Dressing/Kit_houses")
+	if houses:
+		print("night: %d window glass meshes lit by household" % NightWindows.apply(houses, _restore))
+	var props := get_node_or_null("Dressing/Kit_props")
+	var lanterns: Array[MultiMeshInstance3D] = []
+	if props:
+		lanterns = _light_lanterns(props)
+		print("night: %d lantern batches lit" % lanterns.size())
+	KitLod.night_glass = true
+	super()
+	KitLod.night_glass = false
+	_reach_lanterns(lanterns)
+	# Real light from the nearest lanterns (night_lights.gd).
+	if props:
+		var lights := NightLights.new()
+		lights.name = "Night_lights"
+		add_child(lights)
+		lights.collect(props, LANTERN_GLASS, ["VK_LampGlass"])
+		print("night: %d lanterns and lamps, %d lit at a time" % [lights.count, NightLights.POOL])
+
+
+## The scene's sun as the moon.
+func _moon() -> void:
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun == null:
+		return
+	var b := deg_to_rad(moon_bearing)
+	var e := deg_to_rad(moon_elevation)
+	# Towards the moon: north is -z, east +x.
+	var toward := Vector3(sin(b) * cos(e), sin(e), -cos(b) * cos(e))
+	sun.global_transform = Transform3D(Basis.looking_at(-toward, Vector3.UP if absf(toward.y) < 0.99 else Vector3.FORWARD), Vector3.ZERO)
+	sun.light_color = Color(0.62, 0.74, 1.0)
+	sun.light_energy = LEVELS[darkness]["moon"]
+	sun.light_specular = 0.6
+
+
+func _night_environment() -> void:
+	var holder := get_node_or_null("Environment") as WorldEnvironment
+	if holder == null or holder.environment == null:
+		return
+	var env: Environment = holder.environment.duplicate()
+	holder.environment = env
+	var level: Dictionary = LEVELS[darkness]
+	var sky := Sky.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = NIGHT_SKY
+	mat.set_shader_parameter("cloud_noise", load("res://maps/citadel_v2/materials/cloud_noise_3.tres"))
+	sky.sky_material = mat
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
+	# Light from the sky, mostly a dark blue of its own: the drawn night sky
+	# alone would leave shade black.
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.35
+	env.ambient_light_color = Color(0.10, 0.13, 0.22)
+	env.ambient_light_energy = level["ambient"]
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_exposure = level["exposure"]
+	# Lamps, lit windows and the moon bloom.
+	env.glow_enabled = true
+	env.glow_intensity = 0.8
+	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 1.0
+	env.fog_light_color = Color(0.05, 0.065, 0.10)
+	env.fog_sun_scatter = 0.25
+	env.fog_density = 1.2e-4
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 0.82
+
+
+## The kits' lanterns and lamp posts: their glass brighter (before
+## kit_lod.gd sets the kits up, see `_ready`). Their meshes are shared with
+## v2 as loaded: what is changed is put back as the map goes
+## (`_exit_tree`). Returns the multimeshes that draw them.
+func _light_lanterns(props: Node) -> Array[MultiMeshInstance3D]:
+	var made := {}
+	var out: Array[MultiMeshInstance3D] = []
+	for child in props.get_children():
+		var mmi := child as MultiMeshInstance3D
+		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
+			continue
+		var mesh := mmi.multimesh.mesh
+		if not made.has(mesh):
+			var lit := false
+			for s in mesh.get_surface_count():
+				var m := mesh.surface_get_material(s)
+				if m != null and String(m.resource_name) in LANTERN_GLASS:
+					lit = true
+					var night := m.duplicate()
+					if night is ShaderMaterial:
+						var energy: Variant = (night as ShaderMaterial).get_shader_parameter("emission_energy")
+						(night as ShaderMaterial).set_shader_parameter("emission_energy", (energy if energy != null else 1.0) * LANTERN_GLOW)
+					elif night is BaseMaterial3D:
+						(night as BaseMaterial3D).emission_energy_multiplier *= LANTERN_GLOW
+					_restore.append([mesh, s, m])
+					mesh.surface_set_material(s, night)
+			made[mesh] = lit
+		if made[mesh]:
+			out.append(mmi)
+	return out
+
+
+## The lanterns drawn further off than kit_lod.gd leaves small things (its
+## fade, dither_fade.gd, moved out: the band, and Godot's range just beyond).
+func _reach_lanterns(lanterns: Array[MultiMeshInstance3D]) -> void:
+	for mmi in lanterns:
+		if not is_instance_valid(mmi) or mmi.visibility_range_end <= 0.0 or mmi.visibility_range_end >= LANTERN_REACH:
+			continue
+		var band := DitherFade.out_at(LANTERN_REACH, 15.0)
+		mmi.set_instance_shader_parameter("dither_band", band)
+		mmi.visibility_range_end = band.w + DitherFade.PAD + mmi.get_aabb().size.length()
+
+
+func _exit_tree() -> void:
+	NightWindows.put_back(_restore)
+
+
+## The house lamps are lit all night.
+func _lamp_level() -> float:
+	return 1.0

@@ -74,6 +74,13 @@ const PIXEL_PER_M := 2.0 * 1.94 / 3840.0
 
 
 const DitherFade := preload("res://maps/dither_fade.gd")
+const NightWindows := preload("res://maps/night_windows.gd")
+
+## By night (citadel_v2_night.gd sets it before v2 loads its kits): window
+## glass is kept out of the far squares' shared material, and each glass
+## part's copies are baked in groups by whether their window is lit, the
+## state in their vertices' colour (night_windows.gd).
+static var night_glass := false
 
 static var ATLAS := not OS.has_environment("POLOT_KIT_NO_ATLAS")
 static func enabled() -> bool:
@@ -313,6 +320,22 @@ static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedF
 			if surface.is_empty():
 				continue
 			var key: Variant = _material_key(material)
+			if night_glass and NightWindows.is_glass(material):
+				# Baked with the far night material (the state from the
+				# vertices' colour).
+				material = NightWindows.night_material(material, true)
+				key = _material_key(material)
+				var to_world := parent.global_transform * Transform3D(mmi.basis, mmi.position)
+				if not by_material.has(key):
+					by_material[key] = [material, []]
+					order.append(key)
+				for group: Array in NightWindows.split(xforms, 12, to_world):
+					var lit_part := surface.duplicate()
+					lit_part["xforms"] = group[0]
+					lit_part["frame"] = frame
+					lit_part["color"] = group[1]
+					by_material[key][1].append(lit_part)
+				continue
 			var part := surface.duplicate()
 			part["xforms"] = xforms
 			part["frame"] = frame
@@ -378,7 +401,8 @@ static func _atlas(materials: Dictionary) -> Dictionary:
 		var m := materials[key] as StandardMaterial3D
 		if m == null or m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
 				or m.uv1_triplanar or m.uv1_scale != Vector3.ONE or m.uv1_offset != Vector3.ZERO \
-				or m.emission_enabled or m.vertex_color_use_as_albedo or tint.size() >= 64:
+				or m.emission_enabled or m.vertex_color_use_as_albedo or tint.size() >= 64 \
+				or (night_glass and NightWindows.is_glass(m)):
 			continue
 		var slots := Vector4(-1.0, -1.0, -1.0, 0.0)
 		var ok := true
