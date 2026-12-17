@@ -85,9 +85,15 @@ run() {
 			echo "no Xwayland found: drawing into weston as a Wayland client (CPU and GPU times add up)" >&2
 			OFFSCREEN=wayland
 		fi
+		# The compositor gets none of our open files beyond stdio (3-9 closed):
+		# a lock the caller holds (flock) must not live on in it, and it is
+		# killed when this script ends however it ends.
 		weston --config="$XCFG" --backend=headless --renderer=gl --idle-time=0 --socket=$SOCK \
-			--width="$W" --height="$H" --refresh-rate=1000000 >"$OUT/weston.log" 2>&1 &
+			--width="$W" --height="$H" --refresh-rate=1000000 >"$OUT/weston.log" 2>&1 \
+			3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 		WPID=$!
+		trap 'kill $WPID 2>/dev/null; rm -f "$OVERRIDE"' EXIT
+		trap 'exit 130' INT TERM
 		sleep 1.5
 		if [ "$OFFSCREEN" = 1 ]; then
 			# XWayland starts on the first X client; weston says which display.
