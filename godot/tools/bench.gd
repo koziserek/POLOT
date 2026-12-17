@@ -236,6 +236,17 @@ func _run() -> void:
 		pilot.begin(path, true)
 		await pilot.done
 		var summary := pilot.summary()
+		# How busy the rest of the machine was (other programs skew the CPU
+		# numbers): the load average over the last minute, as the path ended.
+		var load := FileAccess.open("/proc/loadavg", FileAccess.READ)
+		if load:
+			summary["loadavg_1min"] = float(load.get_line().split(" ")[0])
+		if _args.has("series"):
+			# Every frame: time, scripts, render CPU, GPU (ms), draw calls.
+			var series: Array = []
+			for f in pilot.frames:
+				series.append([snappedf(f["frame"], 0.01), snappedf(f["scripts"], 0.01), snappedf(f["render_cpu"] + f["setup"], 0.01), snappedf(f["gpu"], 0.01), f["draws"] + f["sh_draws"]])
+			summary["series"] = series
 		_results["paths"][name] = summary
 		_print_row(name, summary)
 	var out: String = _args.get("out", "")
@@ -597,10 +608,16 @@ class Pilot extends Node:
 		s["draw_calls_max"] = roundi(maxes["draws"])
 		s["main_thread_cpu_ms_per_frame"] = _main_busy
 		s["process_cpu_ms_per_frame"] = _proc_busy
-		# GPU-bound when the GPU is busy for nearly the whole frame.
+		# GPU-bound when the GPU is busy for nearly the whole frame. Otherwise
+		# say which of the main thread's CPU time and the GPU time is the
+		# larger: measured off-screen under weston the two have been found
+		# to add up (frame ~ main thread + GPU), not to overlap.
 		var gpu_share: float = s["gpu_ms_avg"] / avg_ms
 		s["gpu_share"] = gpu_share
-		s["bound"] = "GPU" if gpu_share > 0.85 else ("CPU" if gpu_share < 0.7 else "mixed")
+		if gpu_share > 0.85:
+			s["bound"] = "GPU"
+		else:
+			s["bound"] = "CPU>GPU" if _main_busy >= s["gpu_ms_avg"] else "GPU>CPU"
 		return s
 
 	static func _tail_mean(sorted: Array[float], fraction: float) -> float:

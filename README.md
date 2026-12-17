@@ -1936,8 +1936,11 @@ scripts/bench.sh -- --map=res://maps/citadel.tscn --render-scale=0.67 --scaler=f
 `bench.sh` options (before `--`): `--resolution=WxH` (3840x2160), `--repeat=N`,
 `--out-dir=` (`bench-results/`), `--offscreen` (draw into a private headless
 Wayland compositor, weston at 1000 Hz, on the same graphics card, so it runs
-beside a desktop in use) and `--godot=` (or `$GODOT`; `$GODOT_ARGS` goes to
-Godot, e.g. `--render-thread separate`). `bench.gd` options (after `--`):
+beside a desktop in use), `--set=section/key=value` (a project setting for
+this run only, through a temporary `godot/override.cfg`, e.g.
+`--set=rendering/rendering_device/vsync/swapchain_image_count=3`) and
+`--godot=` (or `$GODOT`; `$GODOT_ARGS` goes to Godot). `bench.gd` options
+(after `--`):
 
 - `--map=` the map; `--path=a,b` some of its paths (default all);
 - `--render-scale=0.67` and `--scaler=fsr2|fsr|bilinear` (FSR 2 by default);
@@ -1949,6 +1952,7 @@ Godot, e.g. `--render-thread separate`). `bench.gd` options (after `--`):
   own `_process`);
 - `--hud=0..3` the flight display (3, glass cockpit, by default);
 - `--warmup-speed=3`, `--shots=<dir>` (five pictures along each path),
+  `--series` (every frame's numbers in the JSON),
   `--inventory` (no flying: instances, triangles and shadow casters under
   each part of the map), `--out=` the JSON file (bench.sh sets it).
 
@@ -1969,7 +1973,10 @@ time RenderingServer spends culling and recording the frame:
 (the viewport's GPU time, from timestamps), draw calls, primitives and
 objects of the camera's pass and of the shadow passes, the main thread's CPU
 time per frame (from `/proc`), and whether the path is GPU-bound (GPU busy
-more than 85 % of the frame) or CPU-bound (less than 70 %).
+more than 85 % of the frame) or else which is the larger, the main thread's
+CPU time or the GPU's (`CPU>GPU`, `GPU>CPU`): measured off-screen the two
+add up (frame time = main thread + GPU, within half a millisecond), so both
+count. `--series` adds every frame's numbers to the JSON.
 
 ## Test
 
