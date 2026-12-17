@@ -421,7 +421,12 @@ the white tower and back onto the keel. Spawn point 2 is just before the
 start arch.
 
 The outer wall is built by `maps/citadel_ramparts.gd` in place of the
-greybox's solid ring, to the same plan (10 m thick, radius 470 m). It has a
+greybox's solid ring, to the same plan (10 m thick, radius 470 m). Its
+stone (wall, towers, barbican, gate arches) is dark grey, a basalt to the
+city's white marble; where the bought kits are there, it is drawn with the
+gothic kit's ashlar picture laid over it as the map loads, the one the
+city's kit towers and houses have, at the same 1.6 m to a repeat
+(`maps/rampart_stone.gd`; not saved, and not with `POLOT_NO_KIT_LOD`). It has a
 solid foot 10 m high, then three roofed galleries one over the other (floors
 at 10, 16 and 22 m): each a corridor 5.4 m wide and 4.8 m high with an
 archer's slit through the field side every 4.5 m and an arcade of arches
@@ -628,6 +633,13 @@ the nodes and their materials and settings. Then make the occluders again
 godot --headless --path godot -s tools/rebuild_citadel_v2_ramparts.gd    # -- --dry-run to only list what differs
 ```
 
+Likewise the far forms of v2's kit pieces (under `maps/citadel_v2/fab/`, with
+the kits) when `citadel_kits.gd`'s `far_form` changes:
+
+```sh
+godot --headless --path godot -s tools/update_citadel_v2_far_pieces.gd   # -- --dry-run to only list them
+```
+
 What the hill, the walls and the houses hide from the camera is not drawn
 (Godot's occlusion culling, `rendering/occlusion_culling/use_occlusion_culling`).
 The occluder that does the hiding is worked out from what is solid, as the
@@ -784,7 +796,9 @@ citadels. Each piece the kits place is one instance of a multimesh per piece
 and square of ground, some fifteen thousand multimeshes in all, each drawn
 once per material of its piece. Within 180 to 200 m of a square its houses
 are drawn so, whole; beyond, the pared-down pieces of the square (no ironwork,
-flat roof slopes, the simplest forms of each) are baked into one mesh with
+flat roof slopes, of each piece the simplest of the forms Godot simplified it
+to that still keeps its size, to within 0.8 m: Godot wears some shapes
+away, the gothic spire cone to a ring 1.6 m high) are baked into one mesh with
 one material (`maps/shaders/kit_far.gdshader`, the kits' pictures as layers
 of texture arrays at 512 pixels), one draw call a square instead of about
 fifty. Small things (lanterns, barrels, carts, bushes, ivy) under 1.5 m

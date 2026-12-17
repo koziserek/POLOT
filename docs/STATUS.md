@@ -478,6 +478,13 @@ wants tangents its mesh has not got. Harmless; not silenced.
   fade. The kits' materials are drawn by shaders written out to look as
   Godot's StandardMaterial3D draws them, for the features the kits use;
   checked side by side in pictures, not in flight.
+- The far kit pieces keep their size (to 0.8 m) since 0.4.7: before, the
+  simplest form Godot made of each was taken, and the round towers on the
+  tiers lost their cone and most of their top beyond 200 m; the gothic
+  houses' steep roofs were a quarter of a roof far off and are now one flat
+  slope. Over all copies the far forms are 19.1 million triangles (19.4
+  before). The outer wall's kit ashlar costs nothing measurable (streets
+  129.8 fps, walls 139.2, same day as 128 to 129 and 138 to 141 without).
 - The far kit houses (beyond 200 m) are baked without their corner, ridge and
   edge pieces and with 512 px pictures: plainer than the originals, not yet
   looked at in flight. On the generated citadels the bake has not been

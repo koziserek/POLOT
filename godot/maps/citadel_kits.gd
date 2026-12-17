@@ -562,73 +562,134 @@ static func _adopt(inst: MeshInstance3D) -> void:
 
 ## Small metal fittings, left off far away.
 const FAR_DROP := ["GK_Iron", "GK_Gold", "GK_Lead", "VK_Iron", "VK_Lead", "VK_Mortar", "VK_ForgedIron", "GK_PotClay"]
-## Village roof slopes far away: [roof set, the material that covers them].
-const FAR_SLOPES := {"Roof_Slate": ["slate", "VK_Slate"], "Roof_Tile": ["tile", "VK_ClayTile"], "Roof_Thatch": ["thatch", "VK_Thatch"]}
+## Roof slopes far away: [roof set, the material that covers them]. The
+## gothic kit's steep roof is not laid out as the village kit's: its slope
+## is taken from the covering itself ("own").
+const FAR_SLOPES := {"Roof_Slate": ["slate", "VK_Slate"], "Roof_Tile": ["tile", "VK_ClayTile"], "Roof_Thatch": ["thatch", "VK_Thatch"],
+		"Roof_Steep": ["steep", "GK_Slate", "own"]}
 ## Pieces left off far away: corner stones and roof edges, which have no
 ## plainer form and are not missed.
 const FAR_SKIP := ["Corner_Pier", "Corner_Stone", "Roof_Steep_Edge", "Roof_Slate_Edge", "Roof_Tile_Edge", "Roof_Thatch_Edge", "Chimney_Stack",
 		"Roof_Slate_Ridge", "Roof_Tile_Ridge", "Roof_Thatch_Ridge"]
 
-## The piece as it is drawn beyond `REACH`: each surface at the plainest of
-## the simplified forms Godot made of it on import, without its ironwork.
-## Null for a piece that is left off.
+## The piece as it is drawn beyond `REACH` (`far_form`), made once.
 func _far_mesh(piece: String) -> Mesh:
-	if _far_meshes.has(piece):
-		return _far_meshes[piece]
-	var out: ArrayMesh = null
-	var named := piece.get_file()
+	if not _far_meshes.has(piece):
+		var whole := _mesh(piece) as ArrayMesh
+		_far_meshes[piece] = far_form(piece.get_file(), whole) if whole != null else null
+	return _far_meshes[piece]
+
+
+## The far form of the kit piece `named` (its file name, without the
+## extension), whose whole mesh is `whole`: each surface at the plainest of
+## the simplified forms Godot made of it on import that keeps its size
+## (`far_indices`), without its ironwork; a roof slope as one flat face.
+## Null for a piece that is left off.
+static func far_form(named: String, whole: ArrayMesh) -> ArrayMesh:
+	if named in FAR_SKIP:
+		return null
 	if FAR_SLOPES.has(named):
-		# A village roof slope is hundreds of separate slates or tiles and
-		# has no plainer form: one flat face in the same material instead.
-		var whole := _mesh(piece)
-		var roof: Dictionary = ROOFS[FAR_SLOPES[named][0]]
-		var cover: Material = null
-		if whole != null:
-			for surface in whole.get_surface_count():
-				if whole.surface_get_material(surface).resource_name == FAR_SLOPES[named][1]:
-					cover = whole.surface_get_material(surface)
-		if cover != null:
+		# A roof slope is hundreds of separate slates or tiles and has no
+		# plainer form that keeps its shape: one flat face in the same
+		# material instead.
+		var entry: Array = FAR_SLOPES[named]
+		var roof: Dictionary = ROOFS[entry[0]]
+		for surface in whole.get_surface_count():
+			var cover := whole.surface_get_material(surface)
+			if cover == null or cover.resource_name != entry[1]:
+				continue
+			# Ridge along x at z 0, eave `reach` out.
 			var rise: float = roof["rise"]
+			var top := 0.0
 			var reach: float = 2.0 + roof["over"]
 			var eave_y: float = -rise * roof["over"] / 2.0
-			var slope := Vector2(reach, rise - eave_y).length()
+			if entry.size() > 2:
+				# From the covering: its ridge at its highest, its eave at its
+				# lowest and furthest out.
+				var arrays := whole.surface_get_arrays(surface)
+				var vertex: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+				var box := AABB(vertex[indices[0]], Vector3.ZERO)
+				for i in indices:
+					box = box.expand(vertex[i])
+				rise = box.end.y
+				top = box.position.z
+				reach = box.end.z
+				eave_y = box.position.y
+			var slope := Vector2(reach - top, rise - eave_y).length()
 			var st := SurfaceTool.new()
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-			st.set_normal(Vector3(0.0, reach, rise - eave_y).normalized())
+			st.set_normal(Vector3(0.0, reach - top, rise - eave_y).normalized())
 			st.set_tangent(Plane(1.0, 0.0, 0.0, 1.0))
-			var corners := [[Vector3(0.0, rise, 0.0), Vector2(0.0, 0.0)], [Vector3(2.0, rise, 0.0), Vector2(1.0, 0.0)],
+			var corners := [[Vector3(0.0, rise, top), Vector2(0.0, 0.0)], [Vector3(2.0, rise, top), Vector2(1.0, 0.0)],
 					[Vector3(2.0, eave_y, reach), Vector2(1.0, slope / 1.5)], [Vector3(0.0, eave_y, reach), Vector2(0.0, slope / 1.5)]]
 			for k: int in [0, 1, 2, 0, 2, 3]:
 				st.set_uv(corners[k][1])
 				st.add_vertex(corners[k][0])
-			out = st.commit()
+			var out := st.commit()
 			out.surface_set_material(0, cover)
-	elif not named in FAR_SKIP:
-		var whole := _mesh(piece) as ArrayMesh
-		if whole != null:
-			out = ArrayMesh.new()
-			for surface in whole.get_surface_count():
-				var material := whole.surface_get_material(surface)
-				if material != null and material.resource_name in FAR_DROP:
-					continue
-				var arrays := whole.surface_get_arrays(surface)
-				var lods: Array = RenderingServer.mesh_get_surface(whole.get_rid(), surface).get("lods", [])
-				if not lods.is_empty():
-					var bytes: PackedByteArray = lods[-1]["index_data"]
-					var vertices: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
-					var indices := PackedInt32Array()
-					if vertices <= 65536:
-						for k in bytes.size() / 2:
-							indices.append(bytes.decode_u16(k * 2))
-					else:
-						indices = bytes.to_int32_array()
-					arrays[Mesh.ARRAY_INDEX] = indices
-				out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-				out.surface_set_material(out.get_surface_count() - 1, material)
-			if out.get_surface_count() == 0:
-				out = null
-	_far_meshes[piece] = out
-	return out
+			return out
+		return null
+	var out := ArrayMesh.new()
+	for surface in whole.get_surface_count():
+		var material := whole.surface_get_material(surface)
+		if material != null and material.resource_name in FAR_DROP:
+			continue
+		var arrays := whole.surface_get_arrays(surface)
+		arrays[Mesh.ARRAY_INDEX] = far_indices(whole, surface)
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(out.get_surface_count() - 1, material)
+	return out if out.get_surface_count() > 0 else null
+
+
+## Of the simplified forms Godot made of a surface, how much (m) the one
+## drawn far off may fall short of the whole's size on any axis. Godot's
+## simplifier wears some shapes away as it goes: the plainest form of the
+## gothic kit's spire cone is a ring 1.6 m high of a cone of 10 m, of its
+## round tower's top a stub 2.3 m short. 0.8 m is about 4 pixels at 200 m
+## (3840 across); the plain walls lose half a metre at most.
+const FAR_LOSS := 0.8
+
+## The triangles of surface `surface` of `mesh` as drawn far off: its
+## plainest simplified form that still spans the whole's size, less at most
+## FAR_LOSS, on every axis (the whole itself if none does).
+static func far_indices(mesh: Mesh, surface: int) -> PackedInt32Array:
+	var arrays := mesh.surface_get_arrays(surface)
+	var vertex: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var best: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	if best.is_empty():
+		return best
+	var whole := _span(vertex, best)
+	var lods: Array = RenderingServer.mesh_get_surface(mesh.get_rid(), surface).get("lods", [])
+	for lod: Dictionary in lods:
+		var bytes: PackedByteArray = lod["index_data"]
+		var indices := PackedInt32Array()
+		if vertex.size() <= 65536:
+			for k in bytes.size() / 2:
+				indices.append(bytes.decode_u16(k * 2))
+		else:
+			indices = bytes.to_int32_array()
+		if indices.is_empty():
+			continue
+		var size := _span(vertex, indices)
+		var keeps := true
+		for axis in 3:
+			if size[axis] < whole[axis] - FAR_LOSS:
+				keeps = false
+		# Godot lists them from the finest to the plainest.
+		if keeps:
+			best = indices
+		else:
+			break
+	return best
+
+
+## The size of the box round the vertices `indices` use.
+static func _span(vertex: PackedVector3Array, indices: PackedInt32Array) -> Vector3:
+	var box := AABB(vertex[indices[0]], Vector3.ZERO)
+	for i in indices:
+		box = box.expand(vertex[i])
+	return box.size
 
 
 ## The gothic kit's stone is a dark grey; the city is a white one. Its stone

@@ -49,6 +49,9 @@ func _ready() -> void:
 		SunShadow.apply(sun, sun.directional_shadow_max_distance)
 	if race_course:
 		_build_course()
+	# The outer wall in the kit's ashlar, dark (rampart_stone.gd); before
+	# kit_lod.gd gives the kit houses' materials faded copies.
+	preload("res://maps/rampart_stone.gd").apply(get_node_or_null("Dressing"))
 	# The bought kits' pieces drawn by distance (cross-faded, baked per
 	# square of ground as the map loads): kit_lod.gd.
 	preload("res://maps/kit_lod.gd").apply(get_node_or_null("Dressing"))
