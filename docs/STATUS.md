@@ -1,7 +1,7 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-16, for release
-0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
+Written 2026-12-13 and last brought up to date on 2026-12-17, for release
+0.4.5: Citadel v2 drawn about 1.6 times as fast (at 3840x2160 on an RTX 5090, 150 to 210 fps over the city where it was 90 to 125: the bought kits' far houses baked per square, occlusion culling, far trees as pictures, FSR 2 from 77 %), everything that used to pop in now fading, sun shadows that hold still in front of the drone, the mountain and the keel shaped and dressed as rock, a picture setting on the start screen, and a craft tumbling after a hard hit no longer spinning itself up to NaN; on top of 0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
 to switch the link's and the GPS's realism in flight; on top of 0.4.1's
 flight director on the glass cockpit (F8) and 0.4's
 helicopter (flown by the built-in controller, ArduPilot, PX4 and
@@ -239,11 +239,13 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (77 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
+| Core (87 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
 | Runtime units (44, and 1 ignored) | Frames (and back from the globe), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
 | `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
+| Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
+| Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept | pass |
 | Shipped racing lines (`godot --headless --path godot -s tests/racing_lines_test.gd`) | `godot/racing_lines.res` is from the planner the game has (its version is `racing_line::VERSION` and `racing_line.gd`'s, which a core test also holds equal), a line comes back from it to the centimetre, and all 1267 read back as clear laps with no jumps | pass |
 | `autopilots`, Rotorflight (2) | `rotorflight_flies_the_heli`: arm, spool-up, take-off, each stick (half stick: roll and pitch 175°/s, yaw 128°/s), hover still, every step answered, disarm. `rotorflight_spools_up_and_hovers_the_heli`: the firmware's own arm state and mode, spool-up 3.2 s of sim time, 1800 rpm held (1920 at the top of the spool-up), a hover in angle mode at 2.9° of collective banked 5° right, angle mode holding a bank and a pitch, the configurator's port answering | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
@@ -446,6 +448,27 @@ wants tangents its mesh has not got. Harmless; not silenced.
   hand.
 - The kit towers on the ring walls of tiers 2 to 7 are still solid; the
   towers of the outer wall, the barbican and gates 2 to 6 are hollow.
+- Speed, measured with `scripts/bench.sh --offscreen` (README "Benchmark") at
+  3840x2160 on the RTX 5090, vsync off, Citadel v2, 2026-12-17: streets
+  150 fps (slowest 1 % of frames 67 to 79), along the walls 158 (92 to 98),
+  round the keel 213 (93 to 95), over the fields 364. Not yet a steady 120:
+  the slowest frames, one 150 ms hitch on the streets, and a load of 17 s
+  (the far houses are baked as the map loads; 7 s without) are open. Measured
+  off-screen only, through XWayland; drawn straight into a Wayland
+  compositor without explicit sync (`wp_linux_drm_syncobj_manager_v1`) the
+  NVIDIA driver waits for each frame and the main thread's and the graphics
+  card's times add up instead of overlapping (about 90 instead of 150 fps).
+  Not run on the user's own display. The baked far houses take an estimated
+  0.5 GB more graphics memory (not measured). `POLOT_NO_KIT_LOD=1` and
+  `POLOT_NO_IMPOSTORS=1` switch the baking and the far trees off, for comparison.
+- The far kit houses (beyond 200 m) are baked without their corner, ridge and
+  edge pieces and with 512 px pictures: plainer than the originals, not yet
+  looked at in flight. On the generated citadels the bake has not been
+  checked in the game.
+- Occluders follow the colliders: in v2, a house moved by hand without its
+  hidden block keeps hiding what was behind its old place until
+  `tools/build_citadel_v2_occluders.gd` is run again. The terrain and the roofs
+  hide nothing.
 - With the bought kits the citadel is heavy: 20 to 45 million triangles a
   frame. `citadel_simple` is the same city without them (2 to 3.5 million).
   It was measured on the RTX 5090 only, never run on a weak card, and it has
@@ -626,7 +649,10 @@ the firmware paths and build scripts do not fit.
 2. The freeze: try the stable NVIDIA driver.
 3. Hardware in the loop: put off until SITL was done. Needs a decision on
    which flight controller board.
-4. A setting for antialiasing on the start screen (command line only today).
+4. Citadel v2 to a steady 120 fps at 4K: the slowest frames and hitches,
+   the near kit houses (still one draw per piece per square), the shadow
+   pass (about 4.5 to 5 thousand draws), the bake's load time; then check it
+   on the user's display, and FSR 2 in fast flight.
 5. More planes (flying wing, V-tail), self-levelling modes, and landing are
    untouched.
 6. Fly the citadel's galleries, stairs, bridges, cisterns and sewers and
