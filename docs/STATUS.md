@@ -478,7 +478,14 @@ wants tangents its mesh has not got. Harmless; not silenced.
   fade. The kits' materials are drawn by shaders written out to look as
   Godot's StandardMaterial3D draws them, for the features the kits use;
   checked side by side in pictures, not in flight.
-- Citadel v2's fields (0.4.7): hills, valleys, marshes over 6 km square
+- The bought trees' shadows (after 0.5.0): the whole trees had gone on
+  casting their full shadows out to their hand-over (360 to 480 m) on top
+  of their cards' from 200 m: the shadow-only copy the README describes had
+  never been written. Now it is (tree_impostors.gd). Shadow triangles on
+  the streets 15.2 to 10.2 million; bench at 3840x2160, old and new in
+  turn, twice: streets 127.4 / 121.2 against 136.2 / 126.1 fps, walls
+  135.1 / 127.2 against 150.8 / 136.1. No difference seen in pictures.
+- Citadel v2's fields (0.5.0): hills, valleys, marshes over 6 km square
   round the city (Terrain3D, `tools/build_citadel_v2_terrain.gd`). All 381
   gates clear; the racing lines over the citadels verified (272), one
   (grand tour, championship, x12) planned again on v2. Bench at 3840x2160,

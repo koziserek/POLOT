@@ -179,6 +179,22 @@ func _build(batches: Array[MultiMeshInstance3D], atlas: Texture2D) -> void:
 		mmi.visibility_range_end = near_end
 		mmi.visibility_range_end_margin = band
 		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		# Their shadows only to `shadow_from` (the middle of the cards'
+		# shadow fading in): drawn whole to `near_end`, a tree would cast
+		# its whole shadow there too, in every range of the sun's shadow,
+		# on top of its cards'. A shadow-only copy sharing the multimesh
+		# casts it instead, the tree itself none.
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var caster := MultiMeshInstance3D.new()
+		caster.name = String(mmi.name) + "_shadow"
+		caster.multimesh = mmi.multimesh
+		caster.material_override = mmi.material_override
+		caster.transform = mmi.transform
+		caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		caster.visibility_range_end = shadow_from
+		caster.visibility_range_end_margin = shadow_band
+		caster.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		mmi.add_sibling(caster)
 	var slack := CELL * 0.75 + 30.0
 	for key: Vector2i in cells:
 		var buffer: PackedFloat32Array = cells[key]
