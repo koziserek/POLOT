@@ -2101,6 +2101,8 @@ this run only, through a temporary `godot/override.cfg`, e.g.
 
 - `--map=` the map; `--path=a,b` some of its paths (default all);
 - `--render-scale=0.67` and `--scaler=fsr2|fsr|bilinear` (FSR 2 by default);
+- `--aa=` the smoothing, as in the game (`godot/picture.gd`): FSR 2 from 77 %
+  unless told, `--aa=2x` for MSAA 2x + SMAA as before;
 - `--toggle=a,b` switch things off to see what they cost: `sun_shadows`,
   `lights`, `light_shadows`, `kits` (everything from the bought packs),
   `houses`, `clutter`, `trees`, `grass`, `water`, `ssao`, `ssil`, `ssr`,
