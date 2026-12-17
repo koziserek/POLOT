@@ -28,6 +28,7 @@ extends Node3D
 
 const Kit := preload("res://maps/course_kit.gd")
 const SunShadow := preload("res://maps/sun_shadow.gd")
+const TreeImpostors := preload("res://maps/tree_impostors.gd")
 
 ## Add the race lap (start arch and gates), from "Courses/classic".
 @export var race_course := false
@@ -58,6 +59,14 @@ func _ready() -> void:
 	var terrain := get_node_or_null("Terrain3D")
 	if terrain and terrain.has_method("lift_cover"):
 		terrain.lift_cover(cover)
+	# The bought trees far away: pictures of themselves (tree_impostors.gd);
+	# POLOT_NO_IMPOSTORS=1 keeps them whole, to compare.
+	var kit_trees := get_node_or_null("Dressing/Kit_trees") as Node3D
+	if kit_trees and OS.get_environment("POLOT_NO_IMPOSTORS") == "":
+		var far_trees := TreeImpostors.new()
+		far_trees.name = "Kit_trees_far"
+		far_trees.trees = kit_trees
+		kit_trees.get_parent().add_child(far_trees)
 	var seen := {}
 	for node in find_children("*", "GeometryInstance3D", true, false):
 		var mats: Array = [(node as GeometryInstance3D).material_override]

@@ -609,6 +609,23 @@ godot --path godot -s tools/bake_citadel_v2.gd    # -- --no-kits for the city wi
 flowers scattered round the camera as it moves (as on the other citadels),
 the house lamps at dusk, and telling the tree shaders where the camera is.
 
+It also gives the bought packs' trees (`Dressing/Kit_trees`, 1,359 trees of
+10,000 to 43,000 triangles each) stand-ins for far away
+(`maps/tree_impostors.gd`). When the map loads, each kind of tree is drawn
+unlit from the front, the side and above into one picture (a few frames,
+off screen); beyond 420 m every tree is three crossed cards showing those
+pictures, one draw per 256 m square for all kinds together. The whole trees
+fade out (Godot's visibility-range fade) over the same 60 m either side of
+420 m as the cards fade in pixel by pixel, so nothing pops; the cards fade
+out at 3 km, where the trees used to vanish at once at 1 km. Whole trees
+cast their shadows to 200 m and the cards beyond. The pictures are taken
+of the scene as it is, so a tree changed in the editor is pictured as
+changed; nothing is saved. The trees and their shadows were the largest
+part of the sun's shadow cost on v2 (switching their shadows off saved 2.2
+ms a frame on the `street` path and 3.0 ms on `walls`, 2,400 to 3,500
+shadow draw calls). `POLOT_NO_IMPOSTORS=1` leaves the trees whole, to
+compare.
+
 The mountain and the saddle outside the city wall are shaped as a
 [Terrain3D](#terrain3d) height map: `maps/citadel_v2/terrain/terrain3d.tscn`
 (open it to sculpt; its data is in `maps/citadel_v2/terrain/data/`, 12

@@ -365,7 +365,7 @@ func _targets(name: String) -> Array:
 				"kits": ["Dressing/Kit_*"],
 				"houses": ["Model/Tier*/*", "Dressing/Kit_houses", "Dressing/Kit_roofs", "Dressing/*_solid", "Dressing/village_*", "Dressing/farmsteads*"],
 				"clutter": ["Dressing/Street_life", "Dressing/Kit_props", "Dressing/House_*", "Dressing/Garden_*", "Dressing/Works/Small_things", "Dressing/Works/Street_drains", "Dressing/Wall_openings"],
-				"trees": ["Vegetation/Trees", "Vegetation/Hedges", "Vegetation/Trunks", "Vegetation/Elder*", "Vegetation/Fixed", "Dressing/Kit_trees", "*Terrace_trees*"],
+				"trees": ["Vegetation/Trees", "Vegetation/Hedges", "Vegetation/Trunks", "Vegetation/Elder*", "Vegetation/Fixed", "Dressing/Kit_trees", "Dressing/Kit_trees_far", "*Terrace_trees*"],
 				"grass": ["Ground_cover", "Vegetation/Cover"],
 				"water": ["group:water"],
 			}
