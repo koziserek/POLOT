@@ -116,6 +116,9 @@ func open(map: String, airframe := "racer", controller := "builtin", time := "de
 	main.set("scripted", true)
 	_scale_words()
 	root.add_child(main)
+	# The game puts the window's scale back to 1 as it starts (main.gd: its
+	# own words are sized for the screen): the film's words are scaled again.
+	_scale_words()
 	drone = main.get("drone")
 	drone.set_manual_clock(true)
 	if spawn > 0:
