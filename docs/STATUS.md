@@ -478,6 +478,15 @@ wants tangents its mesh has not got. Harmless; not silenced.
   fade. The kits' materials are drawn by shaders written out to look as
   Godot's StandardMaterial3D draws them, for the features the kits use;
   checked side by side in pictures, not in flight.
+- Citadel v2's fields (0.4.7): hills, valleys, marshes over 6 km square
+  round the city (Terrain3D, `tools/build_citadel_v2_terrain.gd`). All 381
+  gates clear; the racing lines over the citadels verified (272), one
+  (grand tour, championship, x12) planned again on v2. Bench at 3840x2160,
+  same day: streets 124.8 fps, walls 124.4 (129.8 and 139.2 that morning
+  without the fields; 130 for both later that day without the terrain),
+  fields 288. Looked at from the air and close up, not flown through in
+  the game. The marsh pools are flat faces, jagged where they meet the
+  banks on the 2 m grid in places; some lie among orchard trees.
 - The far kit pieces keep their size (to 0.8 m) since 0.4.7: before, the
   simplest form Godot made of each was taken, and the round towers on the
   tiers lost their cone and most of their top beyond 200 m; the gothic

@@ -272,6 +272,17 @@ def main(d):
     rng = np.random.default_rng(7)
     X = x0 + np.arange(nx)[None, :] * s + np.zeros((nz, 1))
     Z = z0 + np.arange(nz)[:, None] * s + np.zeros((1, nx))
+    # The mountain is weathered on the part of the grid it was first made
+    # on ("mountain": rows j0..j1, columns i0..i1), so that it comes out as
+    # it did (the random numbers go by the grid's size); the rest is laid
+    # round it as shaped.
+    full = (base, ground, X, Z, nz, nx)
+    box = hdr.get("mountain")
+    if box:
+        j0, j1, i0, i1 = box
+        base, ground, allow = base[j0:j1, i0:i1], ground[j0:j1, i0:i1], allow[j0:j1, i0:i1]
+        X, Z = X[j0:j1, i0:i1], Z[j0:j1, i0:i1]
+        nz, nx = base.shape
     relief = np.maximum(base - ground, 0.0)
     log("read %dx%d" % (nx, nz))
 
@@ -373,9 +384,120 @@ def main(d):
     snow = blur(snow, 2, 2)
     log("snow")
 
-    for name, a in (("eroded", h), ("scree", scree), ("snow", snow)):
-        a.astype("<f4").tofile(os.path.join(d, name + ".f32"))
     log("done: heights %.0f..%.0f, moved %.1f m on average" % (h.min(), h.max(), np.abs(h - base)[allow > 0.1].mean()))
+    if box:
+        base, ground, X, Z, nz, nx = full
+        def laid(part, outside):
+            out = outside.copy()
+            out[j0:j1, i0:i1] = part
+            return out
+        h = laid(h, base)
+        scree = laid(scree, np.zeros_like(base))
+        snow = laid(snow, np.zeros_like(base))
+
+    # 6. The fields round the city (when the tool asks: "fields" in the
+    # header): hills over the plain, valleys along its streams, marshes in
+    # the low ground by them. Laid over what the mountain made (the higher
+    # of the two), so the mountain is as it was.
+    marsh = np.zeros_like(h)
+    pools = np.zeros_like(h)
+    if hdr.get("fields"):
+        fh, marsh, pools = fields(hdr, X, Z, ground, load("water"), load("built_dist"), s, rng)
+        h = np.maximum(h, fh)
+        scree *= 1.0 - smoothstep(0.0, 0.3, marsh)
+
+    for name, a in (("eroded", h), ("scree", scree), ("snow", snow), ("marsh", marsh), ("pools", pools)):
+        a.astype("<f4").tofile(os.path.join(d, name + ".f32"))
+
+
+def distance(mask, s, reach):
+    """Metres from each sample to the nearest one in `mask`, up to `reach`
+    (an eight-way chamfer, grown a step at a time)."""
+    d = np.where(mask, 0.0, np.inf)
+    diag = s * np.sqrt(2.0)
+    for _ in range(int(reach / s) + 1):
+        nd = d.copy()
+        for dz, dx, step in ((1, 0, s), (-1, 0, s), (0, 1, s), (0, -1, s),
+                             (1, 1, diag), (1, -1, diag), (-1, 1, diag), (-1, -1, diag)):
+            nd = np.minimum(nd, shifted(d, dz, dx, np.inf) + step)
+        if np.array_equal(nd, d):
+            break
+        d = nd
+    return np.minimum(d, reach)
+
+
+def fields(hdr, X, Z, ground, water, built_dist, s, rng):
+    """The fields' relief: returns heights, marsh (0..1) and pools (0/1).
+
+    - Hills to some 30 m, broad swells with ridges and knolls on them, from
+      a few hundred metres out from the city wall (the land round the wall
+      is left level) to the edge of the grid, where they fade out over
+      FADE m to the plain beyond.
+    - The streams keep their beds: the hills fall to them in valleys some
+      hundreds of metres across.
+    - Weathered a little (the stream power of step 1, gentler): gullies and
+      dells, no crags.
+    - Marshes: in stretches of the low ground by the streams, away from
+      anything built: wet hummocks half a metre above the plain, with
+      shallow pools (pools: water stands 0.1 m deep over them)."""
+    nz, nx = ground.shape
+    city = hdr.get("city", 478.0)
+    fade = 600.0
+    x_lo, z_lo = hdr["x0"], hdr["z0"]
+    x_hi, z_hi = x_lo + (nx - 1) * s, z_lo + (nz - 1) * s
+    r = np.sqrt(X * X + Z * Z)
+    edge = np.minimum(np.minimum(X - x_lo, x_hi - X), np.minimum(Z - z_lo, z_hi - Z))
+    zone = smoothstep(city + 60.0, city + 450.0, r) * smoothstep(0.0, fade, edge)
+
+    # Distance to the streams, at 8 m (the valleys are wide).
+    f = 4
+    w8 = down(water, f) > 0.05
+    dw = up(distance(w8, s * f, 400.0), f, (nz, nx))
+    log("fields: streams found on %.1f%% of the grid" % (100.0 * (water > 0.5).mean()))
+
+    broad = smoothstep(-0.35, 0.35, fbm(X / 900.0, Z / 900.0, 61, 3))
+    crest = ridged(X / 430.0, Z / 430.0, 62, 3)
+    knolls = np.maximum(fbm(X / 170.0, Z / 170.0, 63, 3), -0.2)
+    hills = 40.0 * broad ** 1.3 * (0.45 + 0.55 * crest) + 11.0 * knolls * (0.3 + 0.7 * broad) + 1.5 * fbm(X / 50.0, Z / 50.0, 64, 2)
+    valley = smoothstep(12.0, 260.0, dw) ** 0.85
+    # What is built stands in a broad vale, not a pit: the hills ease down
+    # to it from well off (the terrain tool then gives it its ground back).
+    vale = smoothstep(15.0, 140.0, built_dist) ** 0.7
+    hills = np.maximum(hills, 0.0) * valley * vale * zone
+
+    # Weathered: the water off the hills cuts dells down to the valleys.
+    b8 = down(ground + hills, f)
+    fixed = down(hills, f) < 1.0
+    fixed[0, :] = fixed[-1, :] = True
+    fixed[:, 0] = fixed[:, -1] = True
+    e8, _ = stream_power(b8, fixed, s * f, iters=60, k=5e-3, m=0.45, diff=0.05, rng=rng)
+    hills = np.maximum(hills + up(e8 - b8, f, (nz, nx)) * (hills > 0.5), 0.0)
+    hills = blur(hills, 1, 1)
+    log("fields: hills up to %.0f m, dells cut up to %.0f m" % (hills.max(), (b8 - e8).max()))
+
+    # Marshes: low ground near the streams, in stretches (not all along
+    # them), away from what is built, where the hills have not risen.
+    near = 1.0 - smoothstep(10.0, 180.0, dw)
+    stretch = smoothstep(-0.12, 0.15, fbm(X / 520.0 + 3.0, Z / 520.0, 65, 2))
+    # (Clear of where the terrain tool gives what is built its ground back,
+    # some 50 m round it, so that the marsh never meets the plain there.)
+    marsh = near * stretch * smoothstep(55.0, 95.0, built_dist) * (1.0 - smoothstep(0.5, 2.5, hills))
+    marsh *= smoothstep(city + 250.0, city + 450.0, r) * smoothstep(0.0, fade, edge)
+    marsh = blur(np.clip(marsh * 1.6, 0.0, 1.0), 2, 2)
+    hummock = 0.55 + 0.22 * fbm(X / 9.0, Z / 9.0, 66, 2)
+    pool_n = fbm(X / 38.0, Z / 38.0, 67, 3) + 0.25 * fbm(X / 11.0, Z / 11.0, 68, 2)
+    # Pools: basins in the wet ground, their beds 0.22 m over the plain
+    # (the water stands at 0.43), their sides sloping up into the hummocks.
+    depth = smoothstep(0.02, 0.22, pool_n) * smoothstep(0.55, 0.8, marsh)
+    wet = hummock - (hummock - 0.22) * depth
+    pools = (depth > 0.35).astype(np.float64)
+    # The fields stand a little over the plain everywhere in the zone, so
+    # that the plain (drawn the same) shows only by what is built, where
+    # the two meet unseen.
+    floor = 0.4 * smoothstep(0.05, 0.3, zone)
+    fh = ground + np.maximum(np.maximum(hills, floor), marsh * wet + (1.0 - marsh) * np.maximum(hills, floor))
+    log("fields: marsh on %.1f%% of the grid, pools on %.2f%%" % (100.0 * (marsh > 0.5).mean(), 100.0 * pools.mean()))
+    return fh, marsh, pools
 
 
 if __name__ == "__main__":

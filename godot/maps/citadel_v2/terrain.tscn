@@ -2,7 +2,12 @@
 
 [ext_resource type="Script" path="res://maps/citadel_v2/terrain/terrain.gd" id="1_hkrsc"]
 [ext_resource type="ArrayMesh" path="res://maps/citadel_v2/terrain/mountain_back.res" id="2_tr6xg"]
+[ext_resource type="ArrayMesh" path="res://maps/citadel_v2/terrain/marsh_water.res" id="3_fe1cd"]
 
-[node name="Terrain3D" type="Node3D" unique_id=463978597]
+[node name="Terrain3D" type="Node3D" unique_id=1024804456]
 script = ExtResource("1_hkrsc")
 mountain_back = ExtResource("2_tr6xg")
+
+[node name="Marsh_water" type="MeshInstance3D" parent="." unique_id=351021043]
+cast_shadow = 0
+mesh = ExtResource("3_fe1cd")

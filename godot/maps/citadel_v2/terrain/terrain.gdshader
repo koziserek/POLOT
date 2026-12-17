@@ -130,7 +130,28 @@ uniform float detail_size = 7.0;
 /// West of this the mountain mesh (mountain.gdshader) takes over: the
 /// colours go over to its over the last few hundred metres.
 uniform float mesh_edge = -3060.0;
+/// The plain's fields, as field.gdshader draws them (terrain.gd copies
+/// these from the plain's material as the map loads): the plots in rings
+/// round the city, each with its crop, rows and bare soil.
+uniform bool plots = false;
+uniform sampler2D plot_map : filter_nearest, repeat_disable;
+uniform vec3 plot_crop[7];
+uniform float plot_rows[7];
+uniform float plot_bare[7];
+uniform vec3 plot_soil : source_color = vec3(0.16, 0.12, 0.07);
+/// The plain's own rows and bare soil where no plot is.
+uniform float plain_rows = 0.0;
+uniform float plain_bare = 0.0;
+/// Marsh (the control map's blend bits, see the terrain tool): the plain's
+/// grass darker and greener, rushes, and patches of peat.
+uniform vec3 marsh_peat : source_color = vec3(0.10, 0.095, 0.06);
 group_uniforms;
+
+const float PLOTS_FROM = 550.0;
+const float PLOT_DEPTH = 320.0;
+const float PLOT_LENGTH = 340.0;
+const float PLOT_GAP = 7.0;
+const float PLOT_SECTOR = 112.0;
 
 #include "res://maps/shaders/clouds.gdshaderinc"
 
@@ -605,11 +626,66 @@ void fragment() {
 	float n_grain = texture(noise_tex, wpos.xz / 1.3).r;
 	float n_patch = texture(noise_tex, wpos.xz / 420.0 + vec2(0.61, 0.17)).r;
 
-	// Grass as field.gdshader draws the plain where no plot is, going over
-	// to the mountain's scrub higher up.
-	vec3 field = plain * vec3(1.01, 0.99, 0.875) * (0.8 + 0.4 * n_mid);
+	// The fields as field.gdshader draws the plain (its plots, crops and
+	// rows; grass where no plot is), going over to the mountain's scrub
+	// higher up.
+	vec3 crop_here = plain;
+	float rows_here = plain_rows;
+	float bare_here = plain_bare;
+	vec2 plot = vec2(0.5);
+	// How much of a crop plot this is (a marsh shows less in one).
+	float plotted = 0.0;
+	if (plots) {
+		float r = length(wpos.xz);
+		float ring = floor((r - PLOTS_FROM) / PLOT_DEPTH);
+		float inner = PLOTS_FROM + ring * PLOT_DEPTH;
+		float count = max(1.0, floor(radians(2.0 * PLOT_SECTOR) * (inner + 0.5 * PLOT_DEPTH) / PLOT_LENGTH));
+		float along = (degrees(atan(-wpos.z, wpos.x)) + PLOT_SECTOR) / (2.0 * PLOT_SECTOR) * count;
+		if (ring >= 0.0 && ring < 64.0 && along >= 0.0 && along < min(count, 256.0)) {
+			vec4 texel = texelFetch(plot_map, ivec2(int(along), int(ring)), 0);
+			int use = int(texel.r * 255.0 + 0.5);
+			float edge = min(min(r - inner, inner + PLOT_DEPTH - r),
+					min(fract(along), 1.0 - fract(along)) * radians(2.0 * PLOT_SECTOR) / count * r) - PLOT_GAP;
+			float inside = smoothstep(-0.5, 0.5, edge / max(fwidth(r), 0.02));
+			// Steep ground is left rough.
+			inside *= smoothstep(0.90, 0.97, n.y);
+			if (use > 0 && use < 7 && inside > 0.0) {
+				crop_here = mix(plain, plot_crop[use], inside);
+				rows_here = plot_rows[use];
+				bare_here = plot_bare[use] * inside;
+				plot = texel.gb;
+				plotted = inside;
+			}
+		}
+	}
+	vec3 field = crop_here * mix(vec3(0.82, 0.86, 0.80), vec3(1.2, 1.12, 0.95), plot.r) * (0.8 + 0.4 * n_mid);
 	field = mix(field, field * vec3(1.35, 1.12, 0.75), smoothstep(0.35, 0.7, texture(noise_tex, wpos.xz / 1700.0 + 0.2).r) * 0.55);
+	if (rows_here > 0.0) {
+		float a = plot.g * PI;
+		float across = dot(wpos.xz, vec2(cos(a), sin(a)));
+		float furrow = smoothstep(0.25, 0.5, abs(fract(across / rows_here) - 0.5) * 2.0 * 0.5 + 0.25 * n_fine);
+		float fade = max(smoothstep(30.0 * rows_here, 160.0 * rows_here, dist), smoothstep(0.2, 0.6, fwidth(across / rows_here)));
+		field = mix(field, plot_soil, bare_here * mix(furrow, 0.5, fade));
+	}
 	field *= 0.84 + 0.16 * n_fine + 0.16 * n_grain;
+	// Marsh: how much, from the control map's blend bits, as the colour
+	// map is read (between the four samples round the pixel).
+	vec4 marsh4 = vec4(0.0);
+	for (int c = 0; c < 4; c++) {
+		if (index[c].z > -1) {
+			marsh4[c] = DECODE_BLEND(floatBitsToUint(texelFetch(_control_maps, index[c], 0)).r);
+		}
+	}
+	float marsh = dot(marsh4, weights);
+	if (marsh > 0.002) {
+		// Rushes in tussocks, lusher grass, and peat showing in patches.
+		float tussock = smoothstep(0.3, 0.6, texture(noise_tex, wpos.xz / 2.3).r * 0.6 + n_fine * 0.4);
+		vec3 lush = plain * vec3(0.80, 0.95, 0.70) * (0.8 + 0.4 * n_mid);
+		vec3 rush = plain * vec3(1.05, 1.05, 0.72) * (0.85 + 0.3 * n_grain);
+		vec3 wet = mix(lush, rush, tussock);
+		wet = mix(wet, marsh_peat * (0.85 + 0.3 * n_fine), smoothstep(0.55, 0.75, texture(noise_tex, wpos.xz / 17.0 + 0.3).r) * 0.7);
+		field = mix(field, wet, smoothstep(0.0, 0.6, marsh) * (1.0 - 0.6 * plotted));
+	}
 	vec3 scrub = mix(vec3(0.035, 0.05, 0.015), vec3(0.075, 0.075, 0.03), n_mid2) * (0.8 + 0.4 * texture(noise_tex, wpos.xz / 37.0).r);
 	scrub *= 0.84 + 0.16 * n_fine + 0.16 * n_grain;
 	vec3 grass = mix(field, scrub, smoothstep(25.0, 200.0, wpos.y));
@@ -751,6 +827,6 @@ void fragment() {
 	NORMAL = mat3(VIEW_MATRIX) * shade_n;
 
 	ALBEDO = col * cloud_light(wpos);
-	ROUGHNESS = mix(mix(0.9, 1.0, green), 0.6, snow);
+	ROUGHNESS = mix(mix(mix(0.9, 1.0, green), 0.75, smoothstep(0.0, 0.6, marsh) * green), 0.6, snow);
 	SPECULAR = mix(mix(0.3, 0.15, green), 0.3, snow);
 }

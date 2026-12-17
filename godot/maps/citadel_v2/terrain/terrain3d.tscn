@@ -28,11 +28,20 @@ _shader_parameters = {
 &"general_uniforms": null,
 &"ground_level": null,
 &"loose_stone": null,
+&"marsh_peat": null,
 &"mesh_edge": null,
 &"mipmap_bias": null,
 &"mipmaps": null,
 &"noise_tex": ExtResource("1_mpoc7"),
 &"plain": null,
+&"plain_bare": null,
+&"plain_rows": null,
+&"plot_bare": null,
+&"plot_crop": null,
+&"plot_map": null,
+&"plot_rows": null,
+&"plot_soil": null,
+&"plots": null,
 &"polot": null,
 &"private": null,
 &"region_blend": null,
@@ -73,7 +82,7 @@ normal_texture = ExtResource("6_40y8f")
 mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_rgirv")])
 texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_o2kos")])
 
-[node name="Terrain" type="Terrain3D" unique_id=1779887337]
+[node name="Terrain" type="Terrain3D" unique_id=1017988232]
 data_directory = "res://maps/citadel_v2/terrain/data"
 material = SubResource("Terrain3DMaterial_o5yh7")
 assets = SubResource("Terrain3DAssets_nem5s")

@@ -691,10 +691,11 @@ ms a frame on the `street` path and 3.0 ms on `walls`, 2,400 to 3,500
 shadow draw calls). `POLOT_NO_IMPOSTORS=1` leaves the trees whole, to
 compare.
 
-The mountain and the saddle outside the city wall are shaped as a
+The mountain, the saddle outside the city wall and the fields some 3 km
+round the city are shaped as a
 [Terrain3D](#terrain3d) height map: `maps/citadel_v2/terrain/terrain3d.tscn`
-(open it to sculpt; its data is in `maps/citadel_v2/terrain/data/`, 12
-regions of 1024 m with a sample every 2 m, about 12 MB). v2 instances
+(open it to sculpt; its data is in `maps/citadel_v2/terrain/data/`, 36
+regions of 1024 m with a sample every 2 m, about 39 MB). v2 instances
 `maps/citadel_v2/terrain.tscn` as "Terrain3D", a node that puts the
 terrain in when the plugin is there. The terrain is made by a tool from
 what v2 has, and can be made again after v2 is changed:
@@ -727,6 +728,31 @@ of the waterfall). Where the terrain would lie on or under the plain it
 has holes, and the plain is drawn as before. It replaces the mountain mesh
 east of x = -3060; the rest of that mesh stays (`terrain/mountain_back.res`).
 The tool says which built things now stand in a hollow of the foothills.
+
+The fields round the city (6 km square) are hills of up to about 40 m:
+broad swells with ridges and knolls on them, from a few hundred metres off
+the city wall (the land round it is left level) out to the edge, where
+they fade into the flat plain beyond. The plain's streams keep their beds
+and the hills fall to them in valleys some hundreds of metres across;
+the rain off the hills has cut dells (the erosion step, gentler than on
+the mountain). In stretches of the low ground by the streams lie marshes:
+wet ground with rushes and peat half a metre over the plain, with shallow
+pools (`terrain/marsh_water.res`, drawn as the streams are). Houses, roads,
+bridges and the like keep their ground, the hills easing down to them from
+some 140 m off, so that they stand in broad vales; the trees and hedges are
+set on the new ground (`Vegetation.scn`; the hedges cut into pieces of at
+most 8 m first, so that they follow it), each by as much as the ground
+under it was raised, which they keep, so that running the tool again moves
+them only by what changed. Under a race track the ground stays 2.5 m below
+the gates' openings within 14 m of the line between gates, rising 1 in 6
+beyond. The terrain shader draws the plain's fields on the hills (their
+plots, crops and rows, from the plain's material as the map loads,
+`terrain.gd`), so that they carry on over them, and the marshes from the
+control map. The fields stand 0.4 m over the plain everywhere, so that the
+plain shows only by what is built, under it. The grass and flowers round
+the camera stand on the terrain too; their heights are read from the
+regions' height maps as the map loads (asked of Terrain3D for every tuft
+they cost more than half the frame rate along the walls).
 Running it again replaces the terrain, sculpting done on it in the editor
 included; `tools/bake_citadel_v2.gd` empties `maps/citadel_v2/`, terrain
 and all.
