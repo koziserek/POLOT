@@ -31,6 +31,10 @@ const NightLights := preload("res://maps/night_lights.gd")
 const LANTERN_GLASS := ["GK_LanternGlass", "VK_LampGlass"]
 const LANTERN_GLOW := 3.0
 const LANTERN_REACH := 300.0
+## The air's own haze (volumetric fog), and how high the mist lies (m over
+## the plain's level).
+const FOG_DENSITY := 0.0007
+const MIST_TOP := 22.0
 
 ## What the night changed on meshes shared with v2, to put back as it goes
 ## ([mesh, surface, material]).
@@ -133,6 +137,26 @@ func _night_environment() -> void:
 	env.fog_light_color = Color(0.05, 0.065, 0.10)
 	env.fog_sun_scatter = 0.25
 	env.fog_density = 1.2e-4
+	# Far off, mist lies in the low ground (height fog).
+	env.fog_height = MIST_TOP * 0.5
+	env.fog_height_density = 0.04
+	# Near, volumetric fog: thin air the moon shines through (shafts between
+	# the houses and towers) and the lanterns glow in (halos), and the mist
+	# (`_mist`). main.gd's richer light leaves it as it is (`own_fog`).
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = FOG_DENSITY
+	env.volumetric_fog_albedo = Color(0.55, 0.60, 0.70)
+	env.volumetric_fog_emission = Color(0.0, 0.0, 0.0)
+	env.volumetric_fog_length = 400.0
+	env.volumetric_fog_anisotropy = 0.6
+	env.volumetric_fog_sky_affect = 0.0
+	env.volumetric_fog_temporal_reprojection_enabled = true
+	env.volumetric_fog_temporal_reprojection_amount = 0.85
+	holder.set_meta("own_fog", true)
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun:
+		sun.light_volumetric_fog_energy = 1.0
+	_mist()
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 0.82
@@ -183,6 +207,22 @@ func _reach_lanterns(lanterns: Array[MultiMeshInstance3D]) -> void:
 
 func _exit_tree() -> void:
 	NightWindows.put_back(_restore)
+
+
+## Mist in the low ground: a fog volume over the land round the city whose
+## density falls off with height over the plain (shaders/night_mist.gdshader).
+func _mist() -> void:
+	var volume := FogVolume.new()
+	volume.name = "Mist"
+	volume.size = Vector3(6000.0, MIST_TOP * 2.0, 6000.0)
+	volume.position = Vector3(0.0, MIST_TOP * 0.5, 0.0)
+	volume.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://maps/shaders/night_mist.gdshader")
+	mat.set_shader_parameter("noise_tex", load("res://maps/citadel_v2/materials/noise_tex_1.tres"))
+	mat.set_shader_parameter("top", MIST_TOP)
+	volume.material = mat
+	add_child(volume)
 
 
 ## The house lamps are lit all night.

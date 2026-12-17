@@ -998,6 +998,9 @@ func _set_rich_light(on: bool) -> void:
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 	env.sdfgi_energy = 1.0
+	# A map with fog of its own (the citadel by night) keeps it.
+	if holder.get_meta("own_fog", false):
+		return
 	env.volumetric_fog_enabled = on
 	env.volumetric_fog_density = 0.0015
 	env.volumetric_fog_albedo = Color(0.9, 0.93, 1.0)
