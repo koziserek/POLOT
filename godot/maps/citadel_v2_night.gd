@@ -25,6 +25,7 @@ const KitLod := preload("res://maps/kit_lod.gd")
 const NightWindows := preload("res://maps/night_windows.gd")
 const DitherFade := preload("res://maps/dither_fade.gd")
 const NightLights := preload("res://maps/night_lights.gd")
+const NightGlints := preload("res://maps/night_glints.gd")
 ## Lantern and lamp glass: how much brighter than by day, and how far off
 ## the lanterns are still drawn (m; kit_lod.gd leaves small things out at
 ## 150 m).
@@ -90,6 +91,15 @@ func _ready() -> void:
 		add_child(lights)
 		lights.collect(props, LANTERN_GLASS, ["VK_LampGlass"])
 		print("night: %d lanterns and lamps, %d lit at a time" % [lights.count, NightLights.POOL])
+		# The lit city from afar (night_glints.gd).
+		var glints := NightGlints.new()
+		glints.name = "Night_glints"
+		add_child(glints)
+		if houses:
+			glints.add_windows(houses)
+		glints.add_lanterns(lights.positions())
+		glints.build()
+		print("night: %d far lights" % glints.count)
 
 
 ## The scene's sun as the moon.

@@ -72,6 +72,15 @@ func collect(props: Node, glass: Array, lamp_posts: Array) -> void:
 			count += 1
 
 
+## Every lantern's and lamp's place.
+func positions() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for cell: Array in _grid.values():
+		for item: Array in cell:
+			out.append(item[0])
+	return out
+
+
 func _ready() -> void:
 	for i in POOL:
 		var light := OmniLight3D.new()
