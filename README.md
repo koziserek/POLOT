@@ -325,8 +325,22 @@ To skip it, name the map on the command line:
 (or `noon`, `golden`, `dusk`), `--wind=20,270` (km/h, and the compass bearing
 it blows from) and `--fc=betaflight` as wanted.
 
-Edges are smoothed by default (`--aa=2x`); `--aa=off`, `smaa`, `4x` and `8x`
-trade speed against smoothness, and hold from the start screen too.
+How edges are smoothed, and at what resolution the world is drawn, is
+chosen on the start screen ("Picture: smoothing", kept in
+`user://picture.cfg`, see `godot/picture.gd`) or with `--aa=` on the
+command line, which holds from the start screen too. By default (`--aa=fsr2-0.77`)
+the world is drawn at 77 % of the window's resolution and FSR 2 brings it
+up to full size, smoothing edges over the frames as it goes: the leaves'
+cut-out edges and thin lines (cornices, branches, gate frames) come out
+smoother than with MSAA, which smooths only the edges of triangles, and it
+costs the graphics card 1.1 ms a frame less than MSAA 2x + SMAA on Citadel
+v2's streets at 3840x2160 (9.0 against 10.1 ms, RTX 5090). `--aa=fsr2` is
+FSR 2 at full resolution (as dear as MSAA, the sharpest), `fsr2-0.67`
+cheaper and softer, `2x` MSAA 2x + SMAA (the old default), `4x`, `8x`,
+`smaa` (SMAA alone, 0.9 ms less than 2x, thin lines shimmer), `taa` (Godot's
+TAA, which leaves ghosts behind edges in a fast turn) and `off`. Ambient
+occlusion (SSAO) costs about 1.1 ms there; its quality setting changes
+nothing measurable, so it is left as it is.
 
 Times of day are in `maps/daylight.gd`: it moves the map's sun and recolours
 its light, sky and haze, so a new map gets them without doing anything. A map
@@ -672,12 +686,19 @@ of rock the upper city stands on; `model/hill/rock_mesh.res`) is drawn by
 `maps/shaders/hill.gdshader` as half the rock as it lay and half the
 builders' work. On the keel, natural white limestone up to about 135 m:
 beds some 9 m thick of differing tone with a band of shade under each,
-master joints opened into dark clefts every few tens of metres, rain
+master joints every few tens of metres, nearly straight, stepping aside a
+little at bed joints and opened into clefts the rock is rounded into, rain
 streaks, lichen low down; the masons cut it back plumb for a few metres
 where a street runs along its foot. Above that, faces cut back to a plane
 in quarried blocks, ending in benches along the bed joints; from about
-180 m, coursed masonry. On the ring cliffs, rock shows through the
+180 m, coursed masonry, each course's blocks a different length. On the ring cliffs, rock shows through the
 dressed face in patches, with a few metres of masonry capping each storey.
+Every line it draws (bed joints, clefts, mortar) is averaged over the pixel
+it falls in, so far off it pales and thins instead of breaking into dashes
+that crawl as the drone moves, and the bumps that go with each line fade
+before they get smaller than a pixel. The grain, stains and relief of the
+rock are the photographed cliff (`maps/citadel/fancy/cliff_*`) at three
+sizes (5, 17 and 62 m), its light and dark only, so the rock stays white.
 The heights are uniforms of `materials/rock_material.tres` (`natural_to`,
 `built_from`); it changes only how the hill is drawn, not its shape or
 what the drone collides with.
@@ -1974,6 +1995,17 @@ VIDEO REACQUIRING flashing over the ladder. The bars go green, amber, red as
 the margin falls, so the picture can be seen going before it goes. With the
 video off nothing of it is shown.
 
+What does not move in a display (its plates, the fixed scales, the names of
+the readouts, the controller and the craft) is drawn once into a canvas
+item of its own behind the rest, and again only when the window's size,
+the style or those names change; only what moves is drawn every frame.
+At 3840x2160 that took the glass cockpit's own drawing from 0.54 to 0.34 ms
+of the main thread a frame (`godot --headless --path godot -s
+tests/osd_test.gd` measures it and checks that the still part is not drawn
+again). The settings lines at the bottom (O) take the sim's rate and the
+frame rate four times a second, so the line is not laid out anew every
+frame.
+
 The analog and digital styles show the craft's own attitude, as a flight
 controller would; the glass cockpit follows the camera when the view is from
 on board, so its ladder lies on the world. With the fisheye lens the flight
@@ -2082,7 +2114,10 @@ scripts/bench.sh -- --map=res://maps/citadel.tscn --render-scale=0.67 --scaler=f
 `bench.sh` options (before `--`): `--resolution=WxH` (3840x2160), `--repeat=N`,
 `--out-dir=` (`bench-results/`), `--offscreen` (draw into a private headless
 Wayland compositor, weston at 1000 Hz, on the same graphics card, so it runs
-beside a desktop in use), `--set=section/key=value` (a project setting for
+beside a desktop in use; the game draws into it through XWayland, as it does
+on a Wayland desktop, and needs `Xwayland` on the path),
+`--offscreen=wayland` (the same, the game a Wayland client of weston; see
+below), `--set=section/key=value` (a project setting for
 this run only, through a temporary `godot/override.cfg`, e.g.
 `--set=rendering/rendering_device/vsync/swapchain_image_count=3`) and
 `--godot=` (or `$GODOT`; `$GODOT_ARGS` goes to Godot). `bench.gd` options
@@ -2090,6 +2125,8 @@ this run only, through a temporary `godot/override.cfg`, e.g.
 
 - `--map=` the map; `--path=a,b` some of its paths (default all);
 - `--render-scale=0.67` and `--scaler=fsr2|fsr|bilinear` (FSR 2 by default);
+- `--aa=` the smoothing, as in the game (`godot/picture.gd`): FSR 2 from 77 %
+  unless told, `--aa=2x` for MSAA 2x + SMAA as before;
 - `--toggle=a,b` switch things off to see what they cost: `sun_shadows`,
   `lights`, `light_shadows`, `kits` (everything from the bought packs),
   `houses`, `clutter`, `trees`, `grass`, `water`, `ssao`, `ssil`, `ssr`,
@@ -2120,9 +2157,22 @@ time RenderingServer spends culling and recording the frame:
 objects of the camera's pass and of the shadow passes, the main thread's CPU
 time per frame (from `/proc`), and whether the path is GPU-bound (GPU busy
 more than 85 % of the frame) or else which is the larger, the main thread's
-CPU time or the GPU's (`CPU>GPU`, `GPU>CPU`): measured off-screen the two
-add up (frame time = main thread + GPU, within half a millisecond), so both
-count. `--series` adds every frame's numbers to the JSON.
+CPU time or the GPU's (`CPU>GPU`, `GPU>CPU`). `--series` adds every frame's
+numbers to the JSON.
+
+With `--offscreen=wayland` the main thread and the graphics card take turns:
+the frame time is the main thread's time plus the GPU's, so both count in
+full. NVIDIA's driver, presenting to a Wayland compositor that offers no
+explicit sync (`wp_linux_drm_syncobj_manager_v1`; weston's headless backend
+offers only the older `zwp_linux_explicit_synchronization_v1`), waits in
+every present (`vkQueuePresentKHR`, a `poll` inside the driver) until the
+graphics card has finished the frame; the next frame's work starts only
+then. Through XWayland, and on a desktop with explicit sync (KDE Plasma 6.1
+and later, on its own or through XWayland), the next frame is prepared while
+the graphics card draws the last one, and the frame time is about the larger
+of the two. A small test (a fixed spin of the main thread, a shader of fixed
+cost, 3840x2160) shows it: 6 ms of main thread and 2.3 ms of GPU make 8.6 ms
+frames drawn natively into weston, 6.3 ms through XWayland.
 
 ## Test
 
@@ -2138,6 +2188,7 @@ cargo test --release -p polot-runtime --test px4_offboard -- --ignored --nocaptu
 cargo run --release -p polot-runtime --example monitor        # loop timing and stick readout
 godot --headless --path godot -s tests/flight_director_test.gd  # the flight director's guidance
 godot --headless --path godot -s tests/racing_lines_test.gd     # the shipped racing lines are from this planner
+godot --headless --path godot -s tests/osd_test.gd             # the flight displays: still parts drawn once, cost a frame
 godot --headless --path godot -s tools/check_citadel_v2_courses.gd   # Citadel v2's stored gates are clear of the city
 ```
 

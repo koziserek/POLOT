@@ -610,8 +610,9 @@ class Pilot extends Node:
 		s["process_cpu_ms_per_frame"] = _proc_busy
 		# GPU-bound when the GPU is busy for nearly the whole frame. Otherwise
 		# say which of the main thread's CPU time and the GPU time is the
-		# larger: measured off-screen under weston the two have been found
-		# to add up (frame ~ main thread + GPU), not to overlap.
+		# larger. (Drawn as a Wayland client of weston, `bench.sh
+		# --offscreen=wayland`, the two add up, frame ~ main thread + GPU;
+		# through XWayland, `--offscreen`, they overlap.)
 		var gpu_share: float = s["gpu_ms_avg"] / avg_ms
 		s["gpu_share"] = gpu_share
 		if gpu_share > 0.85:

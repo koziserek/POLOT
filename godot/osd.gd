@@ -74,6 +74,16 @@ var _mono: Font
 var _sans: Font
 var _k := 1.0
 var _frame := Basis()
+## What does not move (plates, fixed scales, labels) is drawn once into its
+## own canvas item behind the rest, and again only when the size, the mode
+## or what it says changes: drawing it every frame cost the main thread
+## about as much as all that moves.
+var _still: Control
+var _still_key := []
+## Where the drawing helpers draw: this, or `_still` while it is drawn.
+var _on: CanvasItem = self
+## Plates by colour (a style box made once, not every frame).
+var _plates := {}
 
 const WHITE := Color(1, 1, 1)
 const BLACK := Color(0, 0, 0)
@@ -96,10 +106,20 @@ func _ready() -> void:
 	sans.font_names = PackedStringArray(["Inter", "Noto Sans", "DejaVu Sans", "sans-serif"])
 	sans.font_weight = 500
 	_sans = sans
+	_still = Control.new()
+	_still.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_still.show_behind_parent = true
+	add_child(_still)
+	_still.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_still.draw.connect(_draw_still)
 
 
 ## Call once a frame with the time flown since the last.
 func advance(delta: float) -> void:
+	var key := [mode, size, bottom, controller, craft]
+	if key != _still_key:
+		_still_key = key
+		_still.queue_redraw()
 	if _cells == 0 and volts > 1.0:
 		_cells = maxi(1, ceili(volts / 4.3))
 	if delta > 0.0:
@@ -122,6 +142,19 @@ func _draw() -> void:
 			_draw_digital()
 		3:
 			_draw_glass()
+
+
+func _draw_still() -> void:
+	_k = maxf(1.0, size.y / 1080.0)
+	_on = _still
+	match mode:
+		1:
+			_still_analog()
+		2:
+			_still_digital()
+		3:
+			_still_glass()
+	_on = self
 
 
 # --- What is shown ---------------------------------------------------------------
@@ -217,8 +250,8 @@ func _bars(at: Vector2, tall: float, lit: int, color: Color) -> void:
 	for i in 5:
 		var h := tall * (i + 1) / 5.0
 		var bar := Rect2(at + Vector2(i * wide * 1.45, -h), Vector2(wide, h))
-		draw_rect(bar.grow(_k), Color(0, 0, 0, 0.6))
-		draw_rect(bar, color if i < lit else Color(1, 1, 1, 0.22))
+		_on.draw_rect(bar.grow(_k), Color(0, 0, 0, 0.6))
+		_on.draw_rect(bar, color if i < lit else Color(1, 1, 1, 0.22))
 
 
 # --- Drawing helpers ------------------------------------------------------------
@@ -230,50 +263,74 @@ func _text(at: Vector2, text: String, points: float, color := WHITE, align := -1
 	var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 	var from := at - Vector2(wide * (0.5 if align == 0 else (1.0 if align > 0 else 0.0)), 0.0)
 	if edge > 0.0:
-		draw_string_outline(font, from, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, int(edge * _k), BLACK)
-	draw_string(font, from, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
+		_on.draw_string_outline(font, from, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, int(edge * _k), BLACK)
+	_on.draw_string(font, from, text, HORIZONTAL_ALIGNMENT_LEFT, -1, px, color)
 
 
 ## A line with a dark edge, so it shows against sky and ground alike.
 func _stroke(a: Vector2, b: Vector2, color: Color, width := 2.0) -> void:
-	draw_line(a, b, Color(0, 0, 0, 0.7), (width + 2.0) * _k, true)
-	draw_line(a, b, color, width * _k, true)
+	_on.draw_line(a, b, Color(0, 0, 0, 0.7), (width + 2.0) * _k, true)
+	_on.draw_line(a, b, color, width * _k, true)
 
 
 func _plate(rect: Rect2, color := PLATE) -> void:
-	var box := StyleBoxFlat.new()
-	box.bg_color = color
-	box.set_corner_radius_all(int(8 * _k))
-	draw_style_box(box, rect)
+	var box: StyleBoxFlat = _plates.get(color)
+	if box == null:
+		box = StyleBoxFlat.new()
+		box.bg_color = color
+		_plates[color] = box
+	if box.corner_radius_top_left != int(8 * _k):
+		box.set_corner_radius_all(int(8 * _k))
+	_on.draw_style_box(box, rect)
 
 
 func _ring(centre: Vector2, radius: float, color: Color, width := 2.0, from := 0.0, to := TAU) -> void:
-	draw_arc(centre, radius, from, to, 48, Color(0, 0, 0, 0.7), (width + 2.0) * _k, true)
-	draw_arc(centre, radius, from, to, 48, color, width * _k, true)
+	_on.draw_arc(centre, radius, from, to, 48, Color(0, 0, 0, 0.7), (width + 2.0) * _k, true)
+	_on.draw_arc(centre, radius, from, to, 48, color, width * _k, true)
 
 
 # --- Analog ---------------------------------------------------------------------
 
-func _draw_analog() -> void:
-	# A grid of 30 columns by 16 rows of characters, as an analog display has.
+## A grid of 30 columns by 16 rows of characters, as an analog display has:
+## its cell, and a writer of text into it.
+func _analog_grid() -> Array:
 	var cell := Vector2(size.x / 30.0, (size.y - bottom) / 16.0)
 	var points := cell.y * 0.62 / _k
 	var put := func(column: float, row: float, text: String, align := -1, color := WHITE) -> void:
 		_text(Vector2(column * cell.x, (row + 0.75) * cell.y), text, points, color, align, _mono, 5.0)
+	return [cell, put]
+
+
+func _still_analog() -> void:
+	var grid := _analog_grid()
+	var cell: Vector2 = grid[0]
+	var put: Callable = grid[1]
+	put.call(15, 2, controller.to_upper().substr(0, 14), 0)
+	put.call(1, 8, "KMH")
+	put.call(29, 8, "ALT M", 1)
+	put.call(15, 14, craft.to_upper(), 0)
+	# The crosshair.
+	var centre := size * 0.5
+	var mark := cell.x * 0.35
+	_stroke(centre - Vector2(mark * 2.2, 0), centre - Vector2(mark * 0.8, 0), WHITE, 3.0)
+	_stroke(centre + Vector2(mark * 0.8, 0), centre + Vector2(mark * 2.2, 0), WHITE, 3.0)
+	_stroke(centre - Vector2(0, mark * 0.5), centre + Vector2(0, mark * 0.5), WHITE, 3.0)
+
+
+func _draw_analog() -> void:
+	var grid := _analog_grid()
+	var cell: Vector2 = grid[0]
+	var put: Callable = grid[1]
 	var low := _cells > 0 and _cell_volts() < 3.5
 	var blink := fmod(Time.get_ticks_msec() / 1000.0, 1.0) < 0.5
 	if not low or blink:
 		put.call(1, 1, "%4.1fV" % volts)
 	put.call(1, 2, "%4.2fV" % _cell_volts())
 	put.call(29, 1, "FLY " + _clock(_flown), 1)
-	put.call(15, 2, controller.to_upper().substr(0, 14), 0)
 	put.call(1, 7, "%3d" % roundi(velocity.length() * 3.6))
-	put.call(1, 8, "KMH")
 	put.call(29, 7, "%5.1f" % place.y, 1)
-	put.call(29, 8, "ALT M", 1)
 	put.call(1, 13, "%4dMAH" % roundi(used_mah))
 	put.call(1, 14, "%5.1fA" % amps)
-	put.call(15, 14, craft.to_upper(), 0)
 	put.call(15, 13, "THR %3d" % roundi(throttle * 100.0), 0)
 	# The way home: how far, and an arrow turned towards it.
 	var away := Vector2(home.x - place.x, home.z - place.z).length()
@@ -304,12 +361,8 @@ func _draw_analog() -> void:
 				put.call(1, 3, "VID ACQ")
 			_:
 				put.call(1, 3, "VID " + ("OFF" if link[0] == "off" else "..."))
-	# Crosshair, and a horizon bar that tilts and slides about it.
+	# A horizon bar that tilts and slides about the crosshair.
 	var centre := size * 0.5
-	var mark := cell.x * 0.35
-	_stroke(centre - Vector2(mark * 2.2, 0), centre - Vector2(mark * 0.8, 0), WHITE, 3.0)
-	_stroke(centre + Vector2(mark * 0.8, 0), centre + Vector2(mark * 2.2, 0), WHITE, 3.0)
-	_stroke(centre - Vector2(0, mark * 0.5), centre + Vector2(0, mark * 0.5), WHITE, 3.0)
 	var per_degree := cell.y * 0.12
 	for piece in range(-4, 4):
 		if piece == -1 or piece == 0:
@@ -322,39 +375,56 @@ func _draw_analog() -> void:
 
 # --- Digital --------------------------------------------------------------------
 
+func _still_digital() -> void:
+	var k := _k
+	var pad := 18.0 * k
+	var tall := 46.0 * k
+	var base := size.y - bottom - pad - tall
+	# Bottom left: the battery.
+	_plate(Rect2(pad, base, 330 * k, tall))
+	var cell := Rect2(pad + 14 * k, base + 13 * k, 44 * k, 20 * k)
+	_on.draw_rect(cell, WHITE, false, 2.0 * k)
+	_on.draw_rect(Rect2(cell.end.x, cell.position.y + 6 * k, 4 * k, 8 * k), WHITE)
+	# Bottom middle, bottom right, the compass strip, the armed state.
+	var wide := 560.0 * k
+	var mid := Rect2((size.x - wide) * 0.5, base, wide, tall)
+	_plate(mid)
+	var names := ["D", "H", "H.S", "V.S"]
+	for i in names.size():
+		_text(Vector2(mid.position.x + (i + 0.08) * wide / names.size(), base + 31 * k), names[i], 13, Color(1, 1, 1, 0.6))
+	_plate(Rect2(size.x - pad - 250 * k, base, 250 * k, tall))
+	var strip := Rect2(size.x * 0.5 - 260 * k, pad + 74 * k, 520 * k, 34 * k)
+	_plate(strip)
+	_on.draw_line(Vector2(strip.get_center().x, strip.position.y), Vector2(strip.get_center().x, strip.position.y + 8 * k), WHITE, 2.0 * k)
+	_plate(Rect2(pad, pad, 250 * k, 34 * k))
+
+
 func _draw_digital() -> void:
 	var k := _k
 	var pad := 18.0 * k
 	var tall := 46.0 * k
 	var base := size.y - bottom - pad - tall
 	var low := _cells > 0 and _cell_volts() < 3.5
-	# Bottom left: the battery.
-	_plate(Rect2(pad, base, 330 * k, tall))
+	# Bottom left: the battery (its plate and outline are still).
 	var cell := Rect2(pad + 14 * k, base + 13 * k, 44 * k, 20 * k)
-	draw_rect(cell, WHITE, false, 2.0 * k)
-	draw_rect(Rect2(cell.end.x, cell.position.y + 6 * k, 4 * k, 8 * k), WHITE)
 	var left := clampf((_cell_volts() - 3.3) / 0.9, 0.0, 1.0)
-	draw_rect(Rect2(cell.position + Vector2(3, 3) * k, Vector2((cell.size.x - 6 * k) * left, cell.size.y - 6 * k)), RED if low else GREEN)
+	_on.draw_rect(Rect2(cell.position + Vector2(3, 3) * k, Vector2((cell.size.x - 6 * k) * left, cell.size.y - 6 * k)), RED if low else GREEN)
 	_text(Vector2(pad + 72 * k, base + 31 * k), "%.1f V" % volts, 19, RED if low else WHITE)
 	_text(Vector2(pad + 150 * k, base + 31 * k), "%.2f V" % _cell_volts(), 15, Color(1, 1, 1, 0.75))
 	_text(Vector2(pad + 318 * k, base + 31 * k), "%d mAh" % roundi(used_mah), 15, Color(1, 1, 1, 0.75), 1)
 	# Bottom middle: distance, height, speeds.
 	var wide := 560.0 * k
 	var mid := Rect2((size.x - wide) * 0.5, base, wide, tall)
-	_plate(mid)
 	var away := Vector2(home.x - place.x, home.z - place.z).length()
 	var items := [["D", "%d m" % roundi(away)], ["H", "%.1f m" % place.y], ["H.S", "%.0f km/h" % (Vector2(velocity.x, velocity.z).length() * 3.6)], ["V.S", "%+.1f m/s" % velocity.y]]
 	for i in items.size():
 		var x := mid.position.x + (i + 0.08) * wide / items.size()
-		_text(Vector2(x, base + 31 * k), items[i][0], 13, Color(1, 1, 1, 0.6))
 		_text(Vector2(x + 40 * k, base + 31 * k), items[i][1], 19)
 	# Bottom right: time flown and throttle.
-	_plate(Rect2(size.x - pad - 250 * k, base, 250 * k, tall))
 	_text(Vector2(size.x - pad - 236 * k, base + 31 * k), _clock(_flown), 19)
 	_text(Vector2(size.x - pad - 14 * k, base + 31 * k), "%d %%  %.0f A" % [roundi(throttle * 100.0), amps], 15, Color(1, 1, 1, 0.75), 1)
 	# Top: a compass strip with home on it, the mode on the left.
 	var strip := Rect2(size.x * 0.5 - 260 * k, pad + 74 * k, 520 * k, 34 * k)
-	_plate(strip)
 	var heading := _heading()
 	var per_degree := strip.size.x / 120.0
 	for mark in range(0, 360, 15):
@@ -365,13 +435,11 @@ func _draw_digital() -> void:
 		if mark % 45 == 0:
 			_text(Vector2(x, strip.position.y + 23 * k), ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][mark / 45], 14, WHITE, 0)
 		else:
-			draw_line(Vector2(x, strip.position.y + 12 * k), Vector2(x, strip.position.y + 22 * k), Color(1, 1, 1, 0.6), 1.5 * k)
+			_on.draw_line(Vector2(x, strip.position.y + 12 * k), Vector2(x, strip.position.y + 22 * k), Color(1, 1, 1, 0.6), 1.5 * k)
 	var to_home := clampf(wrapf(_bearing_to(home) - heading, -180.0, 180.0), -58.0, 58.0)
 	var hx := strip.get_center().x + to_home * per_degree
-	draw_colored_polygon(PackedVector2Array([Vector2(hx, strip.end.y - 2 * k), Vector2(hx - 8 * k, strip.end.y + 11 * k), Vector2(hx + 8 * k, strip.end.y + 11 * k)]), AMBER)
+	_on.draw_colored_polygon(PackedVector2Array([Vector2(hx, strip.end.y - 2 * k), Vector2(hx - 8 * k, strip.end.y + 11 * k), Vector2(hx + 8 * k, strip.end.y + 11 * k)]), AMBER)
 	_text(Vector2(hx, strip.end.y + 28 * k), "H", 13, AMBER, 0, null, 3.0)
-	draw_line(Vector2(strip.get_center().x, strip.position.y), Vector2(strip.get_center().x, strip.position.y + 8 * k), WHITE, 2.0 * k)
-	_plate(Rect2(pad, pad, 250 * k, 34 * k))
 	_text(Vector2(pad + 14 * k, pad + 23 * k), ("ARMED" if armed else "DISARMED") + "  ·  " + controller, 14, GREEN if armed else AMBER)
 	if lap != "":
 		_text(Vector2(size.x - pad, pad + 23 * k), lap.split("\n")[0], 15, WHITE, 1, null, 4.0)
@@ -397,10 +465,65 @@ func _draw_digital() -> void:
 	var degree := 6.0 * k
 	_stroke(_on_horizon(centre, -22.0, 0.0, degree), _on_horizon(centre, -6.0, 0.0, degree), Color(1, 1, 1, 0.85), 1.5)
 	_stroke(_on_horizon(centre, 6.0, 0.0, degree), _on_horizon(centre, 22.0, 0.0, degree), Color(1, 1, 1, 0.85), 1.5)
-	draw_circle(centre, 2.5 * k, WHITE)
+	_on.draw_circle(centre, 2.5 * k, WHITE)
 
 
 # --- Glass ----------------------------------------------------------------------
+
+## The tapes' rectangles: speed, altitude, vertical speed.
+func _glass_tape_rects(centre: Vector2) -> Array[Rect2]:
+	var tall := size.y * 0.46
+	var off := minf(size.x * 0.30, size.y * 0.55)
+	var left := Rect2(centre.x - off - 92 * _k, centre.y - tall * 0.5, 92 * _k, tall)
+	var right := Rect2(centre.x + off, centre.y - tall * 0.5, 104 * _k, tall)
+	var scale := Rect2(right.end.x + 10 * _k, centre.y - tall * 0.32, 34 * _k, tall * 0.64)
+	return [left, right, scale]
+
+
+func _glass_compass_strip(centre: Vector2) -> Rect2:
+	return Rect2(centre.x - 300 * _k, size.y - bottom - 96 * _k, 600 * _k, 44 * _k)
+
+
+## Where the power ring is (bottom left).
+func _glass_power_hub() -> Vector2:
+	var pad := 22.0 * _k
+	return Vector2(pad + 62 * _k, size.y - bottom - pad - 70 * _k)
+
+
+func _still_glass() -> void:
+	var k := _k
+	var centre := size * 0.5
+	var pad := 22.0 * k
+	# The roll scale's arc and marks.
+	var arc := size.y * 0.36
+	_ring(centre, arc, WHITE, 1.5, -PI * 0.5 - deg_to_rad(60.0), -PI * 0.5 + deg_to_rad(60.0))
+	for mark: float in [-60.0, -45.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 45.0, 60.0]:
+		var dir := Vector2(sin(deg_to_rad(mark)), -cos(deg_to_rad(mark)))
+		_stroke(centre + dir * arc, centre + dir * (arc + (16.0 if fmod(absf(mark), 30.0) < 0.1 else 9.0) * k), WHITE, 1.5)
+	# The tapes' plates and names, the vertical speed's scale.
+	var tapes := _glass_tape_rects(centre)
+	var left := tapes[0]
+	var right := tapes[1]
+	var scale := tapes[2]
+	_plate(left, Color(0.04, 0.05, 0.07, 0.42))
+	_text(Vector2(left.get_center().x, left.position.y - 10 * k), "KM/H", 13, CYAN, 0, null, 3.0)
+	_plate(right, Color(0.04, 0.05, 0.07, 0.42))
+	_text(Vector2(right.get_center().x, right.position.y - 10 * k), "ALT M", 13, CYAN, 0, null, 3.0)
+	_plate(scale, Color(0.04, 0.05, 0.07, 0.42))
+	for mark: float in [-10.0, -5.0, 0.0, 5.0, 10.0]:
+		var y := scale.get_center().y - mark / 10.0 * scale.size.y * 0.46
+		_on.draw_line(Vector2(scale.position.x, y), Vector2(scale.position.x + 9 * k, y), WHITE, 1.5 * k)
+	_plate(_glass_compass_strip(centre), Color(0.04, 0.05, 0.07, 0.42))
+	# The corners: what flies it, the power ring and its names, the craft.
+	_text(Vector2(pad, pad + 16 * k), controller.to_upper(), 15, GREEN, -1, null, 3.0)
+	var hub := _glass_power_hub()
+	_ring(hub, 50 * k, Color(1, 1, 1, 0.5), 2.0, PI * 0.75, PI * 2.25)
+	_text(hub + Vector2(0, 30) * k, "THR %", 12, CYAN, 0, null, 3.0)
+	var names := ["BAT", "CELL", "CUR", "USED"]
+	for i in names.size():
+		_text(Vector2(hub.x + 74 * k, hub.y - 34 * k + i * 24 * k), names[i], 12, CYAN, -1, null, 3.0)
+	_text(Vector2(size.x - pad, size.y - bottom - pad - 8 * k), craft.to_upper(), 13, Color(1, 1, 1, 0.7), 1, null, 3.0)
+
 
 func _draw_glass() -> void:
 	var k := _k
@@ -433,16 +556,12 @@ func _draw_glass() -> void:
 	for hand: float in [-1.0, 1.0]:
 		_stroke(centre + Vector2(hand * 70, 0) * k, centre + Vector2(hand * 26, 0) * k, AMBER, 4.0)
 		_stroke(centre + Vector2(hand * 26, 0) * k, centre + Vector2(hand * 26, 12) * k, AMBER, 4.0)
-	draw_rect(Rect2(centre - Vector2(3, 3) * k, Vector2(6, 6) * k), AMBER)
-	# Roll scale: an arc over the ladder, with a pointer that stays skyward.
+	_on.draw_rect(Rect2(centre - Vector2(3, 3) * k, Vector2(6, 6) * k), AMBER)
+	# The roll scale's pointer (its arc is still): it stays skyward.
 	var arc := size.y * 0.36
-	_ring(centre, arc, WHITE, 1.5, -PI * 0.5 - deg_to_rad(60.0), -PI * 0.5 + deg_to_rad(60.0))
-	for mark: float in [-60.0, -45.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 45.0, 60.0]:
-		var dir := Vector2(sin(deg_to_rad(mark)), -cos(deg_to_rad(mark)))
-		_stroke(centre + dir * arc, centre + dir * (arc + (16.0 if fmod(absf(mark), 30.0) < 0.1 else 9.0) * k), WHITE, 1.5)
 	var sky := Vector2(-sin(roll), -cos(roll))
 	var across := Vector2(sky.y, -sky.x)
-	draw_colored_polygon(PackedVector2Array([centre + sky * (arc - 2 * k), centre + sky * (arc - 18 * k) + across * 9 * k, centre + sky * (arc - 18 * k) - across * 9 * k]), AMBER if absf(rad_to_deg(roll)) > 60.0 else WHITE)
+	_on.draw_colored_polygon(PackedVector2Array([centre + sky * (arc - 2 * k), centre + sky * (arc - 18 * k) + across * 9 * k, centre + sky * (arc - 18 * k) - across * 9 * k]), AMBER if absf(rad_to_deg(roll)) > 60.0 else WHITE)
 	# Where the craft is going, and the next gate.
 	if velocity.length() > 1.5:
 		var going: Array = _project(place + velocity.normalized() * 200.0)
@@ -493,9 +612,9 @@ func _glass_director(centre: Vector2, per_degree: float) -> void:
 		_ring(seen[1], 6 * k, MAGENTA, 2.0)
 
 
-## A moving scale in `rect`: `value` stays level with the middle of it.
+## A moving scale in `rect` (its plate is still): `value` stays level with
+## the middle of it.
 func _tape(rect: Rect2, value: float, span: float, minor: float, major: float, ticks_right: bool, lowest := -1e9) -> void:
-	_plate(rect, Color(0.04, 0.05, 0.07, 0.42))
 	var per_unit := rect.size.y / span
 	var mark := floorf((value - span * 0.5) / minor) * minor
 	while mark <= value + span * 0.5:
@@ -504,7 +623,7 @@ func _tape(rect: Rect2, value: float, span: float, minor: float, major: float, t
 			var big := absf(fmod(absf(mark) + major * 0.5, major) - major * 0.5) < minor * 0.1
 			var edge := rect.end.x if ticks_right else rect.position.x
 			var inward := -1.0 if ticks_right else 1.0
-			draw_line(Vector2(edge, y), Vector2(edge + inward * (14.0 if big else 7.0) * _k, y), WHITE, 1.5 * _k)
+			_on.draw_line(Vector2(edge, y), Vector2(edge + inward * (14.0 if big else 7.0) * _k, y), WHITE, 1.5 * _k)
 			if big:
 				_text(Vector2(edge + inward * 20 * _k, y + 6 * _k), "%d" % roundi(mark), 15, WHITE, 1 if ticks_right else -1)
 		mark += minor
@@ -513,18 +632,17 @@ func _tape(rect: Rect2, value: float, span: float, minor: float, major: float, t
 ## The box over a tape with the value itself in it.
 func _tape_box(rect: Rect2, text: String, color: Color) -> void:
 	var box := Rect2(rect.position.x - 4 * _k, rect.get_center().y - 19 * _k, rect.size.x + 8 * _k, 38 * _k)
-	draw_rect(box, Color(0, 0, 0, 0.85))
-	draw_rect(box, WHITE, false, 1.5 * _k)
+	_on.draw_rect(box, Color(0, 0, 0, 0.85))
+	_on.draw_rect(box, WHITE, false, 1.5 * _k)
 	_text(Vector2(box.get_center().x, box.position.y + 28 * _k), text, 22, color, 0)
 
 
 func _glass_tapes(centre: Vector2) -> void:
 	var k := _k
-	var tall := size.y * 0.46
-	var off := minf(size.x * 0.30, size.y * 0.55)
+	var tapes := _glass_tape_rects(centre)
 	# Speed, km/h.
 	var speed := velocity.length() * 3.6
-	var left := Rect2(centre.x - off - 92 * k, centre.y - tall * 0.5, 92 * k, tall)
+	var left := tapes[0]
 	_tape(left, speed, 80.0, 5.0, 20.0, true, 0.0)
 	if director and director.source != 0:
 		# The flight director's speed: a bug on the tape (at its end when
@@ -532,34 +650,27 @@ func _glass_tapes(centre: Vector2) -> void:
 		var want: float = director.speed * 3.6
 		var y := clampf(left.get_center().y - (want - speed) * left.size.y / 80.0, left.position.y, left.end.y)
 		var x := left.end.x
-		draw_colored_polygon(PackedVector2Array([Vector2(x - 2 * k, y), Vector2(x + 12 * k, y - 9 * k), Vector2(x + 12 * k, y + 9 * k)]), MAGENTA)
+		_on.draw_colored_polygon(PackedVector2Array([Vector2(x - 2 * k, y), Vector2(x + 12 * k, y - 9 * k), Vector2(x + 12 * k, y + 9 * k)]), MAGENTA)
 		_text(Vector2(left.get_center().x, left.position.y - 34 * k), "%d" % roundi(want), 15, MAGENTA, 0, null, 3.0)
 	_tape_box(left, "%d" % roundi(speed), GREEN)
-	_text(Vector2(left.get_center().x, left.position.y - 10 * k), "KM/H", 13, CYAN, 0, null, 3.0)
 	_text(Vector2(left.get_center().x, left.end.y + 22 * k), "GS %d" % roundi(Vector2(velocity.x, velocity.z).length() * 3.6), 14, WHITE, 0, null, 3.0)
 	# Altitude, m, and the height over the ground below.
-	var right := Rect2(centre.x + off, centre.y - tall * 0.5, 104 * k, tall)
+	var right := tapes[1]
 	_tape(right, place.y, 60.0, 2.0, 10.0, false)
 	_tape_box(right, "%.1f" % place.y, GREEN)
-	_text(Vector2(right.get_center().x, right.position.y - 10 * k), "ALT M", 13, CYAN, 0, null, 3.0)
 	_text(Vector2(right.get_center().x, right.end.y + 22 * k), "RA %.1f" % above_ground, 14, AMBER if above_ground < 2.0 and armed else WHITE, 0, null, 3.0)
 	# Vertical speed: a pointer on a scale of +-10 m/s.
-	var scale := Rect2(right.end.x + 10 * k, centre.y - tall * 0.32, 34 * k, tall * 0.64)
-	_plate(scale, Color(0.04, 0.05, 0.07, 0.42))
-	for mark: float in [-10.0, -5.0, 0.0, 5.0, 10.0]:
-		var y := scale.get_center().y - mark / 10.0 * scale.size.y * 0.46
-		draw_line(Vector2(scale.position.x, y), Vector2(scale.position.x + 9 * k, y), WHITE, 1.5 * k)
+	var scale := tapes[2]
 	var rate := clampf(velocity.y, -10.0, 10.0)
 	var y_rate := scale.get_center().y - rate / 10.0 * scale.size.y * 0.46
-	draw_line(Vector2(scale.end.x, scale.get_center().y), Vector2(scale.position.x + 4 * k, y_rate), GREEN, 3.0 * k, true)
+	_on.draw_line(Vector2(scale.end.x, scale.get_center().y), Vector2(scale.position.x + 4 * k, y_rate), GREEN, 3.0 * k, true)
 	_text(Vector2(scale.get_center().x, scale.position.y - 10 * k), "%+.1f" % velocity.y, 14, GREEN, 0, null, 3.0)
 
 
 func _glass_compass(centre: Vector2) -> void:
 	var k := _k
 	var heading := _heading()
-	var strip := Rect2(centre.x - 300 * k, size.y - bottom - 96 * k, 600 * k, 44 * k)
-	_plate(strip, Color(0.04, 0.05, 0.07, 0.42))
+	var strip := _glass_compass_strip(centre)
 	var per_degree := strip.size.x / 90.0
 	for mark in range(0, 360, 5):
 		var off := wrapf(mark - heading, -180.0, 180.0)
@@ -567,13 +678,13 @@ func _glass_compass(centre: Vector2) -> void:
 			continue
 		var x := strip.get_center().x + off * per_degree
 		var big := mark % 10 == 0
-		draw_line(Vector2(x, strip.position.y), Vector2(x, strip.position.y + (12.0 if big else 6.0) * k), WHITE, 1.5 * k)
+		_on.draw_line(Vector2(x, strip.position.y), Vector2(x, strip.position.y + (12.0 if big else 6.0) * k), WHITE, 1.5 * k)
 		if mark % 30 == 0:
 			var name: String = {0: "N", 90: "E", 180: "S", 270: "W"}.get(mark, "%d" % (mark / 10))
 			_text(Vector2(x, strip.position.y + 34 * k), name, 16, WHITE, 0)
 	var box := Rect2(strip.get_center().x - 36 * k, strip.position.y - 34 * k, 72 * k, 32 * k)
-	draw_rect(box, Color(0, 0, 0, 0.85))
-	draw_rect(box, WHITE, false, 1.5 * k)
+	_on.draw_rect(box, Color(0, 0, 0, 0.85))
+	_on.draw_rect(box, WHITE, false, 1.5 * k)
 	_text(Vector2(box.get_center().x, box.position.y + 24 * k), "%03d" % (roundi(heading) % 360), 19, GREEN, 0)
 	if director and director.source != 0:
 		# The flight director's heading: a hollow bug under the strip.
@@ -589,14 +700,13 @@ func _glass_compass(centre: Vector2) -> void:
 			continue
 		var off := clampf(wrapf(_bearing_to(bug[1]) - heading, -180.0, 180.0), -44.0, 44.0)
 		var x := strip.get_center().x + off * per_degree
-		draw_colored_polygon(PackedVector2Array([Vector2(x, strip.position.y + 2 * k), Vector2(x - 8 * k, strip.position.y - 11 * k), Vector2(x + 8 * k, strip.position.y - 11 * k)]), bug[2])
+		_on.draw_colored_polygon(PackedVector2Array([Vector2(x, strip.position.y + 2 * k), Vector2(x - 8 * k, strip.position.y - 11 * k), Vector2(x + 8 * k, strip.position.y - 11 * k)]), bug[2])
 
 
 func _glass_corners() -> void:
 	var k := _k
 	var pad := 22.0 * k
-	# Top left: what flies it and whether it is live.
-	_text(Vector2(pad, pad + 16 * k), controller.to_upper(), 15, GREEN, -1, null, 3.0)
+	# Top left: whether it is live (under what flies it, which is still).
 	_text(Vector2(pad, pad + 40 * k), "ARMED" if armed else "DISARMED", 15, GREEN if armed else AMBER, -1, null, 3.0)
 	var warning := _warning()
 	if warning != "" and armed:
@@ -629,11 +739,11 @@ func _glass_corners() -> void:
 		_bars(Vector2(size.x - pad - wide - 36 * k, pad + 64 * k), 16 * k, link[1], link[2])
 		if link[0] in ["lost", "reacquiring"] and fmod(Time.get_ticks_msec() / 1000.0, 1.0) < 0.6:
 			_text(Vector2(size.x * 0.5, size.y * 0.27), "VIDEO LINK LOST" if link[0] == "lost" else "VIDEO REACQUIRING", 20, link[2], 0, null, 4.0)
-	# Bottom left: power, as an engine page has it.
-	var hub := Vector2(pad + 62 * k, size.y - bottom - pad - 70 * k)
+	# Bottom left: power, as an engine page has it (the ring's track and
+	# the names are still).
+	var hub := _glass_power_hub()
 	var from := PI * 0.75
 	var sweep := PI * 1.5
-	_ring(hub, 50 * k, Color(1, 1, 1, 0.5), 2.0, from, from + sweep)
 	if throttle > 0.005:
 		_ring(hub, 50 * k, AMBER if throttle > 0.9 else GREEN, 5.0, from, from + sweep * clampf(throttle, 0.0, 1.0))
 	if director and director.source != 0 and director.throttle >= 0.0:
@@ -642,13 +752,11 @@ func _glass_corners() -> void:
 		var dir := Vector2(cos(a), sin(a))
 		_stroke(hub + dir * 40 * k, hub + dir * 60 * k, MAGENTA, 3.0)
 	_text(hub + Vector2(0, 8) * k, "%d" % roundi(throttle * 100.0), 22, WHITE, 0, null, 3.0)
-	_text(hub + Vector2(0, 30) * k, "THR %", 12, CYAN, 0, null, 3.0)
 	var low := _cells > 0 and _cell_volts() < 3.5
 	var column := hub.x + 74 * k
 	var rows := [["BAT", "%.1f V" % volts, RED if low else WHITE], ["CELL", "%.2f V" % _cell_volts(), RED if low else WHITE], ["CUR", "%.0f A" % amps, WHITE], ["USED", "%d mAh" % roundi(used_mah), WHITE]]
 	for i in rows.size():
 		var y := hub.y - 34 * k + i * 24 * k
-		_text(Vector2(column, y), rows[i][0], 12, CYAN, -1, null, 3.0)
 		_text(Vector2(column + 52 * k, y), rows[i][1], 16, rows[i][2], -1, null, 3.0)
 	# Bottom right: wind, load, the way home.
 	var right := size.x - pad
@@ -665,4 +773,3 @@ func _glass_corners() -> void:
 		_text(Vector2(right - 80 * k, floor_y - 114 * k), "WIND %d" % roundi(blows.length() * 3.6), 14, CYAN, 1, null, 3.0)
 	_text(Vector2(right, floor_y - 58 * k), "G %.1f" % _load, 16, AMBER if absf(_load) > 6.0 else WHITE, 1, null, 3.0)
 	_text(Vector2(right, floor_y - 32 * k), "HOME %03d  %d m" % [roundi(_bearing_to(home)) % 360, roundi(Vector2(home.x - place.x, home.z - place.z).length())], 14, CYAN, 1, null, 3.0)
-	_text(Vector2(right, floor_y - 8 * k), craft.to_upper(), 13, Color(1, 1, 1, 0.7), 1, null, 3.0)
