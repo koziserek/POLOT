@@ -1,7 +1,7 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-17, for release
-0.5.0: Citadel v2's fields round the city in hills, valleys and marshes (6 km square of Terrain3D, the trees and hedges on the new ground, the fields' plots carried over the hills), the outer wall, its towers and the barbican in the gothic kit's ashlar, dark (basalt to the city's marble), the kit towers on the tiers keeping their cones far off (the far forms of the kit pieces keep their size; the gothic roofs are flat slopes far off), the tower doorways on the wall-walk walled up either side of the walk, and the kits' glowing window glass dithered too (in 0.4.6 nearly every house still faded see-through); on top of 0.4.6: houses no longer see-through and flickering while they hand over between their near and far forms (the fades are dithered now, never alpha-blended), the outer wall's towers whole at the back again (the wall-walk passes through their flanks), and `nix run github:koziserek/POLOT` building again; on top of 0.4.5: Citadel v2 drawn about 1.6 times as fast (at 3840x2160 on an RTX 5090, 150 to 210 fps over the city where it was 90 to 125: the bought kits' far houses baked per square, occlusion culling, far trees as pictures, FSR 2 from 77 %), everything that used to pop in now fading, sun shadows that hold still in front of the drone, the mountain and the keel shaped and dressed as rock, a picture setting on the start screen, and a craft tumbling after a hard hit no longer spinning itself up to NaN; on top of 0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
+Written 2026-12-13 and last brought up to date on 2026-12-18, for release
+0.5.1: Citadel v2 by night, a map of its own (moonlight from the south, stars, mist in the valleys, lanterns and lit windows, every lantern lighting the streets round it, the city's glow seen from afar), and the waterfall in streaks with spray at its foot; on top of 0.5.0: Citadel v2's fields round the city in hills, valleys and marshes (6 km square of Terrain3D, the trees and hedges on the new ground, the fields' plots carried over the hills), the outer wall, its towers and the barbican in the gothic kit's ashlar, dark (basalt to the city's marble), the kit towers on the tiers keeping their cones far off (the far forms of the kit pieces keep their size; the gothic roofs are flat slopes far off), the tower doorways on the wall-walk walled up either side of the walk, and the kits' glowing window glass dithered too (in 0.4.6 nearly every house still faded see-through); on top of 0.4.6: houses no longer see-through and flickering while they hand over between their near and far forms (the fades are dithered now, never alpha-blended), the outer wall's towers whole at the back again (the wall-walk passes through their flanks), and `nix run github:koziserek/POLOT` building again; on top of 0.4.5: Citadel v2 drawn about 1.6 times as fast (at 3840x2160 on an RTX 5090, 150 to 210 fps over the city where it was 90 to 125: the bought kits' far houses baked per square, occlusion culling, far trees as pictures, FSR 2 from 77 %), everything that used to pop in now fading, sun shadows that hold still in front of the drone, the mountain and the keel shaped and dressed as rock, a picture setting on the start screen, and a craft tumbling after a hard hit no longer spinning itself up to NaN; on top of 0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
 to switch the link's and the GPS's realism in flight; on top of 0.4.1's
 flight director on the glass cockpit (F8) and 0.4's
 helicopter (flown by the built-in controller, ArduPilot, PX4 and
@@ -478,22 +478,28 @@ wants tangents its mesh has not got. Harmless; not silenced.
   fade. The kits' materials are drawn by shaders written out to look as
   Godot's StandardMaterial3D draws them, for the features the kits use;
   checked side by side in pictures, not in flight.
-- Citadel v2 by night (after 0.5.0, `maps/citadel_v2_night.tscn`):
+- Citadel v2 by night (0.5.1, `maps/citadel_v2_night.tscn`):
   moon, night sky, lit windows by household, lanterns lit with a pool of
   64 real lights, glowing points for the city from afar, volumetric fog and
   mist; after an art review (Fable), moonlight with more shape, a lighter
   horizon, the city's warm glow from afar, a light volume at every lantern
-  beyond the real lights, greyer colours. Looked at in pictures from fixed
-  views and along the citadel film's shots, not flown through in the
-  game. Bench at 3840x2160: streets 133 to 136 fps, walls 149 to 150,
-  keel360 186 (day about 133, 145, 190). The worst frame's script time (5 to
-  6 ms in some runs) is not the night map's: frame by frame (bench
-  `--series`), day and night alike have some 10 frames in 8,000 over 2 ms,
-  the worst 4.9 ms by day and 4.0 by night in the same session. From the fields
-  the tier walls hide nearly every house, so the city's lights show mostly
-  from above. The decisions left to be made from pictures (moon direction,
-  darkness, moon shadow) have their comparisons; the defaults are a
-  south-east moon at 33 degrees, the brightest level, two ranges to 400 m.
+  beyond the real lights, greyer colours. From the user's comparison
+  pictures: the moon from the south at 30 degrees, the middle darkness
+  level, the moon's shadow two ranges to 400 m. After a second review:
+  shade lifted off black (AgX's toe, by a colour correction), the water's
+  moonlit sheen, lit windows warmer and dim seen edge on, the city glow
+  paler. Looked at in pictures from fixed views and along the citadel
+  film's shots, not flown through in the game. Bench at 3840x2160 before the
+  second review: streets 133 to 136 fps, walls 149 to 150, keel360 186 (day
+  about 133, 145, 190); after it, on a busier machine the same morning:
+  night streets 131, walls 141, keel360 175, day walls 124, keel360 189.
+  The worst frame's script time (5 to 6 ms in some runs) is not the night
+  map's: frame by frame (bench `--series`), day and night alike have some
+  10 frames in 8,000 over 2 ms. From the fields the tier walls hide nearly
+  every house, so the city's lights show mostly from above.
+- The waterfall (0.5.1): fine streaks along the fall, ragged thin edges,
+  relief that catches the light (shaders/cascade.gdshader), and spray at
+  its foot (waterfall_spray.gd), day and night. Looked at in pictures.
 - Simpler forms for the far house squares (after 0.5.0, Fable P3,
   `POLOT_FAR_LODS=1`): Godot's simplifier over the 691 baked squares on the
   worker threads, 4.8 s at load. Off: keel360 190.6 -> 196.1 fps, walls

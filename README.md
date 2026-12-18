@@ -858,18 +858,20 @@ Gates, arches and flags for any map are in `maps/course_kit.gd`.
 inherited from `citadel_v2.tscn`, so every change made to v2 is in it too,
 with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
 
-- The scene's sun becomes the moon: from the south-east, 33 degrees up,
+- The scene's sun becomes the moon: from the south, 30 degrees up,
   cool and weak, with shadows in two ranges to 400 m (by night the sun's
   four to 1300 m are hard to tell from these, and these pay for the fog and
   the lights). The sky is `maps/shaders/sky_night.gdshader`: the moon's
   disc with a halo, stars, a band of the Milky Way, thin clouds lit by the
   moon, the air lighter low down. The ambient light is a dark blue and
   weak, so that the moon's shadows give the tiers their shape; the exposure
-  fixed, colours a little greyer, glow stronger.
+  fixed, colours a little greyer, glow stronger, and the darkest shade
+  lifted a little off black (the tonemapper's toe would crush it).
 - About 40 % of the kits' windows are lit, by household
   (`maps/night_windows.gd`): a household is a cell of a house front by a
   storey; a quarter of them are dark, the others have 30 to 90 % of their
-  windows lit, in one colour from candle orange to warm white. The village
+  windows lit, in one colour from candle orange to warm white, dim seen
+  edge on (stained glass dim, in its own colours). The village
   kit's glass, which has no light of its own, is lit too. A window is the
   same near and far: near, the shader works its state out from the piece's
   own transform; far, `kit_lod.gd` bakes the glass in groups by state (the
@@ -896,13 +898,14 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
   further than the volumetric fog reaches, an ellipsoid round the city that
   adds the glow of each view ray's stretch through it
   (`maps/shaders/night_city_dome.gdshader`).
-- Water is near black, to show what it reflects.
+- Water is near black, to show what it reflects, with a faint moonlit
+  sheen so that it reads as water from above.
 
 Night materials go on before `kit_lod.gd` sets the kits up, and what is
 changed on meshes v2 shares is put back as the night map goes, so a day map
 loaded afterwards is as it was. The start screen's time of day does not
 apply to it. To try other looks: `POLOT_NIGHT_MOON="bearing,elevation"`,
-`POLOT_NIGHT_DARK=1..3` (1, the default, the brightest) and
+`POLOT_NIGHT_DARK=1..3` (1 the brightest, 2 the default) and
 `POLOT_NIGHT_SHADOW="ranges,reach"`.
 
 At 3840x2160 on an RTX 5090 it runs about as fast as the day map: streets
