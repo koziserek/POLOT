@@ -15,7 +15,7 @@ extends Node3D
 ## patch of `CELL` metres is one draw however many kinds stand in it.
 ##
 ## Nothing pops. The whole trees fade out between `near_end - band` and
-## `near_end + band` (Godot's own visibility-range fade) and the cards fade
+## `near_end + band` (dithered, dither_fade.gd) and the cards fade
 ## in over the same stretch, a share of their pixels at a time
 ## (shaders/veg_lod.gdshaderinc, as the map's own trees do). The cards fade
 ## out the same way at `far_end`.
@@ -26,6 +26,7 @@ extends Node3D
 ## taken). Without a graphics card (headless) it does nothing.
 
 const SHADER := preload("res://maps/shaders/tree_impostor.gdshader")
+const DitherFade := preload("res://maps/dither_fade.gd")
 ## Pixels a side of one picture in the atlas.
 const TILE := 256
 const COLUMNS := 8
@@ -174,11 +175,11 @@ func _build(batches: Array[MultiMeshInstance3D], atlas: Texture2D) -> void:
 			var at := xf.origin - Vector3((key.x + 0.5) * CELL, 0.0, (key.y + 0.5) * CELL)
 			(cells[key] as PackedFloat32Array).append_array([b.x.x, b.y.x, b.z.x, at.x, b.x.y, b.y.y, b.z.y, at.y, b.x.z, b.y.z, b.z.z, at.z,
 					float(kind[0]), middle.x, middle.y, middle.z])
-		# Whole trees out to `near_end`, fading.
+		# Whole trees out to `near_end`, fading: dithered (dither_fade.gd),
+		# opaque all the way, not Godot's own fade, which draws a fading
+		# tree half see-through, unsorted and without depth.
 		mmi.visibility_range_begin = 0.0
-		mmi.visibility_range_end = near_end
-		mmi.visibility_range_end_margin = band
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		DitherFade.setup(mmi, DitherFade.out_at(near_end, band))
 		# Their shadows only to `shadow_from` (the middle of the cards'
 		# shadow fading in): drawn whole to `near_end`, a tree would cast
 		# its whole shadow there too, in every range of the sun's shadow,

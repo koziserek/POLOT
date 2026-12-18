@@ -105,8 +105,16 @@ static func apply(dressing: Node) -> void:
 		for node in trees.find_children("*", "GeometryInstance3D", true, false):
 			var g := node as GeometryInstance3D
 			if g.visibility_range_end > 0.0:
-				g.visibility_range_end_margin = TREE_FADE
-				g.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				if OS.has_environment("POLOT_NO_IMPOSTORS"):
+					# Dithered, as the rest. With their pictures far off
+					# (tree_impostors.gd) the fade is set there, after the
+					# pictures are taken: set here, the pictures' materials
+					# would change under it (Godot then gives each node's
+					# fade values their room again).
+					DitherFade.setup(g, DitherFade.out_at(g.visibility_range_end, TREE_FADE))
+				else:
+					g.visibility_range_end_margin = TREE_FADE
+					g.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	# The other small things (awnings, dirt by the doors, street life, the
 	# openings in the walls, the works) and the ramparts' near and far forms
 	# keep their ranges but fade at them instead of popping.
