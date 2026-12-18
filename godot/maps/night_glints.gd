@@ -12,8 +12,8 @@ const NightWindows := preload("res://maps/night_windows.gd")
 const NEAR := 220.0
 const PIXELS := 2.0
 ## Size (m) and brightness of a lantern's point, and of a window's.
-const LANTERN := Vector2(0.45, 30.0)
-const WINDOW := Vector2(0.9, 16.0)
+const LANTERN := Vector2(0.45, 10.0)
+const WINDOW := Vector2(0.9, 5.0)
 const LANTERN_COLOUR := Color(1.0, 0.62, 0.30)
 
 var _points := PackedFloat32Array()
