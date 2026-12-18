@@ -95,6 +95,10 @@ struct Drone {
     rates: Option<Rates>,
     /// Whether the stick devices are being read already.
     reading_devices: bool,
+    /// Whether they are read straight from the OS (Linux); if not, the
+    /// game feeds its own joystick input (`feed_joystick`).
+    direct_input: bool,
+    host_stick: polot_runtime::host_input::HostStick,
     manual_clock: bool,
     wind: Vec3,
     /// Which GPS the flight controller gets.
@@ -146,6 +150,8 @@ impl INode3D for Drone {
             mode: 0,
             rates: None,
             reading_devices: false,
+            direct_input: false,
+            host_stick: Default::default(),
             manual_clock: false,
             wind: Vec3::ZERO,
             gps: GpsMode::Ideal,
@@ -1166,8 +1172,27 @@ impl Drone {
     fn read_devices(&mut self) {
         if !self.reading_devices {
             self.reading_devices = true;
-            spawn_device_reader(&self.hub);
+            self.direct_input = spawn_device_reader(&self.hub);
         }
+    }
+
+    /// Whether the gamepads and radios are read straight from the OS (on
+    /// Linux). Where not, the game passes on its own joystick input with
+    /// `feed_joystick` every frame.
+    #[func]
+    fn has_direct_input(&self) -> bool {
+        self.direct_input
+    }
+
+    /// The joystick `name` (empty: none) as the engine reads it: `known`
+    /// whether the engine knows it as a gamepad (its axes then in the
+    /// standard order), `axes` each -1..1, `buttons` as bits.
+    #[func]
+    fn feed_joystick(&mut self, name: GString, known: bool, axes: PackedFloat32Array, buttons: i64) {
+        let name = name.to_string();
+        let radio = polot_runtime::host_input::is_radio(&name, known);
+        let named = (!name.is_empty()).then_some(name.as_str());
+        self.host_stick.feed(&self.hub, named, radio, axes.as_slice(), buttons as u32);
     }
 
     /// Which device to fly with and what its axes and buttons do.

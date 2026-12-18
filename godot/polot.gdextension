@@ -12,5 +12,7 @@ linux.release.x86_64 = "res://../target/release/libpolot_godot.so"
 linux.release.x86_64.portable = "res://../target/portable/x86_64-unknown-linux-gnu/release/libpolot_godot.so"
 windows.debug.x86_64 = "res://../target/debug/polot_godot.dll"
 windows.release.x86_64 = "res://../target/release/polot_godot.dll"
+; The Windows build to hand out, cross-built here (scripts/build-release.sh --windows).
+windows.release.x86_64.portable = "res://../target/windows/x86_64-pc-windows-gnu/release/polot_godot.dll"
 macos.debug = "res://../target/debug/libpolot_godot.dylib"
 macos.release = "res://../target/release/libpolot_godot.dylib"

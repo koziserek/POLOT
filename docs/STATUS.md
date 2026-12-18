@@ -240,7 +240,7 @@ The firmware tests use fixed ports, so run them one at a time
 | Suite | What it does | Last result |
 | --- | --- | --- |
 | Core (89 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, the throttle hold and the governor bringing the rotor back after it, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
-| Runtime units (44, and 1 ignored) | Frames (and back from the globe), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
+| Runtime units (46, and 1 ignored) | Frames (and back from the globe), the joystick fed by the host (Windows: a gamepad in mode 2, a radio by its channels, a mapping of the pilot's own with its arm and throttle-hold switches), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
 | `autopilots` (33) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing, and through the throttle hold (the interlock down while armed) from 40 m in autorotation with a power recovery at 15 m; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
@@ -677,10 +677,17 @@ passing is a low thump, the tail rotor turns three times faster than the
 sound's top speed and is held at its loudest. Lessons and courses are laid
 out for multirotors; the racing line is not worked out for it.
 
-**Other platforms.** Shelved. The code compiles for Windows, macOS, ARM Linux
-and Android, and a Windows library links, but nothing was run there. Off
-Linux there is no stick input (keyboard only), no real-time priority, and
-the firmware paths and build scripts do not fit.
+**Windows.** `scripts/build-release.sh --windows` builds it here
+(`dist/POLOT-windows.zip`, 2.0 GB): the library cross-compiled with zig,
+Terrain3D with MinGW's GCC, Godot's Windows template. Run under Wine on
+the RTX 5090 (Vulkan): Citadel v2 by day and night drawn whole, terrain
+included, at 150 to 165 fps at 1920x1080. Not yet run on Windows itself,
+and not signed. Sticks come through Godot's joystick input there (same
+mappings; checked in unit tests, not with a device on Windows); only the
+built-in flight controller; no real-time priority for the sim loop (under
+Wine its worst wake-up was 1.6 to 2.8 ms, 1.3 to 1.6 % of steps late).
+**Other platforms** (macOS, ARM Linux, Android): shelved; the code
+compiles for them, nothing was run.
 
 ## Things to remember when working on it
 

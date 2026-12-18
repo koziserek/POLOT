@@ -257,6 +257,15 @@ func _ready() -> void:
 	# the picture alone.
 	if "--borderless" in args:
 		Settings.borderless(get_window())
+	# `--shot=FILE [--shot-after=SECONDS]`: save what the screen shows after
+	# that long (10 s unless given) and quit, to see that a build runs.
+	for arg in args:
+		if arg.begins_with("--shot="):
+			var after := 10.0
+			for other in args:
+				if other.begins_with("--shot-after="):
+					after = float(other.trim_prefix("--shot-after="))
+			_shoot_and_quit.call_deferred(arg.trim_prefix("--shot="), after)
 	Picture.apply(get_viewport(), Picture.chosen(args))
 	var map: Node
 	if map_path.begins_with(FabMap.PACKS_DIR):
@@ -446,6 +455,8 @@ func _use_fc(which: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if not scripted:
+		Settings.feed_joypads(drone)
 	if not drone.has_stick_device() and not scripted:
 		var climb := float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
 		key_throttle = clampf(key_throttle + climb * KEY_THROTTLE_RATE * delta, 0.0, 1.0)
@@ -743,6 +754,15 @@ func _next_flight_mode() -> void:
 	elif mode == 3 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
 		said = "horizon: this firmware has none, it flies its angle mode"
 	Radio.say(said)
+
+
+func _shoot_and_quit(file: String, after: float) -> void:
+	await get_tree().create_timer(after).timeout
+	await RenderingServer.frame_post_draw
+	var picture := get_viewport().get_texture().get_image()
+	var saved := picture.save_png(file)
+	print("shot %s: %s, %d fps" % [file, error_string(saved), Engine.get_frames_per_second()])
+	get_tree().quit()
 
 
 ## The helicopter's throttle hold: the motor stopped with the craft armed

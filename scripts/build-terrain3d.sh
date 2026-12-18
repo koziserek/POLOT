@@ -4,7 +4,10 @@
 # release, into godot/addons/terrain_3d/ where its .gdextension expects it.
 # Nothing of it is committed: run this once before opening a map that has a
 # Terrain3D node in it, and again when the pin below changes.
-#   scripts/build-terrain3d.sh
+#   scripts/build-terrain3d.sh [--windows]
+# With --windows, its release library for 64-bit Windows instead, for the
+# Windows build (scripts/build-release.sh --windows), put beside the Linux
+# ones, built by MinGW's GCC.
 #
 # The library is built by zig as the C/C++ compiler, against glibc 2.31 and
 # with its C++ library linked in, as cargo-zigbuild builds ours for
@@ -71,6 +74,37 @@ EOF
 done
 
 cd "$SRC"
+if [ "${1:-}" = --windows ]; then
+    # MinGW's GCC, as godot-cpp is built with for Windows (built by zig the
+    # library loads, but godot-cpp's engine classes go unregistered in it:
+    # "Cannot find instance binding callbacks", and no terrain is drawn).
+    # Nixpkgs' MinGW threads through mcfgthread, whose headers scons (which
+    # keeps its own environment) does not see: wrappers add them, and link
+    # everything in statically, so that the DLL needs only Windows' own.
+    MINGW=$(nix build --no-link --print-out-paths nixpkgs#pkgsCross.mingw-msvcrt-x86_64.buildPackages.gcc | tail -1)/bin
+    MCF=$(nix build --no-link --print-out-paths nixpkgs#pkgsCross.mingw-msvcrt-x86_64.windows.mcfgthreads.out | tail -1)
+    MCF_DEV=$(nix build --no-link --print-out-paths nixpkgs#pkgsCross.mingw-msvcrt-x86_64.windows.mcfgthreads.dev | tail -1)
+    WIN=$SRC/.mingw
+    mkdir -p "$WIN"
+    for tool in gcc g++; do
+        cat >"$WIN/x86_64-w64-mingw32-$tool" <<EOF
+#!/bin/sh
+link=1; for a; do [ "\$a" = -c ] && link=0; done
+[ \$link = 1 ] && exec "$MINGW/x86_64-w64-mingw32-$tool" -I"$MCF_DEV/include" "\$@" -L"$MCF/lib" -static
+exec "$MINGW/x86_64-w64-mingw32-$tool" -I"$MCF_DEV/include" "\$@"
+EOF
+        chmod +x "$WIN/x86_64-w64-mingw32-$tool"
+    done
+    ln -sf "$MINGW/x86_64-w64-mingw32-ar" "$WIN/x86_64-w64-mingw32-gcc-ar"
+    ln -sf "$MINGW/x86_64-w64-mingw32-ranlib" "$WIN/x86_64-w64-mingw32-ranlib"
+    echo "== Building template_release for Windows"
+    PATH="$WIN:$PATH" scons -j"$JOBS" platform=windows arch=x86_64 target=template_release use_mingw=yes lto=none \
+        >"$SRC/build-windows.log" 2>&1 || { tail -30 "$SRC/build-windows.log"; exit 1; }
+    [ -d "$ADDON/bin" ] || { echo "Build the Linux libraries first (scripts/build-terrain3d.sh)"; exit 1; }
+    cp "$SRC/project/addons/terrain_3d/bin/libterrain.windows.release.x86_64.dll" "$ADDON/bin/"
+    ls -l "$ADDON"/bin/libterrain.windows.release.x86_64.dll
+    exit 0
+fi
 for target in template_debug template_release; do
     echo "== Building $target"
     PATH="$WRAP:$PATH" scons -j"$JOBS" platform=linux arch=x86_64 target=$target use_llvm=yes \

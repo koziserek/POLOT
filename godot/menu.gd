@@ -708,7 +708,7 @@ func _open_pad() -> void:
 func _fill_pad() -> void:
 	_pad_device.clear()
 	_pad_device.add_item("Whichever is found (a radio receiver, then a radio, then a gamepad)")
-	var names: PackedStringArray = _pad.list_stick_devices()
+	var names: PackedStringArray = Settings.stick_devices(_pad)
 	var chosen := String(Settings.input["device"])
 	if chosen != "" and not names.has(chosen):
 		names.append(chosen)
@@ -769,6 +769,7 @@ func _process(_delta: float) -> void:
 	if _pad_dialog == null or not _pad_dialog.visible:
 		_finding = ""
 		return
+	Settings.feed_joypads(_pad)
 	var device: String = _pad.get_stick_device()
 	_pad_reading.text = ("Reading: " + device) if device != "" else "No gamepad or radio is being read. Plug one in; a radio must be on, with its USB mode set to joystick."
 	var axes: PackedFloat32Array = _pad.get_raw_axes()

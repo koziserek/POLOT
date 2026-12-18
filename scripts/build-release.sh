@@ -1,8 +1,15 @@
 #!/bin/sh
 # Make a build of POLOT to hand out: a folder that runs on an x86-64 Linux
 # without Godot, Rust or this repository.
-#   scripts/build-release.sh
-# Writes dist/POLOT-linux/ and dist/POLOT-linux.tar.gz.
+#   scripts/build-release.sh [--windows]
+# Writes dist/POLOT-linux/ and dist/POLOT-linux.tar.gz; with --windows,
+# dist/POLOT-windows/ and dist/POLOT-windows.zip, for 64-bit Windows 10 and
+# 11, built here: the library cross-compiled (a Rust toolchain of its own
+# through rustup, with zig as the MinGW linker), Terrain3D likewise
+# (scripts/build-terrain3d.sh --windows), and Godot's Windows template. On
+# Windows only the built-in flight controller flies (the firmwares are
+# Linux programs), and gamepads and radios are read through Godot rather
+# than straight from the system.
 #
 # What goes in: the game with its own maps, the Bistro if it has been
 # fetched (scripts/fetch-bistro.sh; it more than doubles the size), the
@@ -20,12 +27,42 @@
 # "sniper" has 2.31), and Godot's official export templates.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=$ROOT/dist/POLOT-linux
+WINDOWS=0
+[ "${1:-}" = --windows ] && WINDOWS=1
+if [ $WINDOWS = 1 ]; then
+	OUT=$ROOT/dist/POLOT-windows
+	PRESET=Windows
+	EXE=POLOT.exe
+	LIB=polot_godot.dll
+	TERRAIN=libterrain.windows.release.x86_64.dll
+else
+	OUT=$ROOT/dist/POLOT-linux
+	PRESET=Linux
+	EXE=POLOT.x86_64
+	LIB=libpolot_godot.so
+	TERRAIN=libterrain.linux.release.x86_64.so
+fi
 cd "$ROOT"
 
 echo "Building the library..."
-nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#cargo-zigbuild nixpkgs#zig -c \
-	cargo zigbuild -q --release -p polot-godot --target x86_64-unknown-linux-gnu.2.31 --target-dir target/portable
+if [ $WINDOWS = 1 ]; then
+	# Rust's standard library for Windows comes from rustup, as a toolchain
+	# of its own (pinned, so the one in use for Linux is left alone). A
+	# toolchain rustup installed under Nix calls its linker through a script
+	# of the rustup it came with: if that has since been collected, install
+	# it again.
+	RUST=1.97.1
+	LLD=$HOME/.rustup/toolchains/$RUST-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld
+	WRAPPER=$(grep -o '/nix/store/[^"]*ld-wrapper.sh' "$LLD" 2>/dev/null || true)
+	if [ ! -e "$LLD" ] || { [ -n "$WRAPPER" ] && [ ! -e "$WRAPPER" ]; }; then
+		nix shell nixpkgs#rustup -c sh -c "rustup toolchain uninstall $RUST >/dev/null 2>&1; rustup toolchain install $RUST --profile minimal --target x86_64-pc-windows-gnu"
+	fi
+	nix shell nixpkgs#rustup nixpkgs#cargo-zigbuild nixpkgs#zig nixpkgs#gcc -c \
+		cargo +$RUST zigbuild -q --release -p polot-godot --target x86_64-pc-windows-gnu --target-dir target/windows
+else
+	nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#cargo-zigbuild nixpkgs#zig -c \
+		cargo zigbuild -q --release -p polot-godot --target x86_64-unknown-linux-gnu.2.31 --target-dir target/portable
+fi
 
 # Godot looks for its export templates in the user's data folder, under its
 # own version's name.
@@ -49,17 +86,23 @@ if [ ! -e godot/addons/terrain_3d/bin/libterrain.linux.release.x86_64.so ]; then
 	echo "Building the Terrain3D plugin..."
 	scripts/build-terrain3d.sh
 fi
+if [ $WINDOWS = 1 ] && [ ! -e godot/addons/terrain_3d/bin/$TERRAIN ]; then
+	echo "Building the Terrain3D plugin for Windows..."
+	scripts/build-terrain3d.sh --windows
+fi
 
 echo "Exporting..."
 rm -rf "$OUT"
 mkdir -p "$OUT"
 # Headless runs reorder the project file: put it back afterwards.
 cp godot/project.godot "$ROOT/dist/project.godot.keep"
-godot --headless --path godot --export-release Linux "$OUT/POLOT.x86_64" >"$ROOT/dist/export.log" 2>&1 || true
+godot --headless --path godot --export-release $PRESET "$OUT/$EXE" >"$ROOT/dist/export.log" 2>&1 || true
 cp "$ROOT/dist/project.godot.keep" godot/project.godot
 rm -f "$ROOT/dist/project.godot.keep"
-[ -x "$OUT/POLOT.x86_64" ] && [ -s "$OUT/POLOT.pck" ] || { echo "The export failed: see dist/export.log"; tail -20 "$ROOT/dist/export.log"; exit 1; }
-ls "$OUT"/libpolot_godot.so >/dev/null 2>&1 || { echo "The library was not exported: see dist/export.log"; exit 1; }
+[ -s "$OUT/$EXE" ] && [ -s "$OUT/POLOT.pck" ] || { echo "The export failed: see dist/export.log"; tail -20 "$ROOT/dist/export.log"; exit 1; }
+for lib in $LIB $TERRAIN; do
+	[ -s "$OUT/$lib" ] || { echo "$lib was not exported: see dist/export.log"; exit 1; }
+done
 
 if [ -d Music ]; then
 	cp -r Music "$OUT/Music"
@@ -82,10 +125,19 @@ mkdir -p "$OUT/credits"
 cp godot/maps/shore/LICENSE.txt "$OUT/credits/Shoreline-and-Ocean-Waves-LICENSE.txt"
 cp godot/maps/shore/ocean/LICENSE.txt "$OUT/credits/GodotOceanWaves-LICENSE.txt"
 cp godot/addons/terrain_3d/LICENSE.txt "$OUT/credits/Terrain3D-LICENSE.txt"
-cat >"$OUT/README.txt" <<'TXT'
+if [ $WINDOWS = 1 ]; then
+	RUN="Run POLOT.exe. It needs 64-bit Windows 10 or 11 and a graphics card
+with Vulkan. Windows may warn that it does not know the program (it is not
+signed): \"More info\", then \"Run anyway\". On Windows the built-in
+flight controller flies; Betaflight, ArduPilot, PX4 and Rotorflight need
+the Linux version."
+else
+	RUN="Run ./POLOT.x86_64. It needs a graphics card with Vulkan."
+fi
+cat >"$OUT/README.txt" <<TXT
 POLOT: a flight simulator for FPV drones
 
-Run ./POLOT.x86_64. It needs a graphics card with Vulkan.
+$RUN
 
 Fly with a gamepad or a radio in USB joystick mode; the start screen has
 "Controller and its mapping" if the sticks come out wrong. Without either,
@@ -100,5 +152,11 @@ This is an early version. POLOT is free software under the GNU General
 Public License, version 3 (see LICENSE); its source is at
 https://github.com/koziserek/POLOT
 TXT
-tar -C "$ROOT/dist" -czf "$ROOT/dist/POLOT-linux.tar.gz" POLOT-linux
-du -sh "$OUT" "$ROOT/dist/POLOT-linux.tar.gz"
+if [ $WINDOWS = 1 ]; then
+	rm -f "$ROOT/dist/POLOT-windows.zip"
+	(cd "$ROOT/dist" && nix shell nixpkgs#zip -c zip -qr POLOT-windows.zip POLOT-windows)
+	du -sh "$OUT" "$ROOT/dist/POLOT-windows.zip"
+else
+	tar -C "$ROOT/dist" -czf "$ROOT/dist/POLOT-linux.tar.gz" POLOT-linux
+	du -sh "$OUT" "$ROOT/dist/POLOT-linux.tar.gz"
+fi

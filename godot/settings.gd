@@ -218,6 +218,45 @@ static func apply_input(drone: Object) -> void:
 			int(input["arm_index"]), int(input["reset_button"]), int(input["hold_kind"]), int(input["hold_index"]))
 
 
+## Where the sticks are not read straight from the OS (on Windows): the
+## engine's own joystick input passed on to `drone`, every frame. The device
+## chosen if it is plugged in, else a radio (a joystick the engine does not
+## know as a gamepad) before a gamepad.
+static func feed_joypads(drone: Object) -> void:
+	if drone.has_direct_input():
+		return
+	var chosen := String(input["device"])
+	var pick := -1
+	for id in Input.get_connected_joypads():
+		if chosen != "" and Input.get_joy_name(id) == chosen:
+			pick = id
+			break
+		if pick < 0 or (not Input.is_joy_known(id) and Input.is_joy_known(pick)):
+			pick = id
+	if pick < 0:
+		drone.feed_joystick("", false, PackedFloat32Array(), 0)
+		return
+	var axes := PackedFloat32Array()
+	for a in JOY_AXIS_MAX:
+		axes.append(Input.get_joy_axis(pick, a))
+	var buttons := 0
+	for b in 32:
+		if Input.is_joy_button_pressed(pick, b):
+			buttons |= 1 << b
+	drone.feed_joystick(Input.get_joy_name(pick), Input.is_joy_known(pick), axes, buttons)
+
+
+## The gamepads and radios to choose among: as the OS lists them, or where
+## they are not read from it, as the engine does.
+static func stick_devices(drone: Object) -> PackedStringArray:
+	if drone.has_direct_input():
+		return drone.list_stick_devices()
+	var names := PackedStringArray()
+	for id in Input.get_connected_joypads():
+		names.append(Input.get_joy_name(id))
+	return names
+
+
 ## The names of the setups kept, in order.
 static func setups() -> PackedStringArray:
 	var names := PackedStringArray()

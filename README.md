@@ -1686,6 +1686,30 @@ that is not installed as such and does not offer it; a folder `firmware/`
 beside the executable, holding what `third_party/build/` holds here, would
 bring them back.
 
+    scripts/build-release.sh --windows
+
+writes `dist/POLOT-windows/` and `dist/POLOT-windows.zip`, the same game for
+64-bit Windows 10 and 11, built here on Linux. The library is cross-compiled
+by a Rust toolchain of its own that rustup fetches (1.97.1 with Windows'
+standard library, so the one in use is left alone; on NixOS it is
+installed again if the rustup it came with has since been collected), with
+zig as the MinGW linker. Terrain3D's Windows library is built by
+`scripts/build-terrain3d.sh --windows`, with MinGW's GCC. The export uses
+Godot's own Windows template. Both libraries need only what Windows itself
+has. On Windows only the built-in flight controller flies (the firmwares
+are Linux programs), gamepads and radios are read through Godot rather
+than straight from the system (see "Stick input"), and the sim loop runs
+without real-time priority. It has been run under Wine (Vulkan on the
+RTX 5090, Citadel v2 by day and by night at 150 to 165 fps at 1920x1080,
+Terrain3D drawn), not yet on Windows itself, and the program is not
+signed, so Windows warns before running it the first time.
+
+`-- --shot=FILE [--shot-after=SECONDS]` on any build saves what the screen
+shows after that long (10 s by default) and quits: a build handed out
+cannot run scripts given on the command line (Godot's templates refuse
+them), so this is how a build is seen to work, e.g. under Wine:
+`wine POLOT.exe -- --map=res://maps/citadel_v2.tscn --shot=Z:/tmp/c.png --shot-after=40`.
+
 ### Terrain3D
 
 [Terrain3D](https://github.com/TokisanGames/Terrain3D) (MIT) is a terrain
@@ -1697,7 +1721,10 @@ to 4.8) and builds it, debug and release, into `godot/addons/terrain_3d/`:
     scripts/build-terrain3d.sh
 
 It needs git and Nix (for scons and zig) and takes about 6 minutes the first
-time, seconds after that. `run.sh` runs it once by itself when the plugin
+time, seconds after that. With `--windows` it builds the release library
+for Windows instead, beside these (MinGW's GCC, about 2 minutes: built by
+zig the library loads on Windows but godot-cpp's engine classes go
+unregistered in it, and no terrain is drawn). `run.sh` runs it once by itself when the plugin
 is missing and Nix is there, and `scripts/build-release.sh` puts the plugin
 in the build handed out, with its licence under `credits/`. zig compiles it
 against glibc 2.31, as `cargo zigbuild` does our library, so the same build
@@ -1740,8 +1767,17 @@ yourself to the `input` group and log in again:
 sudo usermod -aG input $USER
 ```
 
-On NixOS, add `"input"` to your user's `extraGroups` instead. On other systems
-only the keyboard works for now.
+On NixOS, add `"input"` to your user's `extraGroups` instead.
+
+Elsewhere (Windows) the game passes on Godot's own joystick input every
+frame (`Settings.feed_joypads`, `Drone.feed_joystick`,
+`crates/runtime/src/host_input.rs`), mapped the same way: a joystick Godot
+does not know as a gamepad, or one named like a radio, is taken as a radio
+with its channels as AETR and arming on channel 5; a gamepad flies mode 2
+with A to arm and B to reset; and a mapping of the pilot's own works as on
+Linux. The radio's receiver over a flight controller's USB port is Linux
+only. The sticks reach the sim once a frame rather than as each report
+arrives.
 
 ### The radio without its cable
 

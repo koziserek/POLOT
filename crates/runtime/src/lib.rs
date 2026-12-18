@@ -10,6 +10,7 @@ mod ardupilot_gps;
 pub mod betaflight;
 pub mod betaflight_inprocess;
 pub mod frames;
+pub mod host_input;
 pub mod input;
 pub mod mavlink;
 pub mod px4;
@@ -48,17 +49,20 @@ use std::time::{Duration, Instant};
 static READERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 static READERS_STOP: AtomicBool = AtomicBool::new(false);
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn keep_reader(thread: JoinHandle<()>) {
     let mut readers = READERS.lock().unwrap();
     readers.retain(|t| !t.is_finished());
     readers.push(thread);
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn readers_stopping() -> bool {
     READERS_STOP.load(Ordering::Relaxed)
 }
 
 /// A reader's wait between looks for a device, cut short when told to stop.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn reader_nap(length: Duration) {
     let until = Instant::now() + length;
     while !readers_stopping() && Instant::now() < until {

@@ -287,7 +287,7 @@ impl InputHub {
         (s.raw_axes[..s.raw_axis_count].to_vec(), s.raw_buttons)
     }
 
-    pub(crate) fn set_raw(&self, axes: impl Iterator<Item = f32>, buttons: u32) {
+    pub fn set_raw(&self, axes: impl Iterator<Item = f32>, buttons: u32) {
         let mut s = self.state.lock().unwrap();
         let mut count = 0;
         for (slot, value) in s.raw_axes.iter_mut().zip(axes) {
@@ -303,7 +303,7 @@ impl InputHub {
         self.state.lock().unwrap().device.clone()
     }
 
-    pub(crate) fn set_device(&self, device: Option<String>) {
+    pub fn set_device(&self, device: Option<String>) {
         self.update(|s| {
             if device.is_none() {
                 // Lost the link: failsafe.
