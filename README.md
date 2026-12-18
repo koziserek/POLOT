@@ -897,43 +897,89 @@ v2 has woodwork of its own that the generated citadels do not
   before a window, a loop, a door or the stair), 156 in all, and a rug.
 - The hanging gardens (the planted ledges on the saddle's faces) get the
   ladders and hoists the design brief says they are reached by. For each
-  of the eight stretches of ledges: a ladder fixed to the ledges' lips from
-  the street (where its foot has room) to the top ledge, and from there
-  one leaning on the face up to the saddle's top; at the other end, two
-  guide posts fixed to the lips up to over the saddle's edge, a cage
-  hanging between them level with a ledge, its rope going up to a crane on
-  the edge: a mast and a jib worked by a treadwheel under a roof where the
-  top has room for one (twice), by a windlass where it has less (four
-  times), and where not even the mast fits, a pulley on a beam across the
-  posts' heads. On the ledges water butts, crates and sacks, and on the
-  sunny side bean poles.
+  of the eight stretches of ledges, a way up at one end: a flight of
+  ladders from the street to the first ledge (9 m up) and from each ledge
+  to the next (8 m), its rails a hand's height over the kerb at the top,
+  outside the ledges' lips, every other flight 1.7 m along the face from
+  the one below, so that the way zig-zags up in two columns (94 flights,
+  none over 10.5 m). On the sunny side, where the ledges are open, each
+  flight is fixed by iron brackets to the lip of the ledge it leaves and
+  of the one it reaches, and is stepped onto over the kerb; from the top
+  ledge ladders against the face go on up to the saddle's top (two, with a
+  landing on brackets between them, where that is more than 10 m). On the
+  shaded side, where a glasshouse stands on every ledge, each flight
+  stands on a landing of boards out from the lip (on two bearers and
+  struts, a rail along its outer edge, open where the ladder below is
+  stepped off), and a plank door in the glass behind each landing leads in
+  (46 landings). At the other end of the stretch, two guide posts fixed to
+  the lips up to over the saddle's edge, a cage hanging between them level
+  with a ledge, its rope going up to a crane on the edge: a mast and a jib
+  worked by a treadwheel under a roof where the top has room for one
+  (twice), by a windlass where it has less (four times), and where not
+  even the mast fits, a pulley on a beam across the posts' heads. On the
+  ledges water butts, crates and sacks, and on the sunny side bean poles.
 
 What a drone would hit is solid as plain boxes: stalls, carts, posts,
 signposts, notice boards, beds, the balconies' floors, rails and roofs,
-ladders, hoist posts, cages and cranes; the small things on them are not.
-The kit pieces are drawn by distance with v2's own props (`kit_lod.gd`,
-baked into the same far squares), the rest as stretched boxes and
-cylinders (`citadel_soup.gd`), faded out with distance as the other
-clutter is. The places are worked out from v2 as it stands: what is solid
-(as the drone feels it: is there room here, how far down is the ground,
-is it open to the sky), the small things standing about (props, clutter,
-garden beds, a step before every door) and the stored tracks (nothing
-within 9 m of a gate or 3 m of the straight way from one gate to the
-next). After changing v2, build it again (this replaces the scene, and any
-change made to it in the editor), then check the courses (above); the
-occluders need not be made again (they stand for stone that is still
-there, and the woodwork would hide little):
+ladders, landings, hoist posts, cages and cranes; the small things on them
+are not. The kit pieces are drawn by distance with v2's own props
+(`kit_lod.gd`, baked into the same far squares), the rest as stretched
+boxes and cylinders (`citadel_soup.gd`), faded out with distance as the
+other clutter is.
+
+Those boxes and cylinders have surfaces of the kits' own
+(`maps/shaders/woodwork.gdshader`): weathered timber for beams, posts,
+rails, rungs, handles and single planks; the village kit's grey planks for
+floors (landings, cages, a cart's bed), its rough nailed boards for
+backboards, notice boards, doors and wheels, its reddish boards for
+chests, flower boxes and painted shields; wooden shingles drawn from the
+timber, course by course, on the roofs of the balconies, notice boards and
+treadwheels; rusty iron for brackets, hoops and hinges, bright steel for
+blades and helmets, rings of mail on the mail shirts; the kit sack's cloth
+for awnings (striped), sacks, mattress ticking and pillows, the gothic
+kit's bedding for blankets and a rug's border, its banner's woven lozenges
+for a rug's field; thatch for rope and baskets, its speckled butts for
+grain, plaster for the bills, the gothic kit's clay for pots, its
+headstone's stone for the grindstone, the village kit's leather for
+potatoes' skins and sword grips; and for the bean vines and the plants in
+boxes and pots, leaves strewn from the vegetation's own picture
+(`maps/vegetation/leaves.png`). Each is laid over a face in metres, the
+grain along its longer side (along a beam, a plank, a rail), from a place
+picked by where the thing stands, so that no two look alike; a thing's
+colour is still its own (the picture's average colour is divided out). All
+sixteen are two texture arrays (colour with roughness, and relief; 1024 px
+a layer; 39 MB, some 45 MB on the graphics card) in
+`maps/citadel_v2/fab/woodwork/`, made by the tool below from the kits'
+textures that v2's bake copied into `maps/citadel_v2/fab/textures/`: like
+them, not in the repository, and going out with v2 in a release build.
+They are drawn by the one material, so the woodwork has no more draw calls
+for them.
+
+The places are worked out from v2 as it stands: what is solid (as the
+drone feels it: is there room here, how far down is the ground, is it open
+to the sky), the small things standing about (props, clutter, garden beds,
+a step before every door) and the stored tracks (nothing within 9 m of a
+gate or 3 m of the straight way from one gate to the next). After changing
+v2, build it again (this replaces the scene, and any change made to it in
+the editor), then check the courses (above); the occluders need not be
+made again (they stand for stone that is still there, and the woodwork
+would hide little):
 
 ```sh
 godot --headless --path godot -s tools/build_citadel_v2_woodwork.gd   # -- --dry-run to only count, --list to say where
+godot --path godot -s tools/build_citadel_v2_woodwork.gd -- --textures   # the surfaces made again (with a window)
 ```
 
-The kits' two signposts were not among the pieces the bake copied: the
-tool copies them into `maps/citadel_v2/fab/` the first time, which then
-has to be run with a window (their textures are read back from the
-graphics card, as the bake reads them). Back the folder up again after
-that: without them the woodwork's scene does not load (v2 opens without
-it). `POLOT_NO_WOODWORK=1` leaves the woodwork out, drawn and solid, to
+The kits' two signposts were not among the pieces the bake copied, and
+the surfaces are made from what it copied: the tool copies the signposts
+into `maps/citadel_v2/fab/` and makes the surfaces there the first time
+(and the surfaces again with `--textures`), and that run has to be with a
+window, without `--headless` (the signposts' textures are read back from
+the graphics card, as the bake reads them, and a texture array is saved
+as the graphics card holds it). Baking v2 again empties the folder, and
+the tool then has to be run so again. Back the folder up after that:
+without them the woodwork's scene does not load (v2 opens without it).
+`POLOT_NO_WOODWORK=1` leaves the woodwork out, drawn and solid, to
 compare.
 
 ### Citadel v2 by night
@@ -2529,7 +2575,7 @@ godot --headless --path godot -s tests/flight_director_test.gd  # the flight dir
 godot --headless --path godot -s tests/racing_lines_test.gd     # the shipped racing lines are from this planner
 godot --headless --path godot -s tests/osd_test.gd             # the flight displays: still parts drawn once, cost a frame
 godot --headless --path godot -s tools/check_citadel_v2_courses.gd   # Citadel v2's stored gates are clear of the city
-godot --headless --path godot -s tests/woodwork_test.gd        # Citadel v2's woodwork: saved whole, solid where it should be
+godot --headless --path godot -s tests/woodwork_test.gd        # Citadel v2's woodwork: saved whole, every thing with a surface, solid where it should be
 ```
 
 ## Licence

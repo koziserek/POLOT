@@ -7,7 +7,7 @@ extends SceneTree
 ## time). Running it again replaces that scene, and with it any change made
 ## to it in the editor.
 ##
-##   godot --path godot -s tools/build_citadel_v2_woodwork.gd [-- --dry-run] [--list]
+##   godot --path godot -s tools/build_citadel_v2_woodwork.gd [-- --dry-run] [--list] [--textures]
 ##
 ## The two kits' signposts are not among the pieces the bake copied into
 ## `maps/citadel_v2/fab/`: the first run copies them there from
@@ -16,10 +16,21 @@ extends SceneTree
 ## so it needs a renderer (not --headless). Once they are there it runs
 ## --headless too. `--dry-run` builds it all and says what it made, writing
 ## nothing; `--list` says where each thing stands.
+##
+## The surfaces of the drawn things (wood, iron, cloth...: the woodwork's
+## SURFACES) are two texture arrays in `maps/citadel_v2/fab/woodwork/`,
+## made here from the kits' textures the bake copied into
+## `maps/citadel_v2/fab/textures/` (and the vegetation's leaves), and so
+## kept with them, out of the repository. They are made when they are not
+## there (the bake empties the folder), or again with `--textures`; that
+## too needs a renderer (an array is saved as the graphics card holds it).
 
 const SCENE := "res://maps/citadel_v2.tscn"
 const OUT := "res://maps/citadel_v2/areas/Woodwork.scn"
 const FAB_DIR := "res://maps/citadel_v2/fab/"
+const Woodwork := preload("res://maps/citadel_v2_woodwork.gd")
+## Side of each layer of the surfaces, px.
+const SURFACE_SIZE := 1024
 ## Pieces of the bought kits used here that v2's bake did not copy: the
 ## name the woodwork knows them by -> where they are in the kits.
 const NEW_PIECES := {
@@ -52,6 +63,24 @@ func _run() -> void:
 		old.free()
 	var drone: Object = ClassDB.instantiate("Drone")
 	_add_colliders(drone, map)
+	if not dry and (not _surfaces_there() or "--textures" in OS.get_cmdline_user_args()):
+		# A texture array is saved as the graphics card holds it: --headless
+		# has none, and would save it empty.
+		if DisplayServer.get_name() == "headless":
+			push_error("woodwork: the surfaces (%s) are to be made: run this with a window, not --headless" % Woodwork.SURFACE_DIR)
+			drone.free()
+			map.free()
+			quit(1)
+			return
+		var t1 := Time.get_ticks_msec()
+		var made := _make_surfaces()
+		if made != OK:
+			push_error("woodwork: the surfaces were not made (%s)" % error_string(made))
+			drone.free()
+			map.free()
+			quit(1)
+			return
+		print("woodwork: surfaces made in %.1f s" % [(Time.get_ticks_msec() - t1) / 1000.0])
 	var pieces := {}
 	for key: String in NEW_PIECES:
 		var mesh := _fab_piece(NEW_PIECES[key], dry)
@@ -187,6 +216,170 @@ func _relocate(res: Resource) -> Array:
 					res.take_over_path(to)
 	_copied[res] = [out, tainted]
 	return _copied[res]
+
+
+func _surfaces_there() -> bool:
+	return ResourceLoader.exists(Woodwork.SURFACE_DIR + "albedo.res") and ResourceLoader.exists(Woodwork.SURFACE_DIR + "normal.res")
+
+
+## The woodwork's SURFACES as two Texture2DArrays in SURFACE_DIR, a layer
+## each: "albedo.res" (colour, sRGB, and roughness in alpha; BC7) and
+## "normal.res" (relief, X and Y; BC5), SURFACE_SIZE px a side, mipmapped.
+## Each layer is the part of its pictures the table gives, mirrored into a
+## tile when that is not all of it (a part of a sack's picture, say).
+func _make_surfaces() -> int:
+	var albedos: Array[Image] = []
+	var normals: Array[Image] = []
+	for surface: Array in Woodwork.SURFACES:
+		var made := _leaves() if surface[0] == Woodwork.LEAVES_PICTURE else _surface(surface)
+		if made.is_empty():
+			return FAILED
+		albedos.append(made[0])
+		normals.append(made[1])
+		print("woodwork: surface %d of %d (%s)" % [albedos.size(), Woodwork.SURFACES.size(), String(surface[0]).get_file()])
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(Woodwork.SURFACE_DIR))
+	for pair: Array in [["albedo.res", albedos], ["normal.res", normals]]:
+		var path: String = Woodwork.SURFACE_DIR + pair[0]
+		var array := Texture2DArray.new()
+		var err := array.create_from_images(pair[1])
+		if err == OK:
+			err = ResourceSaver.save(array, path, ResourceSaver.FLAG_COMPRESS)
+		# Read back as saved: every layer there, with its pictures?
+		if err == OK:
+			var back := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as Texture2DArray
+			if back == null or back.get_layers() != albedos.size() or FileAccess.get_file_as_bytes(path).size() < albedos.size() * 100000:
+				err = ERR_FILE_CORRUPT
+		if err != OK:
+			push_error("woodwork: %s not made (%s)" % [pair[0], error_string(err)])
+			return err
+		print("woodwork: %s: %d layers, %.1f MB" % [path, array.get_layers(), FileAccess.get_file_as_bytes(path).size() / 1048576.0])
+	return OK
+
+
+## One fab texture's picture, uncompressed (RGBA8), or null.
+func _picture(name: String) -> Image:
+	var texture := load(FAB_DIR + "textures/" + name + ".res") as Texture2D
+	if texture == null:
+		push_error("woodwork: no %s in %stextures/ (bake v2 again?)" % [name, FAB_DIR])
+		return null
+	var image := texture.get_image()
+	if image == null or image.is_empty():
+		push_error("woodwork: no picture for %s" % name)
+		return null
+	image = image.duplicate() as Image
+	if image.is_compressed():
+		image.decompress()
+	image.clear_mipmaps()
+	image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+## The part `part` (UV) of `image` as a tile SURFACE_SIZE a side: the part
+## mirrored into four when it is not all of the picture, so that it repeats
+## without seams.
+func _tile(image: Image, part: Rect2) -> Image:
+	var size := Vector2(image.get_size())
+	var region := Rect2i(Vector2i((part.position * size).round()), Vector2i((part.size * size).round()))
+	var tile := image
+	if region.size != image.get_size():
+		var piece := image.get_region(region)
+		tile = Image.create_empty(region.size.x * 2, region.size.y * 2, false, image.get_format())
+		for k in 4:
+			var copy := piece.duplicate() as Image
+			if k & 1:
+				copy.flip_x()
+			if k & 2:
+				copy.flip_y()
+			tile.blit_rect(copy, Rect2i(Vector2i.ZERO, region.size), Vector2i(region.size.x * (k & 1), region.size.y * (k >> 1)))
+	tile.resize(SURFACE_SIZE, SURFACE_SIZE, Image.INTERPOLATE_CUBIC)
+	return tile
+
+
+## [colour with roughness in alpha, relief] for a row of SURFACES made of
+## fab textures; [] if one is missing.
+func _surface(surface: Array) -> Array:
+	var colour := _picture(surface[0])
+	var relief := _picture(surface[1])
+	var rough := _picture(surface[2])
+	if colour == null or relief == null or rough == null:
+		return []
+	colour = _tile(colour, surface[3])
+	relief = _tile(relief, surface[3])
+	rough = _tile(rough, surface[3])
+	# Roughness as the kits' materials read it: the green channel (glTF's).
+	var c := colour.get_data()
+	var r := rough.get_data()
+	for i in range(3, c.size(), 4):
+		c[i] = r[i - 2]
+	colour.set_data(SURFACE_SIZE, SURFACE_SIZE, false, Image.FORMAT_RGBA8, c)
+	return [_albedo_layer(colour), _normal_layer(relief)]
+
+
+func _albedo_layer(image: Image) -> Image:
+	image.generate_mipmaps()
+	image.compress(Image.COMPRESS_BPTC, Image.COMPRESS_SOURCE_SRGB)
+	return image
+
+
+func _normal_layer(image: Image) -> Image:
+	image.convert(Image.FORMAT_RG8)
+	image.generate_mipmaps()
+	image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL)
+	return image
+
+
+## Leaves, for the bean vines and the plants in boxes and pots: sprays of
+## leaves from the vegetation's own picture (maps/vegetation/leaves.png,
+## drawn by make_textures.gd) strewn thickly over a dark green, wrapping
+## round the tile's edges; the relief from how they lie one over another.
+func _leaves() -> Array:
+	var sheet := Image.load_from_file(ProjectSettings.globalize_path(Woodwork.LEAVES_PICTURE))
+	if sheet == null or sheet.is_empty():
+		push_error("woodwork: no %s" % Woodwork.LEAVES_PICTURE)
+		return []
+	sheet.convert(Image.FORMAT_RGBA8)
+	var cell := sheet.get_width() / 4
+	var sprays: Array[Image] = []
+	for at: Vector2i in Woodwork.LEAVES_TILES:
+		sprays.append(sheet.get_region(Rect2i(at * cell, Vector2i(cell, cell))))
+	var n := SURFACE_SIZE
+	var colour := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	colour.fill(Color(0.11, 0.17, 0.07))
+	var height := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	height.fill(Color(0.0, 0.0, 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var stamps := 140
+	for k in stamps:
+		var spray := sprays[rng.randi() % sprays.size()].duplicate() as Image
+		var s := rng.randi_range(n / 5, n / 3)
+		spray.resize(s, s, Image.INTERPOLATE_BILINEAR)
+		if rng.randf() < 0.5:
+			spray.flip_x()
+		if rng.randf() < 0.5:
+			spray.flip_y()
+		if rng.randf() < 0.5:
+			spray.rotate_90(CLOCKWISE)
+		# Its shape in grey for the relief: the later, the higher.
+		var lift := spray.duplicate() as Image
+		var d := lift.get_data()
+		var level := int(80.0 + 175.0 * k / stamps)
+		for i in range(0, d.size(), 4):
+			d[i] = level
+			d[i + 1] = level
+			d[i + 2] = level
+		lift.set_data(s, s, false, Image.FORMAT_RGBA8, d)
+		var at := Vector2i(rng.randi_range(0, n - 1), rng.randi_range(0, n - 1))
+		for dy: int in [0, -n]:
+			for dx: int in [0, -n]:
+				colour.blend_rect(spray, Rect2i(0, 0, s, s), at + Vector2i(dx, dy))
+				height.blend_rect(lift, Rect2i(0, 0, s, s), at + Vector2i(dx, dy))
+	var c := colour.get_data()
+	for i in range(3, c.size(), 4):
+		c[i] = 190
+	colour.set_data(n, n, false, Image.FORMAT_RGBA8, c)
+	height.bump_map_to_normal_map(6.0)
+	return [_albedo_layer(colour), _normal_layer(height)]
 
 
 ## Everything under `node` owned by it, its groups kept with the scene;
