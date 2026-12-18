@@ -53,6 +53,8 @@ const MOUNTAIN_CENTRE_X := -2300.0
 const MOUNTAIN_RADIUS := 1750.0
 const MOUNTAIN_HEIGHT := 2300.0
 
+const WaterfallSpray := preload("res://maps/waterfall_spray.gd")
+
 var map: Node3D
 var land: RefCounted
 var root: Node3D
@@ -354,6 +356,7 @@ func _build_waterfall() -> void:
 	path.append(Vector3(FACE_X + 0.6, _canal_level(CANAL_HEAD_X) + 0.05, 0.0))
 	widths.append(13.0)
 	_fall(path, widths, Vector3(0.0, 0.0, 1.0), 1.6)
+	root.add_child(WaterfallSpray.make(Vector3(FACE_X + 1.5, _canal_level(CANAL_HEAD_X), 0.0), map.get("_noise_tex")))
 
 
 ## The header tank for tiers 6 and 7, on the mountain north of the stream,

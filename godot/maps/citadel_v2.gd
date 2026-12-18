@@ -52,6 +52,12 @@ func _ready() -> void:
 	# The outer wall in the kit's ashlar, dark (rampart_stone.gd); before
 	# kit_lod.gd gives the kit houses' materials faded copies.
 	preload("res://maps/rampart_stone.gd").apply(get_node_or_null("Dressing"))
+	# Spray at the waterfall's foot (not in the stored scene).
+	var falls := get_node_or_null("Waterworks/Falling_water") as MeshInstance3D
+	if falls and falls.mesh and falls.material_override is ShaderMaterial:
+		var spray := preload("res://maps/waterfall_spray.gd")
+		var noise: Texture2D = (falls.material_override as ShaderMaterial).get_shader_parameter("noise_tex")
+		falls.get_parent().add_child(spray.make(falls.transform * spray.foot_of(falls.mesh, preload("res://maps/citadel_water.gd").FACE_X), noise))
 	# The bought kits' pieces drawn by distance (cross-faded, baked per
 	# square of ground as the map loads): kit_lod.gd.
 	preload("res://maps/kit_lod.gd").apply(get_node_or_null("Dressing"))
