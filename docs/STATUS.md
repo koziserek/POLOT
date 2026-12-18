@@ -515,6 +515,16 @@ wants tangents its mesh has not got. Harmless; not silenced.
   merged in parallel by MeshMerge.merge_many); a loading screen
   (loading.gd) whose bar moves only while the map is read, as the main
   thread does the rest.
+- After 0.5.2, from Fable's list: the plane levels itself in the built-in
+  controller's angle and horizon modes (45 degrees of bank, 25 of pitch at
+  full stick; a core test flies it off the catapult and back level from a
+  30 degree bank); the hill shader's optional `weathering` of the keel and
+  cliffs seen from afar (left off: pictures at 0, 1 and 2 for the user);
+  the night's lantern light volumes looked at frame by frame in flight under
+  FSR 2 at 77 % (`tools/flyin.gd --step=0.33 --settle=1`): steady. Not yet:
+  a throttle-hold switch for the helicopter on ArduPilot (the motor
+  interlock off while armed, for autorotation: a control, a key and a
+  radio channel, the bridge, and a run of the autopilot tests).
 - The waterfall (0.5.1): fine streaks along the fall, ragged thin edges,
   relief that catches the light (shaders/cascade.gdshader), and spray at
   its foot (waterfall_spray.gd), day and night. Looked at in pictures.
