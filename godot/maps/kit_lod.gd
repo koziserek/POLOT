@@ -505,6 +505,13 @@ static func _build_all(jobs: Array) -> void:
 		var n: int = (job["order"] as Array).size()
 		job["merged"] = merged.slice(at, at + n)
 		at += n
+	# The meshes on the worker threads; not with the headless renderer
+	# (tools run so), whose storage is not safe to fill from many threads
+	# at once (it crashed the racing-line planner): there one by one.
+	if DisplayServer.get_name() == "headless":
+		for job: Dictionary in jobs:
+			_build(job)
+		return
 	var task := WorkerThreadPool.add_group_task(func(i: int) -> void: _build(jobs[i]), jobs.size())
 	WorkerThreadPool.wait_for_group_task_completion(task)
 
