@@ -898,6 +898,10 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
   further than the volumetric fog reaches, an ellipsoid round the city that
   adds the glow of each view ray's stretch through it
   (`maps/shaders/night_city_dome.gdshader`).
+- A moonlit haze over the land: some 800 m to see across, and nothing is
+  drawn beyond 1,280 m (the night's `view_distance`). The night sky has the
+  same haze from the horizon to about 30 degrees up, so far ground and sky
+  meet in it with no line; above that the stars are clear.
 - Water is near black, to show what it reflects, with a faint moonlit
   sheen so that it reads as water from above.
 

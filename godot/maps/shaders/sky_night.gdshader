@@ -20,9 +20,9 @@ uniform float stars = 0.8;
 uniform float cloud_cover = 0.72;
 /// The haze low down: the same air as the fog over the land
 /// (citadel_v2_night.gd sets its colour as the fog's), thick at the
-/// horizon and thinning fast upwards, so that far ground and sky meet in it.
+/// horizon well up into the sky, so that far ground and sky meet in it.
 uniform vec3 haze_col : source_color = vec3(0.06, 0.08, 0.13);
-uniform float haze_thick = 0.035;
+uniform float haze_top = 0.5;
 
 float hash13(vec3 p) {
 	p = fract(p * 0.1031);
@@ -104,9 +104,10 @@ void sky() {
 	} else {
 		col = mix(col, ground, smoothstep(0.0, -0.08, h));
 	}
-	// The haze: about all of it at the horizon, a quarter 6 degrees up,
-	// almost none overhead; below the horizon, all haze.
-	float haze = 1.0 - exp(-haze_thick / (max(h, 0.0) + 0.012));
+	// The haze: all of it from the horizon to `haze_top` (the sine of the
+	// height, 0.5 = 30 degrees), fading out above to the clear sky
+	// overhead; below the horizon, all haze.
+	float haze = 1.0 - smoothstep(haze_top * 0.35, haze_top * 1.25, max(h, 0.0));
 	// Brighter on the moon's side, where the air scatters its light forward.
 	col = mix(col, haze_col * (1.0 + 1.5 * pow(toward, 3.0)), haze);
 

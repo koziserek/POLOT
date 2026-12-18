@@ -41,9 +41,12 @@ const MOON_SHADOW := Vector2(2.0, 400.0)
 const MIST_TOP := 22.0
 ## The moonlit sky's sheen on the water (water.gdshader `sky_sheen`).
 const WATER_SHEEN := Color(0.10, 0.13, 0.19)
+## How far one sees across the land by night (m): the haze has all but
+## hidden what is this far. Nothing is drawn beyond `VISIBILITY * 1.6`.
+const VISIBILITY := 800.0
 ## The haze low over the land and in the sky at the horizon, at the middle
 ## darkness level (shaders/sky_night.gdshader `haze_col`, the fog's colour).
-const HAZE := Color(0.15, 0.20, 0.31)
+const HAZE := Color(0.11, 0.15, 0.23)
 ## The colour black is lifted to on screen (`_night_environment`).
 const SHADE_FLOOR := Color(0.03, 0.036, 0.052)
 
@@ -92,6 +95,8 @@ func _ready() -> void:
 		print("night: %d lantern batches lit" % lanterns.size())
 	KitLod.night_glass = true
 	super()
+	# Hidden in the haze beyond: not drawn (v2 sets 60 km).
+	set_meta("view_distance", VISIBILITY * 1.6)
 	KitLod.night_glass = false
 	_reach_lanterns(lanterns)
 	_moon_shadow()
@@ -171,7 +176,8 @@ func _night_environment() -> void:
 	mat.set_shader_parameter("haze_col", haze)
 	env.fog_light_color = haze
 	env.fog_sun_scatter = 0.25
-	env.fog_density = 3e-4
+	# Some 800 m to see across, by night in the haze (95 % at VISIBILITY).
+	env.fog_density = 3.0 / VISIBILITY
 	# Far ground goes to the haze's own colour (not the sky's behind it),
 	# the colour the sky has at the horizon.
 	env.fog_aerial_perspective = 0.0
