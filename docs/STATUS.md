@@ -481,17 +481,28 @@ wants tangents its mesh has not got. Harmless; not silenced.
 - Citadel v2 by night (after 0.5.0, `maps/citadel_v2_night.tscn`):
   moon, night sky, lit windows by household, lanterns lit with a pool of
   64 real lights, glowing points for the city from afar, volumetric fog and
-  mist. Looked at in pictures from fixed views (gate, walls, keel, a
-  street, 2.5 km out, a marsh), not flown through in the game. Bench at
-  3840x2160, day and night the same night: streets 137.2 / 139.8 fps,
-  walls 148.5 / 155.3 (the moon's shadow in two ranges to 400 m, which in
-  pictures is hard to tell from the sun's four to 1300 m by night). The
-  worst frame's script time is 5 to 6 ms on the night map against 1 to 3
-  by day, the same with its lights off: not found yet. From the fields
+  mist; after an art review (Fable), moonlight with more shape, a lighter
+  horizon, the city's warm glow from afar, a light volume at every lantern
+  beyond the real lights, greyer colours. Looked at in pictures from fixed
+  views and along the citadel film's shots, not flown through in the
+  game. Bench at 3840x2160: streets 133 to 136 fps, walls 149 to 150,
+  keel360 186 (day about 133, 145, 190). The worst frame's script time is
+  5 to 6 ms on the night map against 1 to 3 by day, the same with its
+  lights off: not found yet (the lights' hand-out itself is 0.7 ms at
+  worst, timed); one frame, the 1 % lows are as by day. From the fields
   the tier walls hide nearly every house, so the city's lights show mostly
   from above. The decisions left to be made from pictures (moon direction,
   darkness, moon shadow) have their comparisons; the defaults are a
   south-east moon at 33 degrees, the brightest level, two ranges to 400 m.
+- Simpler forms for the far house squares (after 0.5.0, Fable P3,
+  `POLOT_FAR_LODS=1`): Godot's simplifier over the 691 baked squares on the
+  worker threads, 4.8 s at load. Off: keel360 190.6 -> 196.1 fps, walls
+  +1.5 %, streets even; looked the same in pictures. Also measured and left
+  as they are, for the user to compare (pictures in the scratch A/B
+  folder): the shadow filter at 2 and the mesh LOD threshold at 2 px
+  (streets +4 to +10 %, the filter's shadow edge a little grainy close up);
+  render scale 0.5 / 0.77 / 1.0 on the streets: 164 / 149 / 134 fps;
+  SSIL: no difference to be seen.
 - The bought trees' shadows (after 0.5.0): the whole trees had gone on
   casting their full shadows out to their hand-over (360 to 480 m) on top
   of their cards' from 200 m: the shadow-only copy the README describes had
