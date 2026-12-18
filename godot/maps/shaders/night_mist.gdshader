@@ -5,7 +5,7 @@ shader_type fog;
 
 uniform sampler2D noise_tex : repeat_enable, filter_linear;
 uniform float top = 22.0;
-uniform float thickest = 0.08;
+uniform float thickest = 0.12;
 uniform vec3 colour : source_color = vec3(0.92, 0.95, 1.0);
 
 void fog() {

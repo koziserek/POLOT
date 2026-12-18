@@ -52,9 +52,9 @@ var _restore: Array = []
 
 ## Per darkness level: the moon's strength, the ambient light's, exposure.
 const LEVELS := {
-	1: {"moon": 1.0, "ambient": 0.75, "exposure": 1.7},
-	2: {"moon": 0.75, "ambient": 0.55, "exposure": 1.55},
-	3: {"moon": 0.5, "ambient": 0.38, "exposure": 1.4},
+	1: {"moon": 1.5, "ambient": 0.42, "exposure": 1.45},
+	2: {"moon": 1.15, "ambient": 0.32, "exposure": 1.35},
+	3: {"moon": 0.8, "ambient": 0.22, "exposure": 1.25},
 }
 
 
@@ -87,6 +87,7 @@ func _ready() -> void:
 	KitLod.night_glass = false
 	_reach_lanterns(lanterns)
 	_moon_shadow()
+	_night_water()
 	# Real light from the nearest lanterns (night_lights.gd).
 	if props:
 		var lights := NightLights.new()
@@ -137,17 +138,19 @@ func _night_environment() -> void:
 	# Light from the sky, mostly a dark blue of its own: the drawn night sky
 	# alone would leave shade black.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.35
+	env.ambient_light_sky_contribution = 0.2
 	env.ambient_light_color = Color(0.10, 0.13, 0.22)
 	env.ambient_light_energy = level["ambient"]
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_exposure = level["exposure"]
 	# Lamps, lit windows and the moon bloom.
 	env.glow_enabled = true
-	env.glow_intensity = 0.8
-	env.glow_bloom = 0.05
-	env.glow_hdr_threshold = 1.0
-	env.fog_light_color = Color(0.05, 0.065, 0.10)
+	env.glow_intensity = 1.0
+	env.glow_bloom = 0.1
+	env.glow_hdr_threshold = 0.8
+	# The haze the colour of the sky low down, so that far hills melt into
+	# it (shaders/sky_night.gdshader `horizon`).
+	env.fog_light_color = Color(0.035, 0.05, 0.09)
 	env.fog_sun_scatter = 0.25
 	env.fog_density = 1.2e-4
 	# Far off, mist lies in the low ground (height fog).
@@ -242,6 +245,33 @@ func _moon_shadow() -> void:
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 
 
+## The water by night: near black, so that it shows what it reflects (the
+## sky, the moon's glitter) and not its daytime colour lit by the moon.
+## Copies, given to each node (v2's materials are shared with a day map).
+func _night_water() -> void:
+	var made := {}
+	for node in find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var m := mi.get_surface_override_material(s)
+			if m == null:
+				m = mi.material_override if mi.material_override else mi.mesh.surface_get_material(s)
+			var sm := m as ShaderMaterial
+			if sm == null or sm.shader == null or sm.shader.resource_path.get_file() != "water.gdshader":
+				continue
+			if not made.has(sm):
+				var night := sm.duplicate() as ShaderMaterial
+				night.set_shader_parameter("shallow", Color(0.012, 0.022, 0.03))
+				night.set_shader_parameter("deep", Color(0.004, 0.008, 0.012))
+				made[sm] = night
+			if mi.material_override == sm:
+				mi.material_override = made[sm]
+			else:
+				mi.set_surface_override_material(s, made[sm])
+
+
 ## Mist in the low ground: a fog volume over the land round the city whose
 ## density falls off with height over the plain (shaders/night_mist.gdshader).
 func _mist() -> void:
@@ -256,6 +286,34 @@ func _mist() -> void:
 	mat.set_shader_parameter("top", MIST_TOP)
 	volume.material = mat
 	add_child(volume)
+	# The warm haze over the city: the light of its windows and lanterns
+	# in the air above the tiers (shaders/night_city_glow.gdshader).
+	var glow := FogVolume.new()
+	glow.name = "City_glow"
+	glow.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+	glow.size = Vector3(1150.0, 300.0, 1150.0)
+	glow.position = Vector3(0.0, 120.0, 0.0)
+	var glow_mat := ShaderMaterial.new()
+	glow_mat.shader = preload("res://maps/shaders/night_city_glow.gdshader")
+	glow.material = glow_mat
+	add_child(glow)
+	# The same glow seen from further than the volumetric fog reaches
+	# (shaders/night_city_dome.gdshader).
+	var dome := MeshInstance3D.new()
+	dome.name = "City_glow_far"
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	sphere.radial_segments = 32
+	sphere.rings = 16
+	var dome_mat := ShaderMaterial.new()
+	dome_mat.shader = preload("res://maps/shaders/night_city_dome.gdshader")
+	sphere.material = dome_mat
+	dome.mesh = sphere
+	dome.position = Vector3(0.0, 110.0, 0.0)
+	dome.scale = Vector3(560.0, 170.0, 560.0)
+	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(dome)
 
 
 ## The house lamps are lit all night.

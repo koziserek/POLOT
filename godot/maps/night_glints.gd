@@ -9,11 +9,11 @@ extends MultiMeshInstance3D
 
 const SHADER := preload("res://maps/shaders/night_glint.gdshader")
 const NightWindows := preload("res://maps/night_windows.gd")
-const NEAR := 220.0
-const PIXELS := 2.0
+const NEAR := 150.0
+const PIXELS := 2.5
 ## Size (m) and brightness of a lantern's point, and of a window's.
-const LANTERN := Vector2(0.45, 10.0)
-const WINDOW := Vector2(0.9, 5.0)
+const LANTERN := Vector2(0.45, 14.0)
+const WINDOW := Vector2(0.9, 8.0)
 const LANTERN_COLOUR := Color(1.0, 0.62, 0.30)
 
 var _points := PackedFloat32Array()

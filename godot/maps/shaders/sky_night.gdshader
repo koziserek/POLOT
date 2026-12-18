@@ -6,8 +6,8 @@ shader_type sky;
 // only computed once, as with the day sky (sky.gdshader).
 
 uniform sampler2D cloud_noise : repeat_enable, filter_linear_mipmap;
-uniform vec3 zenith : source_color = vec3(0.006, 0.010, 0.026);
-uniform vec3 horizon : source_color = vec3(0.030, 0.040, 0.065);
+uniform vec3 zenith : source_color = vec3(0.004, 0.007, 0.018);
+uniform vec3 horizon : source_color = vec3(0.035, 0.05, 0.09);
 uniform vec3 ground : source_color = vec3(0.010, 0.011, 0.013);
 /// The moon's disc: its radius (radians; the real moon's is 0.0045, drawn
 /// larger so that it reads at the size it seems to the eye) and brightness.
@@ -16,7 +16,7 @@ uniform float moon_bright = 9.0;
 /// The halo of light round it in the air.
 uniform vec3 halo : source_color = vec3(0.10, 0.12, 0.17);
 /// How many stars show, and how bright.
-uniform float stars = 1.0;
+uniform float stars = 0.6;
 uniform float cloud_cover = 0.72;
 
 float hash13(vec3 p) {
@@ -70,7 +70,9 @@ void sky() {
 	vec3 moon = LIGHT0_ENABLED ? LIGHT0_DIRECTION : normalize(vec3(-0.7, 0.6, 0.3));
 	float toward = max(dot(dir, moon), 0.0);
 
-	vec3 col = mix(horizon, zenith, pow(clamp(h, 0.0, 1.0), 0.5));
+	// Lighter near the horizon (the air low down lit by the moon and the
+	// lights below), fading to near black overhead.
+	vec3 col = mix(horizon, zenith, smoothstep(0.0, 0.45, clamp(h, 0.0, 1.0)));
 	// The air round the moon is lit by it: a wide glow and a tighter halo.
 	col += halo * (pow(toward, 6.0) * 0.6 + pow(toward, 60.0) * 1.4 + pow(toward, 900.0) * 2.5);
 
