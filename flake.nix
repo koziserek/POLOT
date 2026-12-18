@@ -18,7 +18,7 @@
       # The flight model and its bridge to Godot.
       library = pkgs.rustPlatform.buildRustPackage {
         pname = "polot-godot";
-        version = "0.5.2";
+        version = "0.5.3";
         src = lib.fileset.toSource {
           root = ./.;
           # With the files outside crates/ that the code takes in whole
@@ -45,7 +45,7 @@
       # written beside them later (the store is read-only).
       game = pkgs.stdenv.mkDerivation {
         pname = "polot";
-        version = "0.5.2";
+        version = "0.5.3";
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [ ./godot ./LICENSE ];
@@ -158,7 +158,7 @@
         default = game;
         polot = game;
         polot-full = pkgs.symlinkJoin {
-          name = "polot-full-0.5.2";
+          name = "polot-full-0.5.3";
           paths = [ full firmware game ];
           meta = game.meta // { mainProgram = "polot-full"; };
         };
