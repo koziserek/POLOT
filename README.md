@@ -863,8 +863,9 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
   four to 1300 m are hard to tell from these, and these pay for the fog and
   the lights). The sky is `maps/shaders/sky_night.gdshader`: the moon's
   disc with a halo, stars, a band of the Milky Way, thin clouds lit by the
-  moon. The ambient light is a dark blue, the exposure fixed, colours a
-  little greyer, glow stronger.
+  moon, the air lighter low down. The ambient light is a dark blue and
+  weak, so that the moon's shadows give the tiers their shape; the exposure
+  fixed, colours a little greyer, glow stronger.
 - About 40 % of the kits' windows are lit, by household
   (`maps/night_windows.gd`): a household is a cell of a house front by a
   storey; a quarter of them are dark, the others have 30 to 90 % of their
@@ -877,7 +878,10 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
   are drawn to 300 m; 64 real lights without shadows
   (`maps/night_lights.gd`) are handed to the ones nearest the camera every
   few frames, each fading out by the distance of the furthest one lit, so
-  that none is seen to come on or go out.
+  that none is seen to come on or go out. Beyond them, every lantern has a
+  light volume (`maps/night_pools.gd`, one draw) that adds its warm falloff
+  to the surfaces round it from the depth and normal buffers, so that the
+  streets keep their pools of light seen from the walls and the air.
 - Further off, every lantern and lit window is also a glowing point
   (`maps/night_glints.gd`, 33,000 in one draw), never smaller than two
   pixels, so that the city keeps its lights from the fields and from the
@@ -887,6 +891,12 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
   the plain's level, `maps/shaders/night_mist.gdshader`), with height fog
   beyond the volumetric fog's 400 m. The richer-light key (E) leaves it as
   it is.
+- The city's warm glow: a fog volume over the tiers glowing with the light
+  of its windows (`maps/shaders/night_city_glow.gdshader`) and, seen from
+  further than the volumetric fog reaches, an ellipsoid round the city that
+  adds the glow of each view ray's stretch through it
+  (`maps/shaders/night_city_dome.gdshader`).
+- Water is near black, to show what it reflects.
 
 Night materials go on before `kit_lod.gd` sets the kits up, and what is
 changed on meshes v2 shares is put back as the night map goes, so a day map
@@ -895,8 +905,8 @@ apply to it. To try other looks: `POLOT_NIGHT_MOON="bearing,elevation"`,
 `POLOT_NIGHT_DARK=1..3` (1, the default, the brightest) and
 `POLOT_NIGHT_SHADOW="ranges,reach"`.
 
-At 3840x2160 on an RTX 5090 it runs as fast as the day map: streets 139.8
-fps, walls 155.3 (day 137.2 and 148.5, measured the same night).
+At 3840x2160 on an RTX 5090 it runs about as fast as the day map: streets
+133-136 fps, walls 149-150, keel360 186 (day about 133, 145 and 190).
 
 ### The flying school
 
