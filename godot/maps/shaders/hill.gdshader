@@ -37,6 +37,9 @@ uniform float natural_to = 135.0;
 uniform float built_from = 182.0;
 /// The keel runs along +x from the hill: faces with x above this are its.
 uniform float keel_from = 40.0;
+/// Streaks and broad patches of tone over the big faces, seen from afar
+/// (0 none, 1 full).
+uniform float weathering = 0.0;
 /// Photographed rock, for its grain and bumps (Poly Haven, CC0).
 uniform sampler2D detail_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D detail_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -270,6 +273,14 @@ void fragment() {
 	float ao = mix(mix(built_ao, dressed_ao, cut), raw_ao, bare);
 	// Rain marks every face faintly.
 	col *= 0.92 + 0.12 * nz(vec2(u / 6.0, wpos.y / 110.0), fu / 6.0);
+	// Weathering seen from afar, where the blocks are too fine to see and a
+	// big face would be one flat pale slab: streaks run down it (narrow
+	// across, long downwards) and its tone shifts in broad patches.
+	if (weathering > 0.0) {
+		float streak = textureLod(noise_tex, vec2(u / 11.0, wpos.y / 420.0), 0.0).r;
+		float patch = textureLod(noise_tex, vec2(u / 190.0 + 0.3, wpos.y / 140.0), 0.0).r;
+		col *= mix(1.0, (0.74 + 0.36 * streak) * (0.86 + 0.24 * patch), weathering);
+	}
 	// Far off the photographed bumps are a texel wide: let them go flat.
 	bump.xy *= 1.0 - smoothstep(500.0, 900.0, dist);
 	bump = normalize(bump);
