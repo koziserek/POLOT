@@ -41,6 +41,12 @@ enum Line { HEDGE, REEDS }
 ## before it over which it swaps with the next, and the size of the cells
 ## it is batched in.
 const LOD_END := [110.0, 480.0, 1500.0, 6500.0]
+## The levels from this one on cast no shadows (the far level, beyond
+## 1500 m). Level 2 too (480 to 1500 m, a few pixels' shadow in the sun's
+## outer ranges) was measured on Citadel v2 at 4K: 1.5 to 2.5 % faster,
+## 0.7 million fewer shadow triangles; left as it is, to be decided from
+## pictures (citadel_v2.gd: POLOT_NEAR_TREE_SHADOWS=1 tries it).
+const SHADOW_LEVELS := 3
 const LOD_BAND := [25.0, 90.0, 250.0, 1200.0]
 const LOD_CELL := [128.0, 256.0, 512.0, 1024.0]
 ## Different trees of each kind.
@@ -867,7 +873,7 @@ func _commit_trees() -> void:
 			if level == 0:
 				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			inst.visibility_range_end = LOD_END[level] + slack if only_level < 0 else (2000.0 if level == only_level else 1.0)
-			if level == 3:
+			if level >= SHADOW_LEVELS:
 				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			inst.set_meta("level", level)
 			group.add_child(inst)

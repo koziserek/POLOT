@@ -55,6 +55,13 @@ func _ready() -> void:
 	# The bought kits' pieces drawn by distance (cross-faded, baked per
 	# square of ground as the map loads): kit_lod.gd.
 	preload("res://maps/kit_lod.gd").apply(get_node_or_null("Dressing"))
+	# To try: the trees of the land casting shadows from their two nearer
+	# levels only (to 480 m; see vegetation.gd SHADOW_LEVELS).
+	var trees := get_node_or_null("Vegetation/Trees")
+	if trees and OS.has_environment("POLOT_NEAR_TREE_SHADOWS"):
+		for node in trees.get_children():
+			if node is GeometryInstance3D and int(node.get_meta("level", -1)) >= 2:
+				(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# The grass and flowers round the camera are scattered as it moves, as on
 	# the other citadels (citadel_plants.gd): not saved.
 	var cover: Node3D = preload("res://maps/citadel_plants.gd").new()
