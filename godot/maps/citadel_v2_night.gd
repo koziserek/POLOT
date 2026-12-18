@@ -338,6 +338,9 @@ func _mist() -> void:
 	dome.position = Vector3(0.0, 110.0, 0.0)
 	dome.scale = Vector3(560.0, 170.0, 560.0)
 	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Light, not a thing: without this the drone would get a solid shell
+	# round the city (main.gd makes a collider of every mesh).
+	dome.add_to_group("no_collision")
 	add_child(dome)
 
 
