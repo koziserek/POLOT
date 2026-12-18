@@ -99,9 +99,57 @@ func _initialize() -> void:
 		_check("material kept", baked.mesh.surface_get_material(0) == mat)
 		baked.free()
 	group.free()
+	_woodwork(mesh)
 	_dither()
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
+
+
+## Citadel v2's woodwork (citadel_v2_woodwork.gd): its kit pieces, a layer
+## of their own ("Woodwork/Kit"), are set up with v2's props: a square of
+## both is baked into one, and its pieces fade as props, not again as the
+## woodwork's other (clutter) things do.
+func _woodwork(mesh: ArrayMesh) -> void:
+	var big := Transform3D(Basis().scaled(Vector3(3.0, 3.0, 3.0)), Vector3.ZERO)
+	var dressing := Node3D.new()
+	var props := Node3D.new()
+	props.name = "Kit_props"
+	dressing.add_child(props)
+	var woodwork := Node3D.new()
+	woodwork.name = "Woodwork"
+	dressing.add_child(woodwork)
+	var kit := Node3D.new()
+	kit.name = "Kit"
+	woodwork.add_child(kit)
+	var made: Array[MultiMeshInstance3D] = []
+	for layer: Node3D in [props, kit]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = 2
+		mm.buffer = _buffer([big, big.translated(Vector3(5, 0, 0))])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.position = Vector3(300, 0, 0)
+		mmi.visibility_range_end = 230.0
+		layer.add_child(mmi)
+		made.append(mmi)
+	root.add_child(dressing)
+	KitLod.apply(dressing)
+	var far: Array[Node] = []
+	for layer: Node3D in [props, kit]:
+		for child in layer.get_children():
+			if String(child.name).begins_with("Far_"):
+				far.append(child)
+	var tris := 0
+	for node in far:
+		var m := (node as MeshInstance3D).mesh
+		for s in m.get_surface_count():
+			tris += (m as ArrayMesh).surface_get_array_index_len(s) / 3
+	_check("a square of v2's props and the woodwork's pieces baked as one", far.size() == 1 and tris == 8, "(%d baked, %d triangles)" % [far.size(), tris])
+	var band: Vector4 = made[1].get_instance_shader_parameter("dither_band")
+	_check("the woodwork's pieces fade as props", band.is_equal_approx(KitLod.DitherFade.out_at(KitLod.PROP_NEAR, KitLod.PROP_FADE)) and not made[1].has_meta("dither"), str(band))
+	dressing.free()
 
 
 ## maps/dither_fade.gd: kit materials written out as faded shaders, a near

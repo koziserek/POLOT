@@ -19,7 +19,8 @@ extends RefCounted
 ##   (`dither_fade.gd`: never drawn see-through, as Godot's own fade is), so
 ##   no house ever appears or vanishes: it only goes from one form to the
 ##   other.
-## - Small things (`Kit_props`): whole up to `PROP_NEAR`, then baked per
+## - Small things (`Kit_props`, and on v2 its woodwork's kit pieces,
+##   `Woodwork/Kit`, with them): whole up to `PROP_NEAR`, then baked per
 ##   square at the detail Godot would draw them at that distance, fading out
 ##   at `PROP_FAR`. Only things taller or wider than `PROP_SHADOW_SIZE` cast
 ##   a shadow (a cart, a stall, a haystack; not a flower, a lantern, ivy on
@@ -56,9 +57,13 @@ const PROP_SHADOW_SIZE := 1.4
 const PROP_FAR_SHADOW_SIZE := 2.5
 ## Trees fade out over this either side of their reach.
 const TREE_FADE := 60.0
+## The layers of small kit pieces, under the dressing: v2's own props and
+## the kit pieces of its woodwork (citadel_v2_woodwork.gd), set up together,
+## so that a square's pieces of both are baked into one.
+const PROP_LAYERS := ["Kit_props", "Woodwork/Kit"]
 ## The dressing's other ranged layers (and House_*): faded over this part of
 ## their range, at least CLUTTER_FADE_MIN m.
-const CLUTTER := ["Street_life", "Wall_openings", "Works", "Ramparts"]
+const CLUTTER := ["Street_life", "Wall_openings", "Works", "Ramparts", "Woodwork"]
 const CLUTTER_FADE := 0.08
 const CLUTTER_FADE_MIN := 15.0
 ## Baked small things get simpler forms of their own for distances 1, 2, 4
@@ -104,9 +109,13 @@ static func apply(dressing: Node) -> void:
 	if houses != null and not houses.has_meta("kit_lod"):
 		houses.set_meta("kit_lod", true)
 		_houses(houses)
-	var props := dressing.get_node_or_null("Kit_props")
-	if props != null and not props.has_meta("kit_lod"):
-		props.set_meta("kit_lod", true)
+	var props: Array[Node] = []
+	for path: String in PROP_LAYERS:
+		var layer := dressing.get_node_or_null(path)
+		if layer != null and not layer.has_meta("kit_lod"):
+			layer.set_meta("kit_lod", true)
+			props.append(layer)
+	if not props.is_empty():
 		_props(props)
 	var trees := dressing.get_node_or_null("Kit_trees")
 	if trees != null:
@@ -142,6 +151,10 @@ static func _fade(layer: Node) -> void:
 		nodes.append(layer)
 	for node: GeometryInstance3D in nodes:
 		if node.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED or node.has_meta("dither"):
+			continue
+		if node.get_parent().has_meta("kit_lod"):
+			# Kit pieces in a layer of their own (the woodwork's): set up
+			# with the props.
 			continue
 		var begin := node.visibility_range_begin
 		var end := node.visibility_range_end
@@ -264,12 +277,15 @@ static func _far_levels(squares: Array[MeshInstance3D]) -> void:
 
 # --- Small things ---------------------------------------------------------------
 
-static func _props(group: Node) -> void:
+static func _props(groups: Array[Node]) -> void:
 	var squares := {}
 	# [node, band]: set up after baking, which reads their materials as the
 	# kits made them.
 	var fades: Array = []
-	for node in group.get_children():
+	var children: Array[Node] = []
+	for group in groups:
+		children.append_array(group.get_children())
+	for node in children:
 		var mmi := node as MultiMeshInstance3D
 		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
 			continue

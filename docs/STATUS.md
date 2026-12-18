@@ -245,7 +245,8 @@ The firmware tests use fixed ports, so run them one at a time
 | `autopilots` (33) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing, and through the throttle hold (the interlock down while armed) from 40 m in autorotation with a power recovery at 15 m; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
 | Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
-| Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a glowing material keeping its glow, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
+| Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; v2's props and the woodwork's kit pieces of one square baked as one, the woodwork's pieces fading as props; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a glowing material keeping its glow, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
+| Citadel v2's woodwork (`tests/woodwork_test.gd`) | Its saved scene loads with v2 (skipped without `maps/citadel_v2/fab/`), every kit piece in it has its place (a build run headless once saved none), its drawn layers are not solid and its hidden solid is | pass |
 | Shipped racing lines (`godot --headless --path godot -s tests/racing_lines_test.gd`) | `godot/racing_lines.res` is from the planner the game has (its version is `racing_line::VERSION` and `racing_line.gd`'s, which a core test also holds equal), a line comes back from it to the centimetre, and all 1267 read back as clear laps with no jumps | pass |
 | `autopilots`, Rotorflight (2) | `rotorflight_flies_the_heli`: arm, spool-up, take-off, each stick (half stick: roll and pitch 175°/s, yaw 128°/s), hover still, every step answered, disarm. `rotorflight_spools_up_and_hovers_the_heli`: the firmware's own arm state and mode, spool-up 3.2 s of sim time, 1800 rpm held (1920 at the top of the spool-up), a hover in angle mode at 2.9° of collective banked 5° right, angle mode holding a bank and a pitch, the configurator's port answering | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
@@ -453,6 +454,31 @@ wants tangents its mesh has not got. Harmless; not silenced.
   hand.
 - The kit towers on the ring walls of tiers 2 to 7 are still solid; the
   towers of the outer wall, the barbican and gates 2 to 6 are hollow.
+- Citadel v2's woodwork (after 0.5.4; `maps/citadel_v2_woodwork.gd`, made
+  by `tools/build_citadel_v2_woodwork.gd` into
+  `maps/citadel_v2/areas/Woodwork.scn`): 64 signposts, 31 notice boards, 38
+  market stalls in the squares of tiers 2 to 5 (potato and grain carts of
+  three sizes, hand carts, tool sellers, armourers), a balcony on each of
+  the 24 towers of the outer wall, 156 bunk beds and 26 rugs in the top
+  rooms of the big towers, and ladders, hoists and cranes for the eight
+  stretches of the hanging gardens. All 381 gates of the stored tracks
+  clear (`check_citadel_v2_courses.gd`); each of the 227 shipped racing
+  lines of v2's tracks checked against it with the craft's room
+  (`Drone.check_racing_line`, day and night maps): none touches it, so none
+  needs working out again. Bench at 3840x2160 (FSR 2 from 77 %), with it
+  and without it (`POLOT_NO_WOODWORK=1`) in turn, two runs each, the
+  night's lanterns unshadowed for both (`POLOT_LANTERN_SHADOWS=0`), with
+  another session's work on the machine: day streets 147.3 fps against
+  145.2, walls 147.6 against 157.9 (the second runs 156.7 against 158.0;
+  the first run with it had the busier machine), night streets 158.7
+  against 159.4, walls 173.0 against 174.6. It adds 40 to 60 draw calls a
+  frame and 10 to 90 shadow draws (of some 5,000 to 7,500), no GPU time to
+  measure. Not measured with the lanterns' new shadows, which its stalls
+  and signposts near a lantern would cast into. Looked at in pictures from
+  fixed views, not flown through in the game. The kits' two signposts were
+  copied into the git-ignored `maps/citadel_v2/fab/` (4 MB): a backup of
+  that folder from before this lacks them, and without them the woodwork's
+  scene does not load (v2 opens without any of it, with errors).
 - Speed, measured with `scripts/bench.sh --offscreen` (README "Benchmark") at
   3840x2160 on the RTX 5090, vsync off, Citadel v2, 2026-12-17: streets
   150 fps (slowest 1 % of frames 67 to 79), along the walls 158 (92 to 98),

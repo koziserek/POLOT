@@ -49,6 +49,12 @@ func _ready() -> void:
 		SunShadow.apply(sun, sun.directional_shadow_max_distance)
 	if race_course:
 		_build_course()
+	# The woodwork (maps/citadel_v2_woodwork.gd): POLOT_NO_WOODWORK=1 leaves
+	# it out, drawn and solid, to compare.
+	var woodwork := get_node_or_null("Dressing/Woodwork")
+	if woodwork and OS.has_environment("POLOT_NO_WOODWORK"):
+		woodwork.get_parent().remove_child(woodwork)
+		woodwork.queue_free()
 	# The outer wall in the kit's ashlar, dark (rampart_stone.gd); before
 	# kit_lod.gd gives the kit houses' materials faded copies.
 	preload("res://maps/rampart_stone.gd").apply(get_node_or_null("Dressing"))

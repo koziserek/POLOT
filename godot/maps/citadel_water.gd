@@ -52,6 +52,15 @@ const TROUGH_TO := -8.0
 const MOUNTAIN_CENTRE_X := -2300.0
 const MOUNTAIN_RADIUS := 1750.0
 const MOUNTAIN_HEIGHT := 2300.0
+## The planted ledges on the saddle's faces inside the city (the hanging
+## gardens): [from x, to x, floor] for the stretch of face above each of
+## tiers 1 to 4, how deep a ledge is, how high the first stands over the
+## floor and how far apart they are, m (see `ledge_levels`). Citadel v2's
+## ladders and hoists stand on them too (citadel_v2_woodwork.gd).
+const LEDGE_STRETCHES := [[-455.0, -401.0, 0.0], [-390.5, -336.0, STEP], [-323.0, -273.0, STEP * 2.0], [-260.5, -211.0, STEP * 3.0]]
+const LEDGE_DEPTH := 3.0
+const LEDGE_FIRST := 9.0
+const LEDGE_EVERY := 8.0
 
 const WaterfallSpray := preload("res://maps/waterfall_spray.gd")
 
@@ -766,16 +775,12 @@ func _build_low_canal(hand: float, to: float) -> void:
 ## shaded north face the same ledges under lean-to glass. Nothing is grown
 ## on the saddle outside the outer wall.
 func _build_ledges() -> void:
-	const DEPTH := 3.0
-	# [from x, to x, floor] for the stretch of face above tiers 1 to 4.
-	var stretches := [[-455.0, -401.0, 0.0], [-390.5, -336.0, STEP], [-323.0, -273.0, STEP * 2.0], [-260.5, -211.0, STEP * 3.0]]
 	for side: float in [1.0, -1.0]:
 		var face := side * (SADDLE_HALF - 0.1)
-		var lip := side * (SADDLE_HALF + DEPTH)
+		var lip := side * (SADDLE_HALF + LEDGE_DEPTH)
 		var out := Vector3(0.0, 0.0, side)
-		for s: Array in stretches:
-			var y: float = s[2] + 9.0
-			while y < SADDLE - 5.0:
+		for s: Array in LEDGE_STRETCHES:
+			for y in ledge_levels(s[2]):
 				_box(_rough, Vector3(s[0], y - 1.1, minf(face, lip)), Vector3(s[1], y, maxf(face, lip)))
 				_box(_rough, Vector3(s[0], y, minf(lip - side * 0.4, lip)), Vector3(s[1], y + 0.4, maxf(lip - side * 0.4, lip)))
 				var bed := _beds[_rng.randi() % 2]
@@ -796,4 +801,15 @@ func _build_ledges() -> void:
 						var end_out := Vector3(signf(end_x - (float(s[0]) + float(s[1])) * 0.5), 0.0, 0.0)
 						_quad_uv(_glass, Vector3(end_x, y, lip + 0.2), Vector3(end_x, y, face), Vector3(end_x, y + 4.4, face), Vector3(end_x, y + 2.3, lip + 0.2),
 								end_out, Vector3(0.0, 0.0, 1.0), Vector3.UP)
-				y += 8.0
+
+
+## The heights of the ledges (their floors) over a stretch of the saddle's
+## face whose tier lies at `tier_floor`: every LEDGE_EVERY m from
+## LEDGE_FIRST over it, to 5 m under the saddle's top.
+static func ledge_levels(tier_floor: float) -> Array[float]:
+	var out: Array[float] = []
+	var y := tier_floor + LEDGE_FIRST
+	while y < SADDLE - 5.0:
+		out.append(y)
+		y += LEDGE_EVERY
+	return out

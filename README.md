@@ -866,6 +866,76 @@ to compare.
 
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 
+v2 has woodwork of its own that the generated citadels do not
+(`maps/citadel_v2_woodwork.gd`, saved as the scene
+`maps/citadel_v2/areas/Woodwork.scn`, instanced as "Dressing/Woodwork"):
+
+- 64 signposts (the kits' own: the village kit's below tier 4, the gothic
+  kit's above) along the main streets of every tier, inside the gates and
+  at the foot of the ramps up to them, by the timber stairs and in the main
+  gate's court; and 31 notice boards (two posts, a board of planks under a
+  little roof, bills pinned to it, written on, some sealed) by the gates,
+  the squares and some of the fountains.
+- Markets in the squares of tiers 2 to 5, which had none (the generator's
+  stalls did not go round the cisterns' ramps): 38 stalls in rows along
+  both sides of the main street that runs through each square, with an
+  aisle before each, and the street, the cistern's ramps and its well head
+  left clear. Potatoes and grain sold from the village kit's cart at three
+  sizes (a heap of potatoes in it, or sacks lying in it with an open sack
+  and a measure of grain before it) and from hand carts; tool sellers (the
+  village kit's rack of smith's tools on a board behind the counter,
+  hammers, axes and chisels on it, a rake, a spade, a fork and a scythe
+  leaning by it, a grindstone); armourers (helmets on the counter, shields
+  on the board, spears in a rack, swords in a barrel, a mail shirt on a
+  stand, the kit's anvil). The counters are the kit's tavern table.
+- On the city side of each of the 24 towers of the outer wall (the gate's
+  two with them), a balcony outside the window of the top room, its floor
+  level with the window's sill: planks on three joists and knee braces, a
+  railing with a flower box, a roof of shingles on two posts.
+- In the top room of every big tower (the wall's 22, the gate's two, the
+  barbican's two), six bunk beds against plain stretches of the wall (not
+  before a window, a loop, a door or the stair), 156 in all, and a rug.
+- The hanging gardens (the planted ledges on the saddle's faces) get the
+  ladders and hoists the design brief says they are reached by. For each
+  of the eight stretches of ledges: a ladder fixed to the ledges' lips from
+  the street (where its foot has room) to the top ledge, and from there
+  one leaning on the face up to the saddle's top; at the other end, two
+  guide posts fixed to the lips up to over the saddle's edge, a cage
+  hanging between them level with a ledge, its rope going up to a crane on
+  the edge: a mast and a jib worked by a treadwheel under a roof where the
+  top has room for one (twice), by a windlass where it has less (four
+  times), and where not even the mast fits, a pulley on a beam across the
+  posts' heads. On the ledges water butts, crates and sacks, and on the
+  sunny side bean poles.
+
+What a drone would hit is solid as plain boxes: stalls, carts, posts,
+signposts, notice boards, beds, the balconies' floors, rails and roofs,
+ladders, hoist posts, cages and cranes; the small things on them are not.
+The kit pieces are drawn by distance with v2's own props (`kit_lod.gd`,
+baked into the same far squares), the rest as stretched boxes and
+cylinders (`citadel_soup.gd`), faded out with distance as the other
+clutter is. The places are worked out from v2 as it stands: what is solid
+(as the drone feels it: is there room here, how far down is the ground,
+is it open to the sky), the small things standing about (props, clutter,
+garden beds, a step before every door) and the stored tracks (nothing
+within 9 m of a gate or 3 m of the straight way from one gate to the
+next). After changing v2, build it again (this replaces the scene, and any
+change made to it in the editor), then check the courses (above); the
+occluders need not be made again (they stand for stone that is still
+there, and the woodwork would hide little):
+
+```sh
+godot --headless --path godot -s tools/build_citadel_v2_woodwork.gd   # -- --dry-run to only count, --list to say where
+```
+
+The kits' two signposts were not among the pieces the bake copied: the
+tool copies them into `maps/citadel_v2/fab/` the first time, which then
+has to be run with a window (their textures are read back from the
+graphics card, as the bake reads them). Back the folder up again after
+that: without them the woodwork's scene does not load (v2 opens without
+it). `POLOT_NO_WOODWORK=1` leaves the woodwork out, drawn and solid, to
+compare.
+
 ### Citadel v2 by night
 
 `maps/citadel_v2_night.tscn` is Citadel v2 under a full moon: a scene
@@ -891,13 +961,26 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
   own transform; far, `kit_lod.gd` bakes the glass in groups by state (the
   state in the vertices' colour).
 - The kits' 4,478 lanterns and lamp posts glow three times as bright and
-  are drawn to 300 m; 64 real lights without shadows
-  (`maps/night_lights.gd`) are handed to the ones nearest the camera every
-  few frames, each fading out by the distance of the furthest one lit, so
-  that none is seen to come on or go out. Beyond them, every lantern has a
+  are drawn to 300 m; 64 real lights (`maps/night_lights.gd`) are handed
+  to the ones nearest the camera every few frames, each fading out by the
+  distance of the furthest one lit, so that none is seen to come on or go
+  out. A light keeps its lantern while that stays near. The 16 nearest
+  cast shadows (two hemispheres each, not a cube's six faces), fading in
+  and out over half a second as their lanterns come near or leave
+  (`POLOT_LANTERN_SHADOWS=n`, 0 for none; `POLOT_LANTERN_SHADOW_MODE=cube`).
+  On the streets they cost some 15 to 25 fps (157 to 140 and 153 to 130 in
+  two runs; cube shadows half as much again): as the camera moves, the
+  shadows of newly near lanterns are drawn again, each over whole baked
+  house blocks. The lanterns' own meshes are on render layer 2, which their
+  lights leave out of their shadows. Beyond them, every lantern has a
   light volume (`maps/night_pools.gd`, one draw) that adds its warm falloff
   to the surfaces round it from the depth and normal buffers, so that the
-  streets keep their pools of light seen from the walls and the air.
+  streets keep their pools of light seen from the walls and the air. Once
+  the colliders are in (main.gd calls the map's `colliders_ready`), it is
+  found how far each lantern's light gets in 32 directions before a wall
+  (`Drone.ray_distances`, 143,000 rays in some 80 ms on all cores), and the
+  volumes stop there instead of shining through houses
+  (`POLOT_LANTERN_WALLS=0` to compare).
 - Further off, every lantern and lit window is also a glowing point
   (`maps/night_glints.gd`, 33,000 in one draw), never smaller than two
   pixels, so that the city keeps its lights from the fields and from the
@@ -2446,6 +2529,7 @@ godot --headless --path godot -s tests/flight_director_test.gd  # the flight dir
 godot --headless --path godot -s tests/racing_lines_test.gd     # the shipped racing lines are from this planner
 godot --headless --path godot -s tests/osd_test.gd             # the flight displays: still parts drawn once, cost a frame
 godot --headless --path godot -s tools/check_citadel_v2_courses.gd   # Citadel v2's stored gates are clear of the city
+godot --headless --path godot -s tests/woodwork_test.gd        # Citadel v2's woodwork: saved whole, solid where it should be
 ```
 
 ## Licence

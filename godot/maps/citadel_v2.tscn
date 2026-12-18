@@ -463,6 +463,7 @@
 [ext_resource type="ArrayMesh" path="res://maps/citadel_v2/waterworks/Beds_2_mesh.res" id="459_c3656"]
 [ext_resource type="PackedScene" path="res://maps/citadel_v2/areas/Vegetation.scn" id="460_yn447"]
 [ext_resource type="Script" path="res://maps/citadel_plants.gd" id="461_212a2"]
+[ext_resource type="PackedScene" path="res://maps/citadel_v2/areas/Woodwork.scn" id="woodwork_1"]
 
 [sub_resource type="Sky" id="Sky_detnd"]
 sky_material = ExtResource("405_fmhus")
@@ -1595,6 +1596,8 @@ mesh = ExtResource("401_5nr3t")
 [node name="Kit_trees" type="Node3D" parent="Dressing" unique_id=240477155 groups=["no_collision"] instance=ExtResource("403_irllx")]
 
 [node name="Works" type="Node3D" parent="Dressing" unique_id=464885387 instance=ExtResource("404_u67e6")]
+
+[node name="Woodwork" type="Node3D" parent="Dressing" unique_id=611355227 instance=ExtResource("woodwork_1")]
 
 [node name="Sun" type="DirectionalLight3D" parent="." unique_id=1550983854]
 transform = Transform3D(0.50654906, -0.31188098, 0.8038273, 0, 0.93228585, 0.3617223, -0.8622111, -0.18323009, 0.47224852, 0, 0, 0)
