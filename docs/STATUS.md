@@ -390,6 +390,10 @@ under XWayland and once under Wayland. Cause unknown. The next thing to try
 is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 `~/nixos-config/hosts/xs/configuration.nix`). A stack trace needs
 `sudo gdb -p <pid> -batch -ex "thread apply all bt 25"`.
+Not seen since: as of 2026-12-18 the user had flown for some days without
+it (still the beta driver, 595.45.04), and none of some 40 off-screen runs
+(pictures, film, benchmarks, tests) on 2026-12-17 and 18 hung, though
+those do not draw into a desktop window as the game does.
 
 **A crash just after a map loaded** (seen once, 2026-12-13, on the citadel;
 there are older core dumps that may be the same). Not the freeze above. A
