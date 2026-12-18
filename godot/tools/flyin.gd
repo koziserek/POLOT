@@ -6,6 +6,7 @@ extends "res://tools/bench.gd"
 ##
 ##     godot --path godot --resolution 3840x2160 -s tools/flyin.gd -- \
 ##         --map=res://maps/citadel_v2.tscn --out=/some/dir [--step=6] [--path=east]
+##         [--from=M] [--to=M] [--every=N]
 ##
 ## Paths (Citadel maps): `east`, from 1.4 km out over the fields, in over
 ## the barbican and the main gate and along the outer wall (the start of
@@ -55,14 +56,23 @@ func _run() -> void:
 	for i in int(length / 40.0):
 		pilot._t = i * 40.0
 		await process_frame
+	# `--from` and `--to` (m along the path): only that stretch; `--every=N`:
+	# a picture of every Nth step only (steps of a third of a metre and one
+	# frame each are about flying at 20 m/s, 60 frames a second, as FSR 2 and
+	# the like see it).
 	var k := 0
-	var along := 0.0
+	var n := 0
+	var every := maxi(int(_args.get("every", "1")), 1)
+	var along := float(_args.get("from", "0"))
+	length = minf(length, float(_args.get("to", str(length))))
 	while along < length:
 		pilot._t = along
 		for i in settle:
 			await process_frame
-		root.get_viewport().get_texture().get_image().save_jpg("%s/%s-%04d.jpg" % [out, name, k], 0.85)
-		k += 1
+		if n % every == 0:
+			root.get_viewport().get_texture().get_image().save_jpg("%s/%s-%04d.jpg" % [out, name, k], 0.85)
+			k += 1
+		n += 1
 		along += step
 	print("FLYIN %d pictures of %s to %s" % [k, name, out])
 	await _finish()
