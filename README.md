@@ -1696,9 +1696,8 @@ installed again if the rustup it came with has since been collected), with
 zig as the MinGW linker. Terrain3D's Windows library is built by
 `scripts/build-terrain3d.sh --windows`, with MinGW's GCC. The export uses
 Godot's own Windows template. Both libraries need only what Windows itself
-has. The citadel's morning, golden-hour and dusk photographs of the sky
-are left out of it (101 MB; that map then keeps its midday sky at those
-times, lit for the time). On Windows only the built-in flight controller flies (the firmwares
+has. The Bistro is left out of it (0.8 GB), to keep the download under
+GitHub's 2 GiB for one file. On Windows only the built-in flight controller flies (the firmwares
 are Linux programs), gamepads and radios are read through Godot rather
 than straight from the system (see "Stick input"), and the sim loop runs
 without real-time priority. It has been run under Wine (Vulkan on the
