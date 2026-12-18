@@ -53,9 +53,9 @@ var _restore: Array = []
 
 ## Per darkness level: the moon's strength, the ambient light's, exposure.
 const LEVELS := {
-	1: {"moon": 1.5, "ambient": 0.42, "exposure": 1.45},
-	2: {"moon": 1.15, "ambient": 0.32, "exposure": 1.35},
-	3: {"moon": 0.8, "ambient": 0.22, "exposure": 1.25},
+	1: {"moon": 1.5, "ambient": 0.5, "exposure": 1.45},
+	2: {"moon": 1.15, "ambient": 0.38, "exposure": 1.35},
+	3: {"moon": 0.8, "ambient": 0.27, "exposure": 1.25},
 }
 
 
@@ -184,7 +184,7 @@ func _night_environment() -> void:
 	_mist()
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 0.82
+	env.adjustment_saturation = 0.65
 
 
 ## The kits' lanterns and lamp posts: their glass brighter (before
@@ -272,8 +272,8 @@ func _night_water() -> void:
 				continue
 			if not made.has(sm):
 				var night := sm.duplicate() as ShaderMaterial
-				night.set_shader_parameter("shallow", Color(0.012, 0.022, 0.03))
-				night.set_shader_parameter("deep", Color(0.004, 0.008, 0.012))
+				night.set_shader_parameter("shallow", Color(0.03, 0.045, 0.06))
+				night.set_shader_parameter("deep", Color(0.01, 0.018, 0.026))
 				made[sm] = night
 			if mi.material_override == sm:
 				mi.material_override = made[sm]
