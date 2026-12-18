@@ -852,6 +852,52 @@ to compare.
 
 Gates, arches and flags for any map are in `maps/course_kit.gd`.
 
+### Citadel v2 by night
+
+`maps/citadel_v2_night.tscn` is Citadel v2 under a full moon: a scene
+inherited from `citadel_v2.tscn`, so every change made to v2 is in it too,
+with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
+
+- The scene's sun becomes the moon: from the south-east, 33 degrees up,
+  cool and weak, with shadows in two ranges to 400 m (by night the sun's
+  four to 1300 m are hard to tell from these, and these pay for the fog and
+  the lights). The sky is `maps/shaders/sky_night.gdshader`: the moon's
+  disc with a halo, stars, a band of the Milky Way, thin clouds lit by the
+  moon. The ambient light is a dark blue, the exposure fixed, colours a
+  little greyer, glow stronger.
+- About 40 % of the kits' windows are lit, by household
+  (`maps/night_windows.gd`): a household is a cell of a house front by a
+  storey; a quarter of them are dark, the others have 30 to 90 % of their
+  windows lit, in one colour from candle orange to warm white. The village
+  kit's glass, which has no light of its own, is lit too. A window is the
+  same near and far: near, the shader works its state out from the piece's
+  own transform; far, `kit_lod.gd` bakes the glass in groups by state (the
+  state in the vertices' colour).
+- The kits' 4,478 lanterns and lamp posts glow three times as bright and
+  are drawn to 300 m; 64 real lights without shadows
+  (`maps/night_lights.gd`) are handed to the ones nearest the camera every
+  few frames, each fading out by the distance of the furthest one lit, so
+  that none is seen to come on or go out.
+- Further off, every lantern and lit window is also a glowing point
+  (`maps/night_glints.gd`, 33,000 in one draw), never smaller than two
+  pixels, so that the city keeps its lights from the fields and from the
+  air.
+- Volumetric fog: thin air the moon shines through and the lanterns glow
+  in, and mist in the low ground (a fog volume over the land, thickest at
+  the plain's level, `maps/shaders/night_mist.gdshader`), with height fog
+  beyond the volumetric fog's 400 m. The richer-light key (E) leaves it as
+  it is.
+
+Night materials go on before `kit_lod.gd` sets the kits up, and what is
+changed on meshes v2 shares is put back as the night map goes, so a day map
+loaded afterwards is as it was. The start screen's time of day does not
+apply to it. To try other looks: `POLOT_NIGHT_MOON="bearing,elevation"`,
+`POLOT_NIGHT_DARK=1..3` (1, the default, the brightest) and
+`POLOT_NIGHT_SHADOW="ranges,reach"`.
+
+At 3840x2160 on an RTX 5090 it runs as fast as the day map: streets 139.8
+fps, walls 155.3 (day 137.2 and 148.5, measured the same night).
+
 ### The flying school
 
 Twelve maps, `School 01 Throttle` to `School 12 Pro`, that take someone who

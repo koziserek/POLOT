@@ -9,8 +9,9 @@ extends RefCounted
 ## glassy, flickering buildings round the camera.
 ##
 ## Here the thing stays opaque and leaves out some of its pixels instead, in
-## a fixed screen pattern (interleaved gradient noise, as Godot's
-## `distance_fade` dither): more of them the further it has faded. Two
+## a screen pattern (interleaved gradient noise, as Godot's `distance_fade`
+## dither, moved on every frame so that the temporal smoothing sees a
+## blend): more of them the further it has faded. Two
 ## forms faded over the same band, one in, one out, from the same middle,
 ## leave out exactly opposite pixels, so every pixel is drawn by one of them
 ## and nothing is see-through. Its shadow is not dithered: a thing casts its
@@ -29,7 +30,11 @@ const HEADER := "instance uniform vec4 dither_at = vec4(0.0);\ninstance uniform 
 const BODY := """
 	if (dither_at.w > 0.5 && !IN_SHADOW_PASS) {
 		float dither_d = distance(CAMERA_POSITION_WORLD, dither_at.xyz);
-		float dither_h = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+		float dither_h = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		// The pattern moves on every frame (as veg_lod.gdshaderinc's), so
+		// that FSR 2 sees a blend and not a sieve; both forms of a house
+		// move alike and still leave out opposite pixels.
+		dither_h = fract(dither_h + floor(TIME * 240.0) * 0.61803399);
 		float dither_in = dither_band.y > 0.0 ? smoothstep(dither_band.x, dither_band.y, dither_d) : 1.0;
 		float dither_out = dither_band.w > 0.0 ? smoothstep(dither_band.z, dither_band.w, dither_d) : 0.0;
 		if (dither_in < 1.0 - dither_h || 1.0 - dither_out <= dither_h) {

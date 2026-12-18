@@ -478,6 +478,20 @@ wants tangents its mesh has not got. Harmless; not silenced.
   fade. The kits' materials are drawn by shaders written out to look as
   Godot's StandardMaterial3D draws them, for the features the kits use;
   checked side by side in pictures, not in flight.
+- Citadel v2 by night (after 0.5.0, `maps/citadel_v2_night.tscn`):
+  moon, night sky, lit windows by household, lanterns lit with a pool of
+  64 real lights, glowing points for the city from afar, volumetric fog and
+  mist. Looked at in pictures from fixed views (gate, walls, keel, a
+  street, 2.5 km out, a marsh), not flown through in the game. Bench at
+  3840x2160, day and night the same night: streets 137.2 / 139.8 fps,
+  walls 148.5 / 155.3 (the moon's shadow in two ranges to 400 m, which in
+  pictures is hard to tell from the sun's four to 1300 m by night). The
+  worst frame's script time is 5 to 6 ms on the night map against 1 to 3
+  by day, the same with its lights off: not found yet. From the fields
+  the tier walls hide nearly every house, so the city's lights show mostly
+  from above. The decisions left to be made from pictures (moon direction,
+  darkness, moon shadow) have their comparisons; the defaults are a
+  south-east moon at 33 degrees, the brightest level, two ranges to 400 m.
 - The bought trees' shadows (after 0.5.0): the whole trees had gone on
   casting their full shadows out to their hand-over (360 to 480 m) on top
   of their cards' from 200 m: the shadow-only copy the README describes had
