@@ -12,7 +12,7 @@ render_mode unshaded, blend_add, depth_draw_never, depth_test_disabled, cull_fro
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 uniform vec3 centre = vec3(0.0, 110.0, 0.0);
 uniform vec3 radii = vec3(560.0, 170.0, 560.0);
-uniform vec3 glow : source_color = vec3(1.0, 0.62, 0.36);
+uniform vec3 glow : source_color = vec3(1.0, 0.72, 0.5);
 /// Glow added per metre of ray through the thickest of it.
 uniform float strength = 0.00045;
 
@@ -50,6 +50,9 @@ void fragment() {
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 at = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	float meets = length(at.xyz / at.w);
+	// Against the sky it reads as a halo; against the ground or the
+	// mountain behind, as a stain on them: less there.
+	float sky = meets > t1 ? 1.0 : 0.4;
 	t1 = min(t1, meets);
 	float len = max(t1 - t0, 0.0);
 	if (len <= 0.0) {
@@ -61,5 +64,5 @@ void fragment() {
 	// Seen from inside it, the glow is the volumetric fog's (shown near):
 	// this one fades out as the camera comes into the city.
 	float outside = smoothstep(0.9, 1.5, length(o));
-	ALBEDO = glow * (1.0 - exp(-len * strength * weight * 3.0)) * 0.16 * outside;
+	ALBEDO = glow * (1.0 - exp(-len * strength * weight * 3.0)) * 0.08 * sky * outside;
 }

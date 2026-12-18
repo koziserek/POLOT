@@ -39,6 +39,10 @@ const FOG_DENSITY := 0.0007
 ## The moon's shadow: ranges (2 or 4) and reach (m).
 const MOON_SHADOW := Vector2(2.0, 400.0)
 const MIST_TOP := 22.0
+## The moonlit sky's sheen on the water (water.gdshader `sky_sheen`).
+const WATER_SHEEN := Color(0.10, 0.13, 0.19)
+## The colour black is lifted to on screen (`_night_environment`).
+const SHADE_FLOOR := Color(0.03, 0.036, 0.052)
 
 ## What the night changed on meshes shared with v2, to put back as it goes
 ## ([mesh, surface, material]).
@@ -46,16 +50,16 @@ var _restore: Array = []
 
 ## Where the moon stands: bearing in degrees clockwise from north (the map's
 ## -z), and its height over the horizon.
-@export var moon_bearing := 135.0
-@export var moon_elevation := 33.0
+@export var moon_bearing := 180.0
+@export var moon_elevation := 30.0
 ## 1 a bright moonlit night, 2 between, 3 a dark one.
-@export_range(1, 3) var darkness := 1
+@export_range(1, 3) var darkness := 2
 
 ## Per darkness level: the moon's strength, the ambient light's, exposure.
 const LEVELS := {
-	1: {"moon": 1.5, "ambient": 0.5, "exposure": 1.45},
-	2: {"moon": 1.15, "ambient": 0.38, "exposure": 1.35},
-	3: {"moon": 0.8, "ambient": 0.27, "exposure": 1.25},
+	1: {"moon": 1.5, "ambient": 0.75, "exposure": 1.45},
+	2: {"moon": 1.15, "ambient": 0.6, "exposure": 1.35},
+	3: {"moon": 0.8, "ambient": 0.42, "exposure": 1.25},
 }
 
 
@@ -148,7 +152,7 @@ func _night_environment() -> void:
 	# alone would leave shade black.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.2
-	env.ambient_light_color = Color(0.10, 0.13, 0.22)
+	env.ambient_light_color = Color(0.13, 0.16, 0.26)
 	env.ambient_light_energy = level["ambient"]
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_exposure = level["exposure"]
@@ -174,6 +178,8 @@ func _night_environment() -> void:
 	env.volumetric_fog_emission = Color(0.0, 0.0, 0.0)
 	env.volumetric_fog_length = 400.0
 	env.volumetric_fog_anisotropy = 0.6
+	# Lit a little by the sky too: in the moon's shadow, mist is not black.
+	env.volumetric_fog_ambient_inject = 1.0
 	env.volumetric_fog_sky_affect = 0.0
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.volumetric_fog_temporal_reprojection_amount = 0.85
@@ -185,6 +191,15 @@ func _night_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 0.65
+	# The darkest shade lifted a little off black (AgX's toe crushes it),
+	# blue as the night: what is in the moon's shadow is dim, not a hole.
+	var lift := Gradient.new()
+	lift.set_color(0, SHADE_FLOOR)
+	lift.set_color(1, Color.WHITE)
+	var curve := GradientTexture1D.new()
+	curve.gradient = lift
+	curve.width = 256
+	env.adjustment_color_correction = curve
 
 
 ## The kits' lanterns and lamp posts: their glass brighter (before
@@ -274,6 +289,7 @@ func _night_water() -> void:
 				var night := sm.duplicate() as ShaderMaterial
 				night.set_shader_parameter("shallow", Color(0.03, 0.045, 0.06))
 				night.set_shader_parameter("deep", Color(0.01, 0.018, 0.026))
+				night.set_shader_parameter("sky_sheen", WATER_SHEEN)
 				made[sm] = night
 			if mi.material_override == sm:
 				mi.material_override = made[sm]

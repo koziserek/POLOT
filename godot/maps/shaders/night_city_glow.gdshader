@@ -4,8 +4,8 @@ shader_type fog;
 // Thickest low over the city's middle, thinning out to the edges of the
 // volume (an ellipsoid) and with height.
 
-uniform vec3 glow : source_color = vec3(1.0, 0.5, 0.2);
-uniform float strength = 0.03;
+uniform vec3 glow : source_color = vec3(1.0, 0.65, 0.4);
+uniform float strength = 0.02;
 uniform float thickness = 0.002;
 
 void fog() {

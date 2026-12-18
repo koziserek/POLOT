@@ -37,6 +37,9 @@ func lay(places: PackedVector3Array, posts: PackedByteArray, near: float, fade: 
 	mat.shader = SHADER
 	mat.set_shader_parameter("near", near)
 	mat.set_shader_parameter("fade", fade)
+	# Before the other transparent things (water, glass): it lights what is
+	# behind them, not them.
+	mat.render_priority = -100
 	box.material = mat
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D

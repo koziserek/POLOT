@@ -10,6 +10,10 @@ uniform vec3 deep : source_color = vec3(0.01, 0.07, 0.11);
 uniform bool shoreline = true;
 /// Which way and how fast the surface drifts, m/s (x, z): for canals and streams.
 uniform vec2 flow = vec2(0.0);
+/// The sky's light on the surface, beyond what reflections show (none by
+/// day; by night, citadel_v2_night.gd: dark water still reads as water from
+/// above, not as a hole). Stronger at a glancing look, broken by ripples.
+uniform vec3 sky_sheen : source_color = vec3(0.0);
 
 varying vec3 wpos;
 
@@ -40,6 +44,7 @@ void fragment() {
 	} else {
 		ALBEDO = mix(shallow, deep, 0.7) * (1.0 - fresnel * 0.6);
 	}
+	EMISSION = sky_sheen * (0.35 + 0.65 * fresnel) * (0.6 + 0.8 * n2.g);
 	ROUGHNESS = 0.07;
 	SPECULAR = 0.7;
 	METALLIC = 0.0;

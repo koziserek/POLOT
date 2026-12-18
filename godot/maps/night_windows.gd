@@ -23,9 +23,11 @@ extends RefCounted
 ## state, and the bake writes each group's state into its vertices' colour
 ## (alpha 0.5 marks it), which the same night shader reads instead.
 
-## Materials that are window glass, and the light behind each (1 for the
-## kits' clear glass, more for the stained, which lets less through).
-const GLASS := {"GK_Leaded": 1.0, "GK_Stained": 1.6, "VK_Glass": 1.0}
+## Materials that are window glass: the light behind each, and how much of
+## the glass's own colour it takes (the stained: dim, in its colours, as
+## candlelight through it; lit near white, tall church windows read as
+## streaks of light).
+const GLASS := {"GK_Leaded": Vector2(1.0, 0.0), "GK_Stained": Vector2(0.55, 1.0), "VK_Glass": Vector2(1.0, 0.0)}
 ## A household's cell, m (across, up, across).
 const HOUSEHOLD := Vector3(8.0, 3.6, 8.0)
 ## The shares: households dark, and the lit share of the others.
@@ -34,9 +36,9 @@ const SHARE := Vector2(0.3, 0.9)
 ## How many colours of light the far houses are baked in.
 const TONES := 4
 ## How bright a lit window is, and its colours.
-const STRENGTH := 2.4
+const STRENGTH := 1.7
 const CANDLE := Color(1.0, 0.55, 0.22)
-const WARM := Color(1.0, 0.82, 0.58)
+const WARM := Color(1.0, 0.74, 0.48)
 
 static var _night := {}
 ## Night copy -> the material it was made from.
@@ -112,7 +114,9 @@ static func night_material(source: Material, far := false) -> Material:
 		var shader := Shader.new()
 		shader.code = _patch(faded.shader.code, far)
 		made.shader = shader
-		made.set_shader_parameter("night_light", GLASS.get(String(source.resource_name), 1.0) * STRENGTH)
+		var glass: Vector2 = GLASS.get(String(source.resource_name), Vector2(1.0, 0.0))
+		made.set_shader_parameter("night_light", glass.x * STRENGTH)
+		made.set_shader_parameter("night_stain", glass.y)
 		# Already faded: kit_lod.gd's fade setup takes it as it is.
 		preload("res://maps/dither_fade.gd").adopt(made)
 		_made_from[made] = source
@@ -126,6 +130,7 @@ static func night_material(source: Material, far := false) -> Material:
 static func _patch(code: String, far: bool) -> String:
 	var head := """
 uniform float night_light = 2.4;
+uniform float night_stain = 0.0;
 varying vec2 night_window;
 uint night_hash(int x, int y, int z) {
 	uint h = (uint(x) * 73856093u) ^ (uint(y) * 19349663u) ^ (uint(z) * 83492791u);
@@ -152,7 +157,12 @@ vec2 night_state(vec3 at) {
 		vec3 tint = mix(vec3(%s, %s, %s), vec3(%s, %s, %s), night_window.y);
 		// The glass's own picture (its leading and panes) shows in the light.
 		float pane = 0.35 + 0.65 * clamp(dot(ALBEDO, vec3(0.3, 0.6, 0.1)) * 2.0, 0.0, 1.0);
-		EMISSION = tint * night_light * pane * night_window.x;
+		// Stained glass: the light in the glass's own colours.
+		vec3 stain = mix(vec3(1.0), ALBEDO / max(max(ALBEDO.r, max(ALBEDO.g, ALBEDO.b)), 0.05), night_stain);
+		// Seen edge on (a round tower's tall windows from the side), the
+		// glass is mostly hidden in its reveal: dim, not a bright sliver.
+		float facing = mix(0.08, 1.0, smoothstep(0.25, 0.75, abs(dot(NORMAL, VIEW))));
+		EMISSION = tint * stain * night_light * pane * facing * night_window.x;
 	}
 """ % [CANDLE.r, CANDLE.g, CANDLE.b, WARM.r, WARM.g, WARM.b]
 	var out := code

@@ -12,6 +12,7 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable
 uniform sampler2D normal_tex : hint_normal_roughness_texture, filter_nearest, repeat_disable;
 uniform float near = 30.0;
 uniform float fade = 26.0;
+uniform float far = 1500.0;
 uniform vec3 colour : source_color = vec3(1.0, 0.62, 0.30);
 /// The light added close under a lantern, and a lamp post.
 uniform vec2 strength = vec2(0.45, 0.7);
@@ -24,9 +25,12 @@ void vertex() {
 	centre = MODEL_MATRIX[3].xyz;
 	radius = length(MODEL_MATRIX[0].xyz);
 	float d = distance(centre, CAMERA_POSITION_WORLD);
-	bright = mix(strength.x, strength.y, INSTANCE_CUSTOM.y) * smoothstep(near, near + fade, d);
-	// Not drawn at all where it adds nothing (near, or too far to be seen).
-	if (bright <= 0.0 || d > 1500.0) {
+	// In from `near` over `fade`, out from `far` over its last fifth (a
+	// lantern's pool is still some pixels across there: no pop).
+	bright = mix(strength.x, strength.y, INSTANCE_CUSTOM.y) * smoothstep(near, near + fade, d)
+			* (1.0 - smoothstep(far * 0.8, far, d));
+	// Not drawn at all where it adds nothing.
+	if (bright <= 0.0) {
 		POSITION = vec4(2.0, 2.0, 2.0, 1.0);
 	} else {
 		// (Written once, POSITION is used for every vertex.)
