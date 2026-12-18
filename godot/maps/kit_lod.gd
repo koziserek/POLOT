@@ -83,6 +83,14 @@ const NightWindows := preload("res://maps/night_windows.gd")
 static var night_glass := false
 
 static var ATLAS := not OS.has_environment("POLOT_KIT_NO_ATLAS")
+## The far squares of houses can get simpler forms of their own for further
+## off (`_far_levels`, POLOT_FAR_LODS=1). Measured on Citadel v2 at 4K:
+## keel360 190.6 -> 196.1 fps, walls +1.5 %, streets even (the far squares
+## are not what limits the frame), for 5 s more loading: off.
+static var FAR_LODS := OS.has_environment("POLOT_FAR_LODS")
+## While true, `_bake` keeps what it built each surface from on the mesh
+## instance (metadata "bake_surfaces": [[arrays, material], ...]).
+static var _keep_arrays := false
 static func enabled() -> bool:
 	return not OS.has_environment("POLOT_NO_KIT_LOD") and ClassDB.class_exists("MeshMerge")
 
@@ -179,6 +187,8 @@ static func _houses(group: Node) -> void:
 	# One material for all the far pieces' materials.
 	var atlas := _atlas(_materials_of(squares)) if ATLAS else {}
 	var cache := {}
+	var baked_all: Array[MeshInstance3D] = []
+	_keep_arrays = FAR_LODS
 	for key: Vector3i in squares:
 		var list: Array = squares[key]
 		var first := list[0] as MultiMeshInstance3D
@@ -189,13 +199,57 @@ static func _houses(group: Node) -> void:
 		baked.name = "Far_%d_%d_%d" % [key.x, key.y, key.z]
 		baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(baked)
-		DitherFade.setup(baked, DitherFade.in_at(HOUSE_NEAR, HOUSE_FADE))
+		baked_all.append(baked)
 		for mmi: MultiMeshInstance3D in list:
 			mmi.queue_free()
+	_keep_arrays = false
+	if FAR_LODS:
+		_far_levels(baked_all)
+	for baked in baked_all:
+		DitherFade.setup(baked, DitherFade.in_at(HOUSE_NEAR, HOUSE_FADE))
 	# Faded out from the middle of their square, as the baked squares fade
 	# in; after baking, which reads their materials as the kits made them.
 	for mmi in near:
 		DitherFade.setup(mmi, DitherFade.out_at(HOUSE_NEAR, HOUSE_FADE))
+
+
+## Simpler forms for the far squares of houses (each square is the same
+## triangles at 200 m and at 2 km without them): Godot's own simplifier
+## (ImporterMesh.generate_lods, as on import) over every surface, on the
+## worker threads (some 17 s of work on one), from the arrays `_bake` kept;
+## then each square's mesh is made again with them. Godot picks a form by
+## the size of its triangles on screen, as for any mesh.
+static func _far_levels(squares: Array[MeshInstance3D]) -> void:
+	var t0 := Time.get_ticks_msec()
+	var jobs: Array = []
+	var results: Array = []
+	for mi in squares:
+		jobs.append(mi.get_meta("bake_surfaces", []))
+		results.append([])
+		mi.remove_meta("bake_surfaces")
+	var task := WorkerThreadPool.add_group_task(func(i: int) -> void:
+		var im := ImporterMesh.new()
+		for surface: Array in jobs[i]:
+			im.add_surface(Mesh.PRIMITIVE_TRIANGLES, surface[0])
+		im.generate_lods(25.0, 60.0, [])
+		var out: Array = results[i]
+		for s in im.get_surface_count():
+			var lods := {}
+			for l in im.get_surface_lod_count(s):
+				lods[im.get_surface_lod_size(s, l)] = im.get_surface_lod_indices(s, l)
+			out.append(lods), jobs.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var levels := 0
+	for i in squares.size():
+		var mesh := ArrayMesh.new()
+		var lods: Array = results[i]
+		for s in (jobs[i] as Array).size():
+			var surface: Array = jobs[i][s]
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface[0], [], lods[s] if s < lods.size() else {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+			mesh.surface_set_material(s, surface[1])
+			levels += (lods[s] as Dictionary).size() if s < lods.size() else 0
+		squares[i].mesh = mesh
+	print("kit_lod: simpler forms for %d far squares (%d levels) in %d ms" % [squares.size(), levels, Time.get_ticks_msec() - t0])
 
 
 # --- Small things ---------------------------------------------------------------
@@ -360,6 +414,7 @@ static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedF
 	if order.is_empty():
 		return null
 	var out := ArrayMesh.new()
+	var kept: Array = []
 	for key: Variant in order:
 		var merged: Dictionary = ClassDB.class_call_static("MeshMerge", "merge", by_material[key][1])
 		if (merged["index"] as PackedInt32Array).is_empty():
@@ -382,11 +437,14 @@ static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedF
 				lods[edges[k + 1]] = levels[k]
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		out.surface_set_material(out.get_surface_count() - 1, by_material[key][0])
+		kept.append([arrays, by_material[key][0]])
 	if out.get_surface_count() == 0:
 		return null
 	var inst := MeshInstance3D.new()
 	inst.mesh = out
 	inst.position = origin
+	if _keep_arrays:
+		inst.set_meta("bake_surfaces", kept)
 	return inst
 
 
