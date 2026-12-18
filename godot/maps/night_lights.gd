@@ -93,6 +93,16 @@ func positions() -> Array[Vector3]:
 	return out
 
 
+## Every lantern's and lamp's place, and whether it is a lamp post (1).
+func places_and_posts() -> Array:
+	var places := PackedVector3Array()
+	var posts := PackedByteArray()
+	for cell: Array in _grid.values():
+		places.append_array(cell[0])
+		posts.append_array(cell[1])
+	return [places, posts]
+
+
 func _ready() -> void:
 	for i in POOL:
 		var light := OmniLight3D.new()

@@ -26,6 +26,7 @@ const NightWindows := preload("res://maps/night_windows.gd")
 const DitherFade := preload("res://maps/dither_fade.gd")
 const NightLights := preload("res://maps/night_lights.gd")
 const NightGlints := preload("res://maps/night_glints.gd")
+const NightPools := preload("res://maps/night_pools.gd")
 ## Lantern and lamp glass: how much brighter than by day, and how far off
 ## the lanterns are still drawn (m; kit_lod.gd leaves small things out at
 ## 150 m).
@@ -104,6 +105,14 @@ func _ready() -> void:
 		glints.add_lanterns(lights.positions())
 		glints.build()
 		print("night: %d far lights" % glints.count)
+		# Their light on the ground, beyond the real lights (night_pools.gd):
+		# coming in as those fade out (the furthest fade from some 40 m).
+		var pools := NightPools.new()
+		pools.name = "Night_pools"
+		add_child(pools)
+		var both := lights.places_and_posts()
+		pools.lay(both[0], both[1], NightLights.REACH - NightLights.FADE - 10.0, NightLights.FADE + 8.0)
+		print("night: %d lantern light volumes" % pools.count)
 
 
 ## The scene's sun as the moon.
