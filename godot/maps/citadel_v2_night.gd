@@ -41,6 +41,9 @@ const MOON_SHADOW := Vector2(2.0, 400.0)
 const MIST_TOP := 22.0
 ## The moonlit sky's sheen on the water (water.gdshader `sky_sheen`).
 const WATER_SHEEN := Color(0.10, 0.13, 0.19)
+## The haze low over the land and in the sky at the horizon, at the middle
+## darkness level (shaders/sky_night.gdshader `haze_col`, the fog's colour).
+const HAZE := Color(0.15, 0.20, 0.31)
 ## The colour black is lifted to on screen (`_night_environment`).
 const SHADE_FLOOR := Color(0.03, 0.036, 0.052)
 
@@ -161,11 +164,18 @@ func _night_environment() -> void:
 	env.glow_intensity = 1.0
 	env.glow_bloom = 0.1
 	env.glow_hdr_threshold = 0.8
-	# The haze the colour of the sky low down, so that far hills melt into
-	# it (shaders/sky_night.gdshader `horizon`).
-	env.fog_light_color = Color(0.035, 0.05, 0.09)
+	# The haze the colour of the sky at the horizon, so that far hills melt
+	# into it.
+	var haze: Color = HAZE * (float(level["ambient"]) / 0.6)
+	haze.a = 1.0
+	mat.set_shader_parameter("haze_col", haze)
+	env.fog_light_color = haze
 	env.fog_sun_scatter = 0.25
-	env.fog_density = 1.2e-4
+	env.fog_density = 3e-4
+	# Far ground goes to the haze's own colour (not the sky's behind it),
+	# the colour the sky has at the horizon.
+	env.fog_aerial_perspective = 0.0
+	env.fog_sky_affect = 0.0
 	# Far off, mist lies in the low ground (height fog).
 	env.fog_height = MIST_TOP * 0.5
 	env.fog_height_density = 0.04
@@ -180,7 +190,8 @@ func _night_environment() -> void:
 	env.volumetric_fog_anisotropy = 0.6
 	# Lit a little by the sky too: in the moon's shadow, mist is not black.
 	env.volumetric_fog_ambient_inject = 1.0
-	env.volumetric_fog_sky_affect = 0.0
+	# The sky in the same air as the ground: no hard line where they meet.
+	env.volumetric_fog_sky_affect = 0.3
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.volumetric_fog_temporal_reprojection_amount = 0.85
 	holder.set_meta("own_fog", true)

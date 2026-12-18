@@ -16,8 +16,13 @@ uniform float moon_bright = 9.0;
 /// The halo of light round it in the air.
 uniform vec3 halo : source_color = vec3(0.10, 0.12, 0.17);
 /// How many stars show, and how bright.
-uniform float stars = 0.6;
+uniform float stars = 0.8;
 uniform float cloud_cover = 0.72;
+/// The haze low down: the same air as the fog over the land
+/// (citadel_v2_night.gd sets its colour as the fog's), thick at the
+/// horizon and thinning fast upwards, so that far ground and sky meet in it.
+uniform vec3 haze_col : source_color = vec3(0.06, 0.08, 0.13);
+uniform float haze_thick = 0.035;
 
 float hash13(vec3 p) {
 	p = fract(p * 0.1031);
@@ -99,6 +104,11 @@ void sky() {
 	} else {
 		col = mix(col, ground, smoothstep(0.0, -0.08, h));
 	}
+	// The haze: about all of it at the horizon, a quarter 6 degrees up,
+	// almost none overhead; below the horizon, all haze.
+	float haze = 1.0 - exp(-haze_thick / (max(h, 0.0) + 0.012));
+	// Brighter on the moon's side, where the air scatters its light forward.
+	col = mix(col, haze_col * (1.0 + 1.5 * pow(toward, 3.0)), haze);
 
 	if (!AT_CUBEMAP_PASS && LIGHT0_ENABLED) {
 		// The disc, a little darker at its edge, with its seas.
@@ -111,7 +121,7 @@ void sky() {
 			float limb = sqrt(max(1.0 - dot(face, face), 0.0));
 			float seas = smoothstep(0.45, 0.7, texture(cloud_noise, face * 0.35 + 0.5).r);
 			vec3 surface = vec3(1.0, 0.97, 0.90) * (0.55 + 0.45 * limb) * (1.0 - 0.32 * seas);
-			col = mix(col, surface * moon_bright, disc);
+			col = mix(col, surface * moon_bright, disc * (1.0 - haze));
 		}
 	}
 	COLOR = col;
