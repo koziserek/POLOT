@@ -324,7 +324,10 @@ The sim opens on a start screen (`godot/menu.gd`) to pick the map, the time
 of day, the wind, the drone and the flight controller; the choices are
 remembered. Any scene put in `godot/maps/` shows up in the list, with the
 picture `maps/thumbs/<name>.jpg` if there is one. Esc in flight comes back to
-the start screen.
+the start screen. Between the two a loading screen (`godot/loading.gd`)
+names the map and reads it on a background thread with a bar; the last
+seconds, as the map sets itself up on the main thread, the screen stands
+still (Citadel v2: about 14 s in all on the RTX 5090).
 
 To skip it, name the map on the command line:
 `godot --path godot -- --map=res://maps/citadel.tscn`, with `--time=morning`
@@ -2347,7 +2350,10 @@ objects of the camera's pass and of the shadow passes, the main thread's CPU
 time per frame (from `/proc`), and whether the path is GPU-bound (GPU busy
 more than 85 % of the frame) or else which is the larger, the main thread's
 CPU time or the GPU's (`CPU>GPU`, `GPU>CPU`). `--series` adds every frame's
-numbers to the JSON.
+numbers to the JSON: frame time, scripts, render CPU, GPU (ms), draw calls
+(all, and of them in the shadow passes) and where the camera was (x, y,
+z), to find where on a path the slow frames are. `--toggle=clutter_shadows`
+keeps the clutter drawn but casting no shadow.
 
 With `--offscreen=wayland` the main thread and the graphics card take turns:
 the frame time is the main thread's time plus the GPU's, so both count in

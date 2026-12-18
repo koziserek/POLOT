@@ -501,6 +501,20 @@ wants tangents its mesh has not got. Harmless; not silenced.
   map's: frame by frame (bench `--series`), day and night alike have some
   10 frames in 8,000 over 2 ms. From the fields the tier walls hide nearly
   every house, so the city's lights show mostly from above.
+- Smoother frames and loading (after 0.5.2, Fable's step 3), measured
+  2026-12-18 at 3840x2160. At the game's settings (FSR 2 from 77 %): day
+  streets 147.6 fps (slowest 1 % 80.8), walls 157.1 (90.3); night streets
+  159.3 (94.9), walls 176.3 (100.8). The day streets' slow frames are where
+  the path hops over tier 2's cliff and runs along tier 3 (about x -90,
+  z 310, 75 to 90 m up): some 11,000 draw calls, 6,000 of them shadows, CPU
+  and GPU time adding up. Tried: a swapchain of 3 (worse: 1 % 65 against
+  79); the clutter casting no shadow (`--toggle=clutter_shadows`: +3 %,
+  1 % 78 -> 82; a quality trade, not adopted); the clutter hidden (+11 %,
+  1 % 95: what it costs to draw). Loading Citadel v2 from 18.8 s to 13.9 s
+  (kit_lod.gd's bake: a cache that never hit for the props, and the squares
+  merged in parallel by MeshMerge.merge_many); a loading screen
+  (loading.gd) whose bar moves only while the map is read, as the main
+  thread does the rest.
 - The waterfall (0.5.1): fine streaks along the fall, ragged thin edges,
   relief that catches the light (shaders/cascade.gdshader), and spray at
   its foot (waterfall_spray.gd), day and night. Looked at in pictures.
