@@ -28,7 +28,7 @@ const COLOUR := Color(1.0, 0.62, 0.30)
 const LANTERN := Vector2(1.6, 9.0)
 const LAMP_POST := Vector2(3.0, 16.0)
 
-## Cell -> [[position, is lamp post], ...].
+## Cell -> [positions (PackedVector3Array), lamp post or not (PackedByteArray)].
 var _grid := {}
 var _lights: Array[OmniLight3D] = []
 var _frame := 0
@@ -72,8 +72,15 @@ func collect(props: Node, glass: Array, lamp_posts: Array) -> void:
 			var p := xf * copy * centre
 			var key := Vector2i(floori(p.x / CELL), floori(p.z / CELL))
 			if not _grid.has(key):
-				_grid[key] = []
-			_grid[key].append([p, post])
+				_grid[key] = [PackedVector3Array(), PackedByteArray()]
+			var cell: Array = _grid[key]
+			# (Packed arrays are values: taken out, added to, put back.)
+			var places: PackedVector3Array = cell[0]
+			var posts: PackedByteArray = cell[1]
+			places.append(p)
+			posts.append(1 if post else 0)
+			cell[0] = places
+			cell[1] = posts
 			count += 1
 
 
@@ -81,8 +88,8 @@ func collect(props: Node, glass: Array, lamp_posts: Array) -> void:
 func positions() -> Array[Vector3]:
 	var out: Array[Vector3] = []
 	for cell: Array in _grid.values():
-		for item: Array in cell:
-			out.append(item[0])
+		for p: Vector3 in (cell[0] as PackedVector3Array):
+			out.append(p)
 	return out
 
 
@@ -112,34 +119,50 @@ func _process(_delta: float) -> void:
 		return
 	_last_eye = eye
 	_last_frame = _frame
-	var near: Array = []
+	# The lanterns within REACH, and the distance of the POOL-th nearest
+	# (the engine's own sort of their distances: no sorting in script).
+	var places := PackedVector3Array()
+	var posts := PackedByteArray()
+	var dists := PackedFloat32Array()
 	var span := int(ceil(REACH / CELL))
 	var here := Vector2i(floori(eye.x / CELL), floori(eye.z / CELL))
+	var limit := REACH * REACH
 	for dz in range(-span, span + 1):
 		for dx in range(-span, span + 1):
-			for item: Array in _grid.get(here + Vector2i(dx, dz), []):
-				var d := (item[0] as Vector3).distance_squared_to(eye)
-				if d < REACH * REACH:
-					near.append([d, item])
-	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	# Where there are more lanterns near than lights, every light is faded
-	# out by the distance of the last one given a light, so that none is
+			var cell: Array = _grid.get(here + Vector2i(dx, dz), [])
+			if cell.is_empty():
+				continue
+			var at: PackedVector3Array = cell[0]
+			var kind: PackedByteArray = cell[1]
+			for k in at.size():
+				var d := at[k].distance_squared_to(eye)
+				if d < limit:
+					places.append(at[k])
+					posts.append(kind[k])
+					dists.append(d)
+	# Where there are more lanterns near than lights, the furthest given one
+	# sets the reach, and every light is faded out by it, so that none is
 	# seen to come on as the nearest change.
-	var reach := REACH
-	if near.size() > POOL:
-		reach = minf(REACH, sqrt(near[POOL - 1][0]))
+	var cut := limit
+	if dists.size() > POOL:
+		var sorted := dists.duplicate()
+		sorted.sort()
+		cut = sorted[POOL - 1]
+	var reach := minf(REACH, sqrt(cut))
 	var begin := maxf(reach - FADE - 2.0, 4.0)
 	var length := maxf(reach - 2.0 - begin, 2.0)
-	for i in POOL:
-		var light := _lights[i]
-		if i >= near.size():
-			light.visible = false
+	var i := 0
+	for k in dists.size():
+		if dists[k] > cut or i >= POOL:
 			continue
-		var item: Array = near[i][1]
-		var spec := LAMP_POST if item[1] else LANTERN
-		light.global_position = item[0]
+		var light := _lights[i]
+		var spec := LAMP_POST if posts[k] else LANTERN
+		light.global_position = places[k]
 		light.distance_fade_begin = begin
 		light.distance_fade_length = length
 		light.light_energy = spec.x
 		light.omni_range = spec.y
 		light.visible = true
+		i += 1
+	for j in range(i, POOL):
+		_lights[j].visible = false
