@@ -141,9 +141,11 @@ static var rates: Array = STOCK_RATES.duplicate()
 ## `inverted` for throttle, roll, pitch and yaw (axes from 0), `deadzone`,
 ## `arm_kind` (0 keyboard only, 1 a switch reporting as a button, 2 a push
 ## button, 3 a switch on an axis, 4 the same armed on its low side) with
-## `arm_index`, and `reset_button` (-1: none).
+## `arm_index`, `reset_button` (-1: none), and `hold_kind` (a helicopter's
+## throttle hold: 0 the key only, 1 a switch on axis `hold_index`, 2 the same
+## held on its low side).
 const STOCK_INPUT := {"device": "", "custom": false, "axes": [2, 0, 1, 3], "inverted": [0, 0, 0, 0],
-	"deadzone": 0.0, "arm_kind": 3, "arm_index": 4, "reset_button": -1}
+	"deadzone": 0.0, "arm_kind": 3, "arm_index": 4, "reset_button": -1, "hold_kind": 0, "hold_index": 5}
 static var input: Dictionary = STOCK_INPUT.duplicate(true)
 ## Setups (stick curves, camera tilt, the controller and its mapping, the
 ## flight controller) are kept by name as files here.
@@ -213,7 +215,7 @@ static func _whole_input(kept: Variant) -> Dictionary:
 static func apply_input(drone: Object) -> void:
 	drone.set_input_map(String(input["device"]), bool(input["custom"]), PackedInt32Array(input["axes"]),
 			PackedInt32Array(input["inverted"]), float(input["deadzone"]), int(input["arm_kind"]),
-			int(input["arm_index"]), int(input["reset_button"]))
+			int(input["arm_index"]), int(input["reset_button"]), int(input["hold_kind"]), int(input["hold_index"]))
 
 
 ## The names of the setups kept, in order.

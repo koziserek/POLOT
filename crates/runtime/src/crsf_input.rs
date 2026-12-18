@@ -231,6 +231,7 @@ fn read(port: Port, hub: &Weak<InputHub>) {
     let mut buf = [0u8; 256];
     let mut last_sticks: Option<Instant> = None;
     let mut arm_channel = None;
+    let mut hold_channel = None;
     let mut quality = 0u8;
     let mut named_quality = None;
     loop {
@@ -254,6 +255,7 @@ fn read(port: Port, hub: &Weak<InputHub>) {
                         hub.set_device(None);
                         named_quality = None;
                         arm_channel = None;
+                        hold_channel = None;
                     }
                 } else if let Some(ch) = channels(payload) {
                     last_sticks = Some(Instant::now());
@@ -276,6 +278,11 @@ fn read(port: Port, hub: &Weak<InputHub>) {
                         arm_channel = Some(on);
                         hub.set_arm_switch(on);
                     }
+                    let hold = if map.custom { map.hold_axis(stick) } else { None };
+                    if let Some(on) = hold.filter(|&on| hold_channel != Some(on)) {
+                        hold_channel = Some(on);
+                        hub.set_throttle_hold(on);
+                    }
                 }
             }
             LINK_STATISTICS => {
@@ -292,6 +299,7 @@ fn read(port: Port, hub: &Weak<InputHub>) {
                 last_sticks = None;
                 named_quality = None;
                 arm_channel = None;
+                hold_channel = None;
             }
             Some(_) if named_quality != Some(quality / 10) => {
                 named_quality = Some(quality / 10);

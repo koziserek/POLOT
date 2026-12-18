@@ -81,11 +81,15 @@ var _pad_bar: Array[ProgressBar] = []
 var _pad_arm_kind: OptionButton
 var _pad_arm_index: SpinBox
 var _pad_reset: SpinBox
+var _pad_hold_kind: OptionButton
+var _pad_hold_index: SpinBox
+var _pad_held: Label
 var _pad_deadzone: SpinBox
 var _pad_raw: Label
 var _pad_armed: Label
 var _pad_hint: Label
-## What "Find" is waiting for: "" nothing, "axis0".."axis3", "arm", "reset";
+## What "Find" is waiting for: "" nothing, "axis0".."axis3", "arm", "reset",
+## "hold";
 ## since when, and what the device said then.
 var _finding := ""
 var _finding_since := 0
@@ -540,6 +544,7 @@ func _show_track() -> void:
 const PAD_FUNCTIONS := ["Throttle", "Roll", "Pitch", "Yaw"]
 const PAD_ARM_KINDS := ["the keyboard only (Space)", "a switch that reports as a button", "a push button: press to arm, press to disarm",
 	"a switch on an axis (a radio's channel)", "a switch on an axis, armed on its low side"]
+const PAD_HOLD_KINDS := ["the keyboard only (C)", "a switch on an axis (a radio's channel)", "a switch on an axis, held on its low side"]
 
 
 func _open_pad() -> void:
@@ -627,6 +632,29 @@ func _open_pad() -> void:
 		arm_row.add_child(find_arm)
 		_pad_armed = Label.new()
 		arm_row.add_child(_pad_armed)
+		# A helicopter's throttle hold: the motor stopped, still armed.
+		var hold_row := HBoxContainer.new()
+		hold_row.add_theme_constant_override("separation", 10)
+		box.add_child(hold_row)
+		var hold_label := Label.new()
+		hold_label.text = "Throttle hold (helicopter) with"
+		hold_row.add_child(hold_label)
+		_pad_hold_kind = OptionButton.new()
+		for kind in PAD_HOLD_KINDS:
+			_pad_hold_kind.add_item(kind)
+		_pad_hold_kind.item_selected.connect(func(_i: int) -> void: _pad_changed())
+		hold_row.add_child(_pad_hold_kind)
+		_pad_hold_index = SpinBox.new()
+		_pad_hold_index.min_value = 1
+		_pad_hold_index.max_value = 32
+		_pad_hold_index.value_changed.connect(func(_v: float) -> void: _pad_changed())
+		hold_row.add_child(_pad_hold_index)
+		var find_hold := Button.new()
+		find_hold.text = "Find"
+		find_hold.pressed.connect(_find.bind("hold"))
+		hold_row.add_child(find_hold)
+		_pad_held = Label.new()
+		hold_row.add_child(_pad_held)
 		var more := HBoxContainer.new()
 		more.add_theme_constant_override("separation", 10)
 		box.add_child(more)
@@ -694,6 +722,8 @@ func _fill_pad() -> void:
 	_pad_arm_kind.select(clampi(int(Settings.input["arm_kind"]), 0, PAD_ARM_KINDS.size() - 1))
 	_pad_arm_index.set_value_no_signal(int(Settings.input["arm_index"]) + 1)
 	_pad_reset.set_value_no_signal(int(Settings.input["reset_button"]) + 1)
+	_pad_hold_kind.select(clampi(int(Settings.input["hold_kind"]), 0, PAD_HOLD_KINDS.size() - 1))
+	_pad_hold_index.set_value_no_signal(int(Settings.input["hold_index"]) + 1)
 	_pad_deadzone.set_value_no_signal(float(Settings.input["deadzone"]))
 	_pad_changed()
 
@@ -713,10 +743,13 @@ func _pad_changed() -> void:
 		"custom": custom, "axes": axes, "inverted": inverted, "deadzone": _pad_deadzone.value,
 		"arm_kind": _pad_arm_kind.selected, "arm_index": int(_pad_arm_index.value) - 1,
 		"reset_button": int(_pad_reset.value) - 1,
+		"hold_kind": _pad_hold_kind.selected, "hold_index": int(_pad_hold_index.value) - 1,
 	}
 	_pad_arm_kind.disabled = not custom
 	_pad_arm_index.editable = custom and _pad_arm_kind.selected > 0
 	_pad_reset.editable = custom
+	_pad_hold_kind.disabled = not custom
+	_pad_hold_index.editable = custom and _pad_hold_kind.selected > 0
 	_pad_deadzone.editable = custom
 	Settings.apply_input(_pad)
 
@@ -755,6 +788,8 @@ func _process(_delta: float) -> void:
 		_pad_bar[k].value = sticks[k]
 	_pad_armed.text = "ARM SWITCH ON" if _pad.get_arm_switch() else ""
 	_pad_armed.modulate = Color(1.0, 0.5, 0.4)
+	_pad_held.text = "THROTTLE HOLD ON" if _pad.get_throttle_hold() else ""
+	_pad_held.modulate = Color(1.0, 0.75, 0.3)
 
 	if _finding == "":
 		_pad_hint.text = "\"Find\" waits for you to move that stick fully, flip the switch or press the button."
@@ -764,7 +799,7 @@ func _process(_delta: float) -> void:
 		_finding = ""
 		return
 	var wants_button := _finding == "reset" or (_finding == "arm" and _pad_arm_kind.selected in [1, 2])
-	_pad_hint.text = ("Press the button now" if _finding == "reset" else ("Flip the arm switch or press the arm button now" if _finding == "arm" else "Move the %s stick to its end now" % PAD_FUNCTIONS[int(_finding.right(1))].to_lower())) + "  (%d s)" % ceili(left)
+	_pad_hint.text = ("Press the button now" if _finding == "reset" else ("Flip the throttle-hold switch to hold now" if _finding == "hold" else ("Flip the arm switch or press the arm button now" if _finding == "arm" else "Move the %s stick to its end now" % PAD_FUNCTIONS[int(_finding.right(1))].to_lower()))) + "  (%d s)" % ceili(left)
 	# A button newly held.
 	var fresh := buttons & ~_finding_buttons
 	if fresh != 0 and (_finding == "reset" or _finding == "arm"):
@@ -793,6 +828,9 @@ func _process(_delta: float) -> void:
 				# Armed on the side it was flipped to.
 				_pad_arm_kind.select(3 if axes[which] > 0.0 else 4)
 				_pad_arm_index.value = which + 1
+			elif _finding == "hold":
+				_pad_hold_kind.select(1 if axes[which] > 0.0 else 2)
+				_pad_hold_index.value = which + 1
 			else:
 				var k := int(_finding.right(1))
 				_pad_axis[k].value = which + 1

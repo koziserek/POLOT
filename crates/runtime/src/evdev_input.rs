@@ -188,11 +188,12 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
 
     // Position of the arm switch on an axis when last looked at.
     let mut arm_channel = None;
+    let mut hold_channel = None;
     match hub.upgrade() {
         Some(hub) => {
             hub.set_device(Some(name.clone()));
             let map = hub.map();
-            publish(&hub, &map, layout, &axes, pressed, &mut arm_channel);
+            publish(&hub, &map, layout, &axes, pressed, &mut arm_channel, &mut hold_channel);
             if map.custom {
                 if let ArmControl::HeldButton(i) = map.arm {
                     hub.set_arm_switch(pressed & (1 << i) != 0);
@@ -270,7 +271,7 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
                 _ => {}
             }
         }
-        publish(&hub, &map, layout, &axes, pressed, &mut arm_channel);
+        publish(&hub, &map, layout, &axes, pressed, &mut arm_channel, &mut hold_channel);
     }
 }
 
@@ -281,6 +282,7 @@ fn publish(
     axes: &[Axis],
     pressed: u32,
     arm_channel: &mut Option<bool>,
+    hold_channel: &mut Option<bool>,
 ) {
     hub.set_raw(axes.iter().map(|a| a.value), pressed);
     if map.custom {
@@ -293,6 +295,13 @@ fn publish(
             if *arm_channel != Some(on) {
                 *arm_channel = Some(on);
                 hub.set_arm_switch(on);
+            }
+        }
+        // The same for the throttle hold, so that its key still works.
+        if let Some(on) = map.hold_axis(axis) {
+            if *hold_channel != Some(on) {
+                *hold_channel = Some(on);
+                hub.set_throttle_hold(on);
             }
         }
         return;

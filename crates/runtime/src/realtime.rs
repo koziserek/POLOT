@@ -331,6 +331,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             pitch: input.pitch,
             yaw: input.yaw,
             armed,
+            throttle_hold: input.throttle_hold,
             ..Controls::default()
         });
 

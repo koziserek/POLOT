@@ -472,8 +472,8 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 /// The built-in flight controller's helicopter part: the governor on while
 /// armed, collective from the throttle stick, the swashplate's tilt from
 /// the roll and pitch rates asked for, the tail from the yaw rate. With the
-/// arm switch off the motor stops but the controls keep working: that is a
-/// model helicopter's throttle hold, and it lands in autorotation.
+/// arm switch off in the air, or the throttle hold on, the motor stops but
+/// the controls keep working, to land in autorotation.
 #[derive(Clone, Debug, Default)]
 pub struct HeliControl {
     /// Integral terms: disc tilt about body X and Z (rad), tail servo.
@@ -541,7 +541,7 @@ impl HeliControl {
         }
         surfaces[TAIL_SERVO] = tail;
         let mut motors = [0.0; crate::params::MAX_ROTORS];
-        if c.armed {
+        if c.armed && !c.throttle_hold {
             motors[0] = h.governed_signal();
         }
         (motors, surfaces)
@@ -811,6 +811,37 @@ mod tests {
         assert!(slowest > 0.4 * h.headspeed, "rotor slowed to {} rpm", rpm(slowest));
         assert!(velocity.y > -2.0, "landed hard: {velocity}");
         assert!(velocity.length() < 4.0, "landed fast: {velocity}");
+        assert!(up(&sim) > 0.9);
+    }
+
+    /// The throttle hold stops the motor with the craft still armed and its
+    /// controls working; let go, the governor brings the rotor back (a
+    /// bailout from a practice autorotation).
+    #[test]
+    fn the_throttle_hold_stops_the_motor_and_lets_go_again() {
+        let (p, h) = heli();
+        let mut sim = flying(80.0, FlightMode::Angle);
+        let mut c = Controls { armed: true, throttle: p.hover_throttle(), ..Controls::default() };
+        run(&mut sim, 0.5, &c, |_| {});
+        assert!(sim.motor_commands[0] > 0.5);
+        c.throttle_hold = true;
+        c.throttle = 0.5 - 2.0 / 24.0;
+        let mut worked = false;
+        run(&mut sim, 3.0, &c, |s| {
+            assert_eq!(s.motor_commands[0], 0.0, "motor driven in the hold");
+            worked |= s.surface_commands[SWASH_SERVOS[0]] != 0.0;
+        });
+        assert!(worked, "the swashplate stopped working in the hold");
+        let held = sim.state.rotor_speed[0];
+        println!("after 3 s held: {:.0} rpm, sinking {:.1} m/s", rpm(held), -sim.state.velocity.y);
+        assert!(held > 0.5 * h.headspeed, "rotor slowed to {} rpm", rpm(held));
+        c.throttle_hold = false;
+        c.throttle = p.hover_throttle();
+        run(&mut sim, 6.0, &c, |_| {});
+        let back = sim.state.rotor_speed[0];
+        println!("6 s after letting go: {:.0} rpm, at {:.1} m", rpm(back), sim.state.position.y);
+        assert!(sim.motor_commands[0] > 0.5);
+        assert!(back > 0.9 * h.headspeed, "rotor only back to {} rpm", rpm(back));
         assert!(up(&sim) > 0.9);
     }
 }

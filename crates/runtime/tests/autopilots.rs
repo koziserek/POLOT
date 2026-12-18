@@ -454,6 +454,86 @@ fn ardupilot_hovers_the_heli_in_loiter_and_lands_it() {
     wait_for("ESC off", Duration::from_secs(3), &rt, |s| s.motor_commands[0] == 0.0);
 }
 
+/// The helicopter's throttle hold on ArduCopter: up to 40 m in stabilize,
+/// the hold on (the motor interlock down, the firmware still armed), the
+/// collective lowered so that the rotor keeps turning in the descent, then
+/// the hold off at 15 m and the governor's ramp brings the rotor back in
+/// time to catch it (a practice autorotation with a power recovery).
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_heli_throttle_hold_autorotates_and_recovers() {
+    let _one = exclusive();
+    let params = Airframe::Heli.params();
+    let h = params.heli.unwrap();
+    let dir = Workdir::new("heli-hold");
+    let fc = Firmware::ArduPilot.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), Vec3::Y * params.stance(), 0.0);
+    rt.set_mode(FlightMode::Angle);
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    println!("--- {} throttle hold", rt.fc_name());
+    arm(&rt, &hub, 1);
+    spool_up(&rt, &h);
+    let hover = params.hover_throttle();
+    hub.set_sticks(hover + 0.12, 0.0, 0.0, 0.0);
+    wait_for("climb to 40 m", Duration::from_secs(40), &rt, |s| s.state.position.y > 40.0);
+    hub.set_sticks(hover, 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(2));
+
+    // The hold: three degrees of negative collective.
+    hub.set_throttle_hold(true);
+    hub.set_sticks(0.5 - 3.0 / 24.0, 0.0, 0.0, 0.0);
+    wait_for("ESC off in the hold", Duration::from_secs(5), &rt, |s| s.motor_commands[0] == 0.0);
+    assert_eq!(rt.fc_status().armed, Some(true), "the hold disarmed it");
+    let (mut slowest, mut sink) = (f32::MAX, 0.0f32);
+    let s = loop {
+        sleep(Duration::from_millis(20));
+        let s = rt.snapshot();
+        assert_eq!(s.motor_commands[0], 0.0, "motor driven in the hold");
+        slowest = slowest.min(s.state.rotor_speed[0]);
+        sink = sink.max(-s.state.velocity.y);
+        if s.state.position.y < 15.0 || s.on_ground {
+            break s;
+        }
+    };
+    let rpm = |w: f32| w * 60.0 / std::f32::consts::TAU;
+    println!(
+        "held from {:.0} m to {:.1} m: rotor slowest {:.0} rpm, sinking up to {sink:.1} m/s, up {}",
+        40.0,
+        s.state.position.y,
+        rpm(slowest),
+        s.state.rotation * Vec3::Y
+    );
+    assert!(slowest > 0.6 * h.headspeed, "rotor slowed to {:.0} rpm", rpm(slowest));
+    assert!((s.state.rotation * Vec3::Y).y > 0.9, "tipped in the descent");
+
+    // Power back: the interlock up, the governor ramps the rotor up.
+    hub.set_throttle_hold(false);
+    hub.set_sticks(hover + 0.1, 0.0, 0.0, 0.0);
+    let back = wait_for("rotor back to speed", Duration::from_secs(10), &rt, |s| {
+        s.state.rotor_speed[0] > 0.95 * h.headspeed
+    });
+    println!("rotor back at {:.1} m", back.state.position.y);
+    let mut lowest = back.state.position.y;
+    for _ in 0..150 {
+        sleep(Duration::from_millis(20));
+        let s = rt.snapshot();
+        lowest = lowest.min(s.state.position.y);
+        assert!(!s.on_ground || s.state.velocity.length() < 3.0, "hit the ground at {}", s.state.velocity);
+    }
+    let s = rt.snapshot();
+    println!("lowest {lowest:.1} m, then climbing at {:.1} m/s", s.state.velocity.y);
+    assert!(s.state.velocity.y > -0.5, "still sinking at {} m/s", s.state.velocity.y);
+
+    // Down and off.
+    hub.set_sticks(hover - 0.06, 0.0, 0.0, 0.0);
+    wait_for("touchdown", Duration::from_secs(60), &rt, |s| s.on_ground);
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    sleep(Duration::from_secs(1));
+    hub.set_arm_switch(false);
+    wait_for("ESC off", Duration::from_secs(3), &rt, |s| s.motor_commands[0] == 0.0);
+}
+
 /// The helicopter on PX4's autonomy setup: arm in position mode, wait for
 /// PX4 to wind the rotor up, climb on the stick, hold its place with the
 /// sticks centred, and land on the stick (PX4 disarms by itself).

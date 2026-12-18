@@ -213,9 +213,12 @@ helicopter descends quickly; keep the stick low on the ground only briefly
 arming starts the governor, which brings the rotor up to speed in about
 three seconds (wait for it before lifting); the controller flies it by
 rates in acro and levels it in angle and horizon, with the hover's bank
-taken into account. Disarming in the air stops the motor but not the
-controls, as a model's throttle hold: lower the collective at once to keep
-the rotor turning, and flare at the bottom.
+taken into account. The throttle hold (C, or a switch of the radio's set
+under "Throttle hold" in the controller's mapping) stops the motor with the
+craft still armed and the controls working: lower the collective at once
+to keep the rotor turning, and flare at the bottom; let go of it and the
+governor brings the rotor back, for a power recovery. Disarming in the air
+does the same, but then the rotor must spool up from the start.
 
 On ArduPilot (ArduCopter built for a traditional helicopter, `arducopter-heli`,
 by the same script) the arm switch arms, and once the firmware has armed it
@@ -224,10 +227,14 @@ rotor: about three seconds of governor ramp. The collective is the same
 straight line from -12 to +12 degrees in stabilize as in acro (H_COL_MIN
 1250, H_COL_MAX 1750, IM_STB_COL_* straight). Stabilize self-levels and
 holds the heading; acro flies by rates; loiter and altitude hold work on the
-GPS and the barometer with the stick in the middle. Disarming in the air
-stops the rotor's drive; autorotation through ArduPilot (the interlock off
-while armed) has not been tried, nor has inverted flight. Betaflight does
-not fly it.
+GPS and the barometer with the stick in the middle. The throttle hold (C)
+lowers the interlock with the firmware still armed: the rotor's drive stops
+for autorotation, and when the hold is let go the interlock goes up again
+and ArduPilot's governor ramp brings the rotor back (from 40 m with the
+collective at -3 degrees the rotor kept above 1350 rpm, and let go at 15 m
+it was back at speed by 8 m). Disarming in the air also stops the rotor's
+drive. Inverted flight has not been tried. Betaflight does not fly it; on
+PX4 and Rotorflight the hold is not passed on.
 
 On PX4 (both setups) it is PX4's own helicopter airframe (`CA_AIRFRAME 11`,
 tail on a servo: `heli_settings` in `crates/runtime/src/px4.rs`), flown by

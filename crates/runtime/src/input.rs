@@ -17,6 +17,8 @@ pub struct PilotInput {
     /// Position of the arm switch. Whether the quad actually arms is decided
     /// by the sim loop (throttle must be low first).
     pub arm_switch: bool,
+    /// A helicopter's throttle hold: the motor stopped, the craft armed.
+    pub throttle_hold: bool,
 }
 
 /// What arms the craft, in a mapping of the pilot's own.
@@ -57,6 +59,9 @@ pub struct InputMap {
     pub arm: ArmControl,
     /// The button that puts the craft back on its pad.
     pub reset_button: Option<usize>,
+    /// A helicopter's throttle hold on a switch on an axis (a radio's
+    /// channel): which, and whether it holds on its low side.
+    pub hold: Option<(usize, bool)>,
 }
 
 impl Default for InputMap {
@@ -68,6 +73,7 @@ impl Default for InputMap {
             deadzone: 0.0,
             arm: ArmControl::None,
             reset_button: None,
+            hold: None,
         }
     }
 }
@@ -101,6 +107,11 @@ impl InputMap {
         [(read(0) + 1.0) * 0.5, dead(read(1)), dead(read(2)), dead(read(3))]
     }
 
+    /// Where the throttle-hold switch stands, if there is one.
+    pub fn hold_axis(&self, axis: impl Fn(usize) -> f32) -> Option<bool> {
+        self.hold.map(|(index, inverted)| (axis(index) > 0.0) != inverted)
+    }
+
     /// Where an arm switch on an axis stands, if that is what arms.
     pub fn arm_axis(&self, axis: impl Fn(usize) -> f32) -> Option<bool> {
         match self.arm {
@@ -132,6 +143,9 @@ mod tests {
         assert_eq!(pitch, 0.0, "inside the dead zone");
         assert_eq!(yaw, -1.0);
         assert_eq!(map.arm_axis(axis), Some(true), "low side arms when inverted");
+        assert_eq!(map.hold_axis(axis), None);
+        let held = InputMap { hold: Some((0, false)), ..map.clone() };
+        assert_eq!(held.hold_axis(axis), Some(true));
         // An axis the device does not have reads as centred.
         let far = InputMap { axes: [(9, false); 4], ..map };
         assert_eq!(far.sticks(axis), [0.5, 0.0, 0.0, 0.0]);
@@ -206,6 +220,14 @@ impl InputHub {
 
     pub fn toggle_arm_switch(&self) {
         self.update(|s| s.input.arm_switch = !s.input.arm_switch);
+    }
+
+    pub fn set_throttle_hold(&self, on: bool) {
+        self.update(|s| s.input.throttle_hold = on);
+    }
+
+    pub fn toggle_throttle_hold(&self) {
+        self.update(|s| s.input.throttle_hold = !s.input.throttle_hold);
     }
 
     /// Ask the sim to respawn. Also flips the arm switch off, so the quad

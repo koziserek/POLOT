@@ -239,10 +239,10 @@ The firmware tests use fixed ports, so run them one at a time
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (87 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
+| Core (89 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, the throttle hold and the governor bringing the rotor back after it, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
 | Runtime units (44, and 1 ignored) | Frames (and back from the globe), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
 | `betaflight` (8) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism | pass |
-| `autopilots` (30) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
+| `autopilots` (33) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing, and through the throttle hold (the interlock down while armed) from 40 m in autorotation with a power recovery at 15 m; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
 | Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
 | Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a glowing material keeping its glow, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
@@ -365,8 +365,8 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   its RPM filter and blackbox, and how its default yaw precompensation and
   cyclic cross-coupling suit the model; the governor overshoots by about 7 %
   at the end of the spool-up.
-- The helicopter from the sticks; its autorotation through ArduPilot (the
-  motor interlock off while armed: the bridge has no switch for it); inverted
+- The helicopter from the sticks; a full autorotation to the ground through
+  ArduPilot's throttle hold (tested with a power recovery at 15 m); inverted
   flight; ArduPilot's own governor (`H_RSC_MODE 4`), which would need the
   rotor speed sent to it.
 
@@ -522,10 +522,11 @@ wants tangents its mesh has not got. Harmless; not silenced.
   30 degree bank); the hill shader's optional `weathering` of the keel and
   cliffs seen from afar (left off: pictures at 0, 1 and 2 for the user);
   the night's lantern light volumes looked at frame by frame in flight under
-  FSR 2 at 77 % (`tools/flyin.gd --step=0.33 --settle=1`): steady. Not yet:
-  a throttle-hold switch for the helicopter on ArduPilot (the motor
-  interlock off while armed, for autorotation: a control, a key and a
-  radio channel, the bridge, and a run of the autopilot tests).
+  FSR 2 at 77 % (`tools/flyin.gd --step=0.33 --settle=1`): steady. The
+  helicopter's throttle hold: C in flight, or a radio switch set in the
+  controller's mapping; the built-in controller stops the motor and
+  ArduPilot gets the interlock lowered while armed (a core test and an
+  autopilot test with a power recovery); PX4 and Rotorflight are not told.
 - The waterfall (0.5.1): fine streaks along the fall, ragged thin edges,
   relief that catches the light (shaders/cascade.gdshader), and spray at
   its foot (waterfall_spray.gd), day and night. Looked at in pictures.

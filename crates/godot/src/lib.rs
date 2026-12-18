@@ -907,6 +907,19 @@ impl Drone {
         self.hub.toggle_arm_switch();
     }
 
+    /// Flip a helicopter's throttle hold: the motor stopped, the craft
+    /// still armed and its controls working (for autorotation).
+    #[func]
+    fn toggle_throttle_hold(&self) {
+        self.hub.toggle_throttle_hold();
+    }
+
+    /// Whether the throttle hold is on.
+    #[func]
+    fn get_throttle_hold(&self) -> bool {
+        self.hub.latest().0.throttle_hold
+    }
+
     /// Disarm and return to where the node was when the scene started.
     #[func]
     fn reset(&self) {
@@ -1165,7 +1178,9 @@ impl Drone {
     /// other way; `deadzone` is the play round centre; `arm_kind` is 0 for
     /// nothing, 1 a switch reporting as button `arm_index`, 2 a push button,
     /// 3 a switch on axis `arm_index`, 4 the same armed on its low side;
-    /// `reset_button` puts the craft back on its pad (-1 for none).
+    /// `reset_button` puts the craft back on its pad (-1 for none);
+    /// `hold_kind` 1 puts a helicopter's throttle hold on the high side of
+    /// axis `hold_index`, 2 on its low side, 0 leaves it to the key.
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn set_input_map(
@@ -1178,6 +1193,8 @@ impl Drone {
         arm_kind: i32,
         arm_index: i32,
         reset_button: i32,
+        hold_kind: i32,
+        hold_index: i32,
     ) {
         let mut map = InputMap {
             device: device.to_string(),
@@ -1199,6 +1216,10 @@ impl Drone {
             _ => ArmControl::None,
         };
         map.reset_button = (reset_button >= 0).then_some(reset_button as usize);
+        map.hold = match hold_kind {
+            1 | 2 if custom => Some((hold_index.max(0) as usize, hold_kind == 2)),
+            _ => None,
+        };
         self.hub.set_map(map);
     }
 

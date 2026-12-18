@@ -894,7 +894,7 @@ mod tests {
     #[test]
     fn the_sticks_go_in_rotorflights_channel_order() {
         let state = State::default();
-        let mut c = Controls { throttle: 0.75, roll: 1.0, pitch: -0.5, yaw: 0.2, armed: false, mode: FlightMode::Acro };
+        let mut c = Controls { throttle: 0.75, roll: 1.0, pitch: -0.5, yaw: 0.2, armed: false, mode: FlightMode::Acro, ..Controls::default() };
         let rc = rc_channels(&input(&c, &state), true);
         assert_eq!(rc, [2000, 1250, 1000, 1600, 1750, 1000, 1000, 1000]);
         c.armed = true;

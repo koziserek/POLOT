@@ -12,7 +12,8 @@ extends Node3D
 ## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
 ## arrow keys pitch + roll.
 ## Always: Space = arm / disarm, R = reset, T = catapult the plane into the air
-## (where there is no room to take off), 1-9 = jump to a spawn point, F2 = next flight
+## (where there is no room to take off), C = the helicopter's throttle hold
+## (the motor stopped, still armed: autorotation), 1-9 = jump to a spawn point, F2 = next flight
 ## controller, J / K = tilt the camera down / up by 5 degrees, H / L = narrow /
 ## widen its field of view by 5 degrees, F = fisheye lens on / off, B = the
 ## look of a small camera on / off (see `camera_look.gdshader`), G = gimbal
@@ -615,6 +616,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				drone.toggle_arm()
 			KEY_T:
 				drone.launch()
+			KEY_C:
+				_toggle_throttle_hold()
 			KEY_R:
 				key_throttle = 0.0
 				drone.reset()
@@ -742,6 +745,23 @@ func _next_flight_mode() -> void:
 	Radio.say(said)
 
 
+## The helicopter's throttle hold: the motor stopped with the craft armed
+## and its controls working, to practise autorotation. The built-in
+## controller and ArduPilot take it; the others are not told.
+func _toggle_throttle_hold() -> void:
+	if not drone.is_heli():
+		Radio.say("throttle hold is for the helicopter")
+		return
+	drone.toggle_throttle_hold()
+	var on: bool = drone.get_throttle_hold()
+	if not on:
+		Radio.say("throttle hold off: the governor spools the rotor back up")
+	elif current_fc in [FC_BUILTIN, FC_ARDUPILOT_SITL]:
+		Radio.say("throttle hold on: motor stopped; lower the collective, flare at the bottom")
+	else:
+		Radio.say("throttle hold on, but only the built-in controller and ArduPilot heed it")
+
+
 func _apply_prop_volume(volume: float) -> void:
 	drone.set_sound_volume(0.0 if muted else volume)
 
@@ -754,6 +774,7 @@ const HELP := [
 		["R", "reset to the spawn point"],
 		["1 - 9", "jump to a spawn point"],
 		["T", "catapult the plane into the air"],
+		["C", "helicopter: throttle hold, the motor stopped but still armed (autorotation)"],
 		["F2", "next flight controller"],
 		["F3", "racing line: the fastest line round the course for this drone"],
 		["F6", "radio link realism: the video link fades with distance and walls, or is ideal"],
@@ -1311,6 +1332,8 @@ func _update_hud() -> void:
 				state = "ARMED BY THE FIRMWARE"
 	if drone.is_turtle():
 		state = "TURTLE MODE (Z): push the stick to a side" if drone.is_armed() else "TURTLE MODE (Z): arm to turn over"
+	if drone.is_heli() and drone.get_throttle_hold():
+		state += "  |  THROTTLE HOLD (C)"
 	if drone.is_noclip():
 		state += "  |  NOCLIP (X)"
 	if not _mode_label().is_empty():

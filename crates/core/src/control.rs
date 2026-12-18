@@ -50,6 +50,9 @@ pub struct Controls {
     /// -1..1
     pub yaw: f32,
     pub armed: bool,
+    /// A helicopter's throttle hold: armed, the controls working, the motor
+    /// stopped (for autorotation). Nothing else heeds it.
+    pub throttle_hold: bool,
     /// Set by the sim from `Sim::mode`, for the controller to read.
     pub mode: FlightMode,
 }

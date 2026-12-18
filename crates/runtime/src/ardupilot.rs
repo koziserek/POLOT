@@ -583,7 +583,10 @@ impl ArduPilotSitl {
             self.arm_switch_on = since;
             let armed = self.watch.as_ref().and_then(|w| w.status().armed);
             let waited = since.is_some_and(|t| self.time - t > if armed.is_some() { 0.5 } else { 3.0 });
-            rc[7] = if waited && armed != Some(false) { 2000 } else { 1000 };
+            // Down again with the throttle hold: the rotor's drive off, the
+            // craft still armed, for autorotation.
+            let hold = input.controls.throttle_hold;
+            rc[7] = if waited && armed != Some(false) && !hold { 2000 } else { 1000 };
         }
         // Out of its reach the lidar reads beyond its limits.
         let rng = match self.range {
