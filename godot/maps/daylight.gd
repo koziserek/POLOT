@@ -71,6 +71,11 @@ static func apply(map: Node, time: String) -> void:
 
 	var skies: Dictionary = map.get_meta("skies", {})
 	var photo: Array = skies.get(time, [])
+	if not photo.is_empty() and not ResourceLoader.exists(photo[0]):
+		# Left out of a build (the Windows one keeps the midday photograph
+		# only, to stay under 2 GiB): the map's own sky stays, lit for the
+		# time asked for.
+		photo = []
 	if not photo.is_empty():
 		# The photograph says where the sun stands.
 		elevation = maxf(photo[2], 1.5)
