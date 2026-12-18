@@ -444,10 +444,11 @@ wants tangents its mesh has not got. Harmless; not silenced.
   and all) needs `godot/maps/citadel_v2/fab/` (1.2 GB of copies of the kits'
   meshes and textures), which is not in the repository: a clean clone does
   not have it, and has to bake it again with the kits installed or restore
-  it from a backup. Its stored tracks have no shipped racing line
-  yet (worked out live the first time), and the citadel's own shipped lines
-  were not worked out again after the barbican was shortened to 50 m: tracks
-  whose gates moved with it are worked out live too. Rebaking v2 from the
+  it from a backup. Its stored tracks have shipped racing lines since
+  2026-12-18 (227 of 248, the night map's the same; 1373 lines in all). The
+  generated citadel's own lap fails at its first gate, by the keel's tip,
+  for every airframe since the barbican was shortened, and is worked out
+  live, as are the others left out. Rebaking v2 from the
   scripts (`tools/bake_citadel_v2.gd`) throws away changes made to it by
   hand.
 - The kit towers on the ring walls of tiers 2 to 7 are still solid; the
