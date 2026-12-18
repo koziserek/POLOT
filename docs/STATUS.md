@@ -486,7 +486,11 @@ wants tangents its mesh has not got. Harmless; not silenced.
 - Citadel v2 by night (0.5.1, `maps/citadel_v2_night.tscn`):
   moon, night sky, lit windows by household, lanterns lit with a pool of
   64 real lights, glowing points for the city from afar, volumetric fog and
-  mist; after an art review (Fable), moonlight with more shape, a lighter
+  mist (since replaced by fog per pixel: the mist over the fields and a
+  fog slab in each tier, thick in tiers 1 and 2, none above tier 5;
+  silhouettes in it darker than the fog, where the volumetric mist had
+  ringed them with light; streets 151 and walls 162 fps against 152 and
+  167 before, three runs each); after an art review (Fable), moonlight with more shape, a lighter
   horizon, the city's warm glow from afar, a light volume at every lantern
   beyond the real lights, greyer colours. From the user's comparison
   pictures: the moon from the south at 30 degrees, the middle darkness

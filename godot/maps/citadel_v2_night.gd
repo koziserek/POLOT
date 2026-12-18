@@ -39,6 +39,23 @@ const FOG_DENSITY := 0.0007
 ## The moon's shadow: ranges (2 or 4) and reach (m).
 const MOON_SHADOW := Vector2(2.0, 400.0)
 const MIST_TOP := 22.0
+## The fog per tier (shaders/night_fog.gdshader): inner and outer radius,
+## floor and top (m: from the tier's floor to the top of the wall that holds
+## it), extinction per metre at the floor and its scale height (m). Thick
+## in tiers 1 and 2, less in 3, thin in 4 and 5; none above.
+const TIER_FOG := [
+	[400.0, 470.0, 0.0, 28.0, 0.03, 40.0],
+	[335.0, 400.0, 35.56, 45.6, 0.03, 40.0],
+	[272.0, 335.0, 71.12, 81.1, 0.015, 40.0],
+	[210.0, 272.0, 106.68, 116.7, 0.006, 6.0],
+	[150.0, 210.0, 142.24, 152.2, 0.006, 6.0],
+]
+## Outside the outer wall, each as extinction per metre at the plain's level
+## and scale height (m): mist on the ground (in drifts) and haze above it.
+const OUTSIDE_MIST := Vector2(0.04, 6.0)
+const OUTSIDE_HAZE := Vector2(0.003, 60.0)
+## The fog's light, times the haze's colour.
+const FOG_LIGHT := 2.4
 ## The moonlit sky's sheen on the water (water.gdshader `sky_sheen`).
 const WATER_SHEEN := Color(0.10, 0.13, 0.19)
 ## How far one sees across the land by night (m): the haze has all but
@@ -182,9 +199,16 @@ func _night_environment() -> void:
 	# the colour the sky has at the horizon.
 	env.fog_aerial_perspective = 0.0
 	env.fog_sky_affect = 0.0
-	# Far off, mist lies in the low ground (height fog).
-	env.fog_height = MIST_TOP * 0.5
-	env.fog_height_density = 0.04
+	# The mist and the tiers' fog per pixel (`_fog`); POLOT_NIGHT_FOG=old
+	# keeps the mist as it was (a fog volume and height fog), a number
+	# scales the fog's densities.
+	var old_mist := OS.get_environment("POLOT_NIGHT_FOG") == "old"
+	if old_mist:
+		# Far off, mist lies in the low ground (height fog).
+		env.fog_height = MIST_TOP * 0.5
+		env.fog_height_density = 0.04
+	else:
+		env.fog_height_density = 0.0
 	# Near, volumetric fog: thin air the moon shines through (shafts between
 	# the houses and towers) and the lanterns glow in (halos), and the mist
 	# (`_mist`). main.gd's richer light leaves it as it is (`own_fog`).
@@ -192,10 +216,10 @@ func _night_environment() -> void:
 	env.volumetric_fog_density = FOG_DENSITY
 	env.volumetric_fog_albedo = Color(0.55, 0.60, 0.70)
 	env.volumetric_fog_emission = Color(0.0, 0.0, 0.0)
-	env.volumetric_fog_length = 400.0
+	env.volumetric_fog_length = 400.0 if old_mist else 200.0
 	env.volumetric_fog_anisotropy = 0.6
 	# Lit a little by the sky too: in the moon's shadow, mist is not black.
-	env.volumetric_fog_ambient_inject = 1.0
+	env.volumetric_fog_ambient_inject = 1.0 if old_mist else 0.5
 	# The sky in the same air as the ground: no hard line where they meet.
 	env.volumetric_fog_sky_affect = 0.3
 	env.volumetric_fog_temporal_reprojection_enabled = true
@@ -204,7 +228,9 @@ func _night_environment() -> void:
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun:
 		sun.light_volumetric_fog_energy = 1.0
-	_mist()
+	_mist(old_mist)
+	if not old_mist:
+		_fog(haze)
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 0.65
@@ -316,18 +342,19 @@ func _night_water() -> void:
 
 ## Mist in the low ground: a fog volume over the land round the city whose
 ## density falls off with height over the plain (shaders/night_mist.gdshader).
-func _mist() -> void:
-	var volume := FogVolume.new()
-	volume.name = "Mist"
-	volume.size = Vector3(6000.0, MIST_TOP * 2.0, 6000.0)
-	volume.position = Vector3(0.0, MIST_TOP * 0.5, 0.0)
-	volume.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://maps/shaders/night_mist.gdshader")
-	mat.set_shader_parameter("noise_tex", load("res://maps/citadel_v2/materials/noise_tex_1.tres"))
-	mat.set_shader_parameter("top", MIST_TOP)
-	volume.material = mat
-	add_child(volume)
+func _mist(old: bool) -> void:
+	if old:
+		var volume := FogVolume.new()
+		volume.name = "Mist"
+		volume.size = Vector3(6000.0, MIST_TOP * 2.0, 6000.0)
+		volume.position = Vector3(0.0, MIST_TOP * 0.5, 0.0)
+		volume.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://maps/shaders/night_mist.gdshader")
+		mat.set_shader_parameter("noise_tex", load("res://maps/citadel_v2/materials/noise_tex_1.tres"))
+		mat.set_shader_parameter("top", MIST_TOP)
+		volume.material = mat
+		add_child(volume)
 	# The warm haze over the city: the light of its windows and lanterns
 	# in the air above the tiers (shaders/night_city_glow.gdshader).
 	var glow := FogVolume.new()
@@ -359,6 +386,46 @@ func _mist() -> void:
 	# round the city (main.gd makes a collider of every mesh).
 	dome.add_to_group("no_collision")
 	add_child(dome)
+
+
+## The mist over the fields and the fog in the tiers, per pixel
+## (shaders/night_fog.gdshader): one quad over the screen, drawn after
+## everything else.
+func _fog(haze: Color) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://maps/shaders/night_fog.gdshader")
+	mat.render_priority = Material.RENDER_PRIORITY_MAX
+	mat.set_shader_parameter("noise_tex", load("res://maps/citadel_v2/materials/noise_tex_1.tres"))
+	mat.set_shader_parameter("fog_colour", Color(haze.r, haze.g, haze.b) * FOG_LIGHT)
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun:
+		mat.set_shader_parameter("moon_dir", sun.global_basis.z)
+	mat.set_shader_parameter("sky_distance", VISIBILITY * 1.6)
+	var scale := 1.0
+	if OS.get_environment("POLOT_NIGHT_FOG").is_valid_float():
+		scale = float(OS.get_environment("POLOT_NIGHT_FOG"))
+	mat.set_shader_parameter("scale", scale)
+	mat.set_shader_parameter("outside_mist", OUTSIDE_MIST)
+	mat.set_shader_parameter("outside_haze", OUTSIDE_HAZE)
+	mat.set_shader_parameter("outside_radius", TIER_FOG[0][1])
+	var shapes: Array[Vector4] = []
+	var fogs: Array[Vector2] = []
+	for t in TIER_FOG:
+		shapes.append(Vector4(t[0], t[1], t[2], t[3]))
+		fogs.append(Vector2(t[4], t[5]))
+	mat.set_shader_parameter("slab_shape", shapes)
+	mat.set_shader_parameter("slab_fog", fogs)
+	mat.set_shader_parameter("slabs", TIER_FOG.size())
+	var quad := MeshInstance3D.new()
+	quad.name = "Night_fog"
+	quad.mesh = QuadMesh.new()
+	quad.material_override = mat
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Drawn wherever the camera is.
+	quad.custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
+	# Air, not a thing (main.gd makes a collider of every mesh).
+	quad.add_to_group("no_collision")
+	add_child(quad)
 
 
 ## The house lamps are lit all night.
