@@ -1068,7 +1068,8 @@ func _start() -> void:
 	var track_picked := _track_list.get_selected_items()
 	Settings.track = _tracks[track_picked[0]] if not track_picked.is_empty() else ""
 	Settings.from_menu = true
-	get_tree().change_scene_to_file("res://main.tscn")
+	# The map read with a bar on screen (loading.gd), then the flight.
+	get_tree().change_scene_to_file("res://loading.tscn")
 
 
 ## The whole start screen drawn at `Settings.text_scale`: its window's

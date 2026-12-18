@@ -265,6 +265,9 @@ func _ready() -> void:
 		map.level = map_path
 	else:
 		map = load(map_path).instantiate()
+		# Read ahead with a bar by loading.gd: let it go now it is used.
+		if Engine.has_meta("loaded_map"):
+			Engine.remove_meta("loaded_map")
 	if track != null and "race_course" in map:
 		map.set("race_course", track == "classic")
 	add_child(map)
