@@ -2,7 +2,7 @@ extends Node3D
 ## Real light from the lanterns and lamp posts by night
 ## (citadel_v2_night.gd): there are some 4,500 of them, 300 to 460 within
 ## 150 m of a street, far too many to light at once. A pool of `POOL`
-## lights without shadows is given to the lanterns nearest the camera, every
+## lights is given to the lanterns nearest the camera, every
 ## few frames; each fades out with its distance from the camera (Godot's
 ## own light distance fade) to nothing just inside `REACH`, so that a light
 ## moving to another lantern is never seen to go out or come on.
@@ -10,8 +10,22 @@ extends Node3D
 ## Where the lanterns are: the centre of each lantern's glass, from the kit
 ## props' multimeshes (`collect`), in a grid of CELL metres to find the near
 ## ones quickly.
+##
+## The `SHADOWED` nearest of them cast shadows (POLOT_LANTERN_SHADOWS=n for
+## another number, 0 for none). A light keeps its lantern while that stays
+## among the near ones, so that its shadow map is not drawn again at every
+## hand-out, and a shadow fades in and out (`shadow_opacity`) as its
+## lantern comes among the nearest or leaves them. The lanterns' own cage
+## and glass (on render layer `OWN_LAYER`, see citadel_v2_night.gd) cast no
+## shadow from their own light.
 
 const POOL := 64
+const SHADOWED := 16
+## How long a shadow takes to fade in or out (s).
+const SHADOW_FADE := 0.5
+## The render layer the lanterns' meshes are on, left out of the lights'
+## shadow casters.
+const OWN_LAYER := 2
 ## How far from the camera lanterns get a light (m), and over how much the
 ## light fades out before that.
 const REACH := 60.0
@@ -31,6 +45,11 @@ const LAMP_POST := Vector2(3.0, 16.0)
 ## Cell -> [positions (PackedVector3Array), lamp post or not (PackedByteArray)].
 var _grid := {}
 var _lights: Array[OmniLight3D] = []
+## Per light: the lantern it is on (its place; INF when none), and whether
+## its shadow should be shown.
+var _held: Array[Vector3] = []
+var _shadow_wanted: Array[bool] = []
+var _shadowed := SHADOWED
 var _frame := 0
 var _last_eye := Vector3(INF, INF, INF)
 var _last_frame := -1000
@@ -104,6 +123,8 @@ func places_and_posts() -> Array:
 
 
 func _ready() -> void:
+	if OS.get_environment("POLOT_LANTERN_SHADOWS").is_valid_int():
+		_shadowed = clampi(int(OS.get_environment("POLOT_LANTERN_SHADOWS")), 0, POOL)
 	for i in POOL:
 		var light := OmniLight3D.new()
 		light.light_color = COLOUR
@@ -113,11 +134,22 @@ func _ready() -> void:
 		light.distance_fade_begin = REACH - FADE - 2.0
 		light.distance_fade_length = FADE
 		light.visible = false
+		light.shadow_opacity = 0.0
+		light.shadow_blur = 1.5
+		light.shadow_caster_mask = 0xFFFFFFFF & ~(1 << (OWN_LAYER - 1))
+		# Two hemispheres, not the cube's six faces: a third of the drawing
+		# each time a shadow is made, which as the camera moves is often
+		# (POLOT_LANTERN_SHADOW_MODE=cube for the cube, to compare).
+		if OS.get_environment("POLOT_LANTERN_SHADOW_MODE") != "cube":
+			light.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
 		add_child(light)
 		_lights.append(light)
+		_held.append(Vector3.INF)
+		_shadow_wanted.append(false)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_fade_shadows(delta)
 	_frame += 1
 	if _frame % EVERY != 0:
 		return
@@ -158,21 +190,65 @@ func _process(_delta: float) -> void:
 		var sorted := dists.duplicate()
 		sorted.sort()
 		cut = sorted[POOL - 1]
+	# And the nearest `_shadowed` cast shadows.
+	var shadow_cut := -1.0
+	if _shadowed > 0:
+		var near := dists.duplicate()
+		near.sort()
+		shadow_cut = near[mini(_shadowed, near.size()) - 1] if near.size() > 0 else -1.0
 	var reach := minf(REACH, sqrt(cut))
 	var begin := maxf(reach - FADE - 2.0, 4.0)
 	var length := maxf(reach - 2.0 - begin, 2.0)
-	var i := 0
+	# Which lanterns get a light: those a light is on already keep it.
+	var wanted := {}
 	for k in dists.size():
-		if dists[k] > cut or i >= POOL:
+		if dists[k] <= cut and wanted.size() < POOL:
+			wanted[places[k]] = k
+	var free: Array[int] = []
+	for i in POOL:
+		if _held[i] != Vector3.INF and wanted.has(_held[i]):
 			continue
+		_held[i] = Vector3.INF
+		free.append(i)
+	var lit := {}
+	for i in POOL:
+		if _held[i] != Vector3.INF:
+			lit[_held[i]] = i
+	for place: Vector3 in wanted:
+		if not lit.has(place) and not free.is_empty():
+			var i: int = free.pop_back()
+			_held[i] = place
+			lit[place] = i
+	for i in POOL:
 		var light := _lights[i]
+		if _held[i] == Vector3.INF:
+			light.visible = false
+			_shadow_wanted[i] = false
+			light.shadow_opacity = 0.0
+			light.shadow_enabled = false
+			continue
+		var k: int = wanted[_held[i]]
 		var spec := LAMP_POST if posts[k] else LANTERN
+		if light.global_position != places[k]:
+			# A light moved to another lantern starts without a shadow.
+			light.shadow_opacity = 0.0
+			light.shadow_enabled = false
 		light.global_position = places[k]
 		light.distance_fade_begin = begin
 		light.distance_fade_length = length
 		light.light_energy = spec.x
 		light.omni_range = spec.y
 		light.visible = true
-		i += 1
-	for j in range(i, POOL):
-		_lights[j].visible = false
+		_shadow_wanted[i] = dists[k] <= shadow_cut
+
+
+## Shadows fading in and out: on while any is shown.
+func _fade_shadows(delta: float) -> void:
+	var step := delta / SHADOW_FADE
+	for i in POOL:
+		var light := _lights[i]
+		var to := 1.0 if _shadow_wanted[i] else 0.0
+		if light.shadow_opacity == to:
+			continue
+		light.shadow_opacity = move_toward(light.shadow_opacity, to, step)
+		light.shadow_enabled = light.shadow_opacity > 0.0

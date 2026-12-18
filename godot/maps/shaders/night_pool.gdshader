@@ -16,13 +16,21 @@ uniform float far = 1500.0;
 uniform vec3 colour : source_color = vec3(1.0, 0.62, 0.30);
 /// The light added close under a lantern, and a lamp post.
 uniform vec2 strength = vec2(0.45, 0.7);
+/// How far each lantern's light gets before a wall, in `sectors` directions
+/// round it (a row per lantern, its number in INSTANCE_CUSTOM.x; metres);
+/// set once the colliders are in (night_pools.gd `occlude`).
+uniform sampler2D walls : filter_nearest, repeat_disable;
+uniform int sectors = 32;
+uniform bool walled = false;
 
 varying vec3 centre;
 varying float radius;
 varying float bright;
+varying flat int lantern;
 
 void vertex() {
 	centre = MODEL_MATRIX[3].xyz;
+	lantern = int(INSTANCE_CUSTOM.x + 0.5);
 	radius = length(MODEL_MATRIX[0].xyz);
 	float d = distance(centre, CAMERA_POSITION_WORLD);
 	// In from `near` over `fade`, out from `far` over its last fifth (a
@@ -53,5 +61,23 @@ void fragment() {
 	// Inverse square near, to nothing at the radius.
 	float x = d / radius;
 	float fall = (1.0 - x * x) * (1.0 - x * x) / (1.0 + d * d * 0.05);
+	if (walled) {
+		// Across the ground from the lantern, beyond the first wall that
+		// way: no light (between two sectors, the nearer wall's reach
+		// blended). Right under it, always lit.
+		vec3 world = (INV_VIEW_MATRIX * vec4(view, 1.0)).xyz;
+		vec2 across = world.xz - centre.xz;
+		float far_out = length(across);
+		if (far_out > 0.6) {
+			float s = (atan(across.y, across.x) / 6.2831853) * float(sectors) - 0.5;
+			s = fract(s / float(sectors)) * float(sectors);
+			int s0 = int(floor(s));
+			int s1 = (s0 + 1) % sectors;
+			float r0 = texelFetch(walls, ivec2(s0, lantern), 0).r;
+			float r1 = texelFetch(walls, ivec2(s1, lantern), 0).r;
+			float wall = mix(r0, r1, fract(s));
+			fall *= 1.0 - smoothstep(wall + 0.3, wall + 1.2, far_out);
+		}
+	}
 	ALBEDO = colour * bright * fall * facing;
 }

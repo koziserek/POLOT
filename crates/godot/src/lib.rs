@@ -447,6 +447,37 @@ impl Drone {
         hits.is_empty()
     }
 
+    /// How far each ray goes before it meets something solid (added so far,
+    /// before the sim starts): from `origins[i]` along the unit vector
+    /// `directions[i]`, up to `reach` (which it gives where nothing is met).
+    /// Worked out on all cores. For the night lanterns' light, kept from
+    /// going through walls (maps/night_pools.gd).
+    #[func]
+    fn ray_distances(&self, origins: PackedVector3Array, directions: PackedVector3Array, reach: f32) -> PackedFloat32Array {
+        let world = self.building.as_ref().unwrap_or(&self.world);
+        let rays: Vec<(Vec3, Vec3)> = origins
+            .as_slice()
+            .iter()
+            .zip(directions.as_slice())
+            .map(|(o, d)| (Vec3::new(o.x, o.y, o.z), Vec3::new(d.x, d.y, d.z).normalize_or_zero()))
+            .collect();
+        let mut out = vec![reach; rays.len()];
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let chunk = rays.len().div_ceil(threads).max(1);
+        std::thread::scope(|scope| {
+            for (part, slots) in rays.chunks(chunk).zip(out.chunks_mut(chunk)) {
+                scope.spawn(move || {
+                    for ((origin, direction), slot) in part.iter().zip(slots) {
+                        if let Some(d) = world.ray_distance(*origin, *direction, reach) {
+                            *slot = d;
+                        }
+                    }
+                });
+            }
+        });
+        PackedFloat32Array::from(out.as_slice())
+    }
+
     /// Start working out the fastest line through a course for the airframe
     /// being flown, among everything solid. `openings` holds four vectors
     /// per gate, in the order flown: the middle of its opening, the way it

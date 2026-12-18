@@ -295,6 +295,9 @@ func _ready() -> void:
 	drone = Drone.new()
 	drone.set_light_level(Daylight.light_level(map))
 	_add_colliders(map)
+	# A map that needs to know what is solid (see citadel_v2_night.gd).
+	if map.has_method("colliders_ready"):
+		map.colliders_ready(drone)
 	var extra := map.find_children("Spawn_*", "Node3D", true, false)
 	extra.sort_custom(func(a: Node, b: Node) -> bool: return String(a.name) < String(b.name))
 	var spawn := map.find_child("Spawn", true, false) as Node3D

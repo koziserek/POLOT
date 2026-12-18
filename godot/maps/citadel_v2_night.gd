@@ -274,6 +274,8 @@ func _light_lanterns(props: Node) -> Array[MultiMeshInstance3D]:
 			made[mesh] = lit
 		if made[mesh]:
 			out.append(mmi)
+			# Not in the way of their own light's shadows (night_lights.gd).
+			mmi.layers = 1 << (NightLights.OWN_LAYER - 1)
 	return out
 
 
@@ -426,6 +428,15 @@ func _fog(haze: Color) -> void:
 	# Air, not a thing (main.gd makes a collider of every mesh).
 	quad.add_to_group("no_collision")
 	add_child(quad)
+
+
+## Everything solid is in `drone` now (main.gd): the lanterns' light is
+## kept from going through walls (night_pools.gd `occlude`).
+## POLOT_LANTERN_WALLS=0 leaves it going through, to compare.
+func colliders_ready(drone: Object) -> void:
+	var pools := get_node_or_null("Night_pools")
+	if pools and OS.get_environment("POLOT_LANTERN_WALLS") != "0":
+		pools.occlude(drone)
 
 
 ## The house lamps are lit all night.
