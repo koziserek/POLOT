@@ -486,10 +486,10 @@ wants tangents its mesh has not got. Harmless; not silenced.
   beyond the real lights, greyer colours. Looked at in pictures from fixed
   views and along the citadel film's shots, not flown through in the
   game. Bench at 3840x2160: streets 133 to 136 fps, walls 149 to 150,
-  keel360 186 (day about 133, 145, 190). The worst frame's script time is
-  5 to 6 ms on the night map against 1 to 3 by day, the same with its
-  lights off: not found yet (the lights' hand-out itself is 0.7 ms at
-  worst, timed); one frame, the 1 % lows are as by day. From the fields
+  keel360 186 (day about 133, 145, 190). The worst frame's script time (5 to
+  6 ms in some runs) is not the night map's: frame by frame (bench
+  `--series`), day and night alike have some 10 frames in 8,000 over 2 ms,
+  the worst 4.9 ms by day and 4.0 by night in the same session. From the fields
   the tier walls hide nearly every house, so the city's lights show mostly
   from above. The decisions left to be made from pictures (moon direction,
   darkness, moon shadow) have their comparisons; the defaults are a
