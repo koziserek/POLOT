@@ -156,7 +156,11 @@ part of the flight. Give it throttle first.
 
 The built-in controller, ArduPilot (as ArduPlane, built by the same script)
 and PX4 fly it by rates: the sticks ask for a rate of roll and of pitch, the
-throttle is the motor's and the rudder is the pilot's. The firmwares are on
+throttle is the motor's and the rudder is the pilot's. The built-in
+controller also levels it (the `/` key, as for the multirotors): in angle
+mode the sticks set a bank of up to 45 degrees and a pitch of up to 25, and
+centred they bring the wings and the nose level; horizon levels it round the
+middle of the sticks and gives rates at their ends. The firmwares are on
 their stock plane gains and get an airspeed reading. Race tracks and spawn
 points are laid out for multirotors; a plane needs open ground.
 

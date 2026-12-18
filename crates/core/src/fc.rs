@@ -146,6 +146,9 @@ pub struct BuiltinFc {
 /// Airspeed the plane's gains are right at, m/s: the surfaces bite with the
 /// square of the speed, so their throws go with its inverse.
 const PLANE_REFERENCE_SPEED: f32 = 15.0;
+/// The plane self-levelling: bank and pitch at full stick, degrees.
+pub const PLANE_LEVEL_BANK: f32 = 45.0;
+pub const PLANE_LEVEL_PITCH: f32 = 25.0;
 
 impl BuiltinFc {
     /// A plane flown by rates: the sticks ask for a rate of roll and of
@@ -158,8 +161,30 @@ impl BuiltinFc {
         let scale = (PLANE_REFERENCE_SPEED / input.airspeed.max(6.0)).powi(2).min(2.5);
         // Rates as the pilot counts them: roll right, nose up, nose right.
         let (p, q, r) = (-gyro.z, gyro.x, -gyro.y);
-        let p_wanted = c.roll * roll_rate;
-        let q_wanted = -c.pitch * 0.5 * roll_rate;
+        let mut p_wanted = c.roll * roll_rate;
+        let mut q_wanted = -c.pitch * 0.5 * roll_rate;
+        // Self-levelling, as on the multirotors (angle mode, the flying
+        // school's help; horizon near the middle of the sticks): the sticks
+        // set a bank and a pitch, centred they bring the wings and the nose
+        // level, and the rates are asked for that close the difference.
+        let levelling = if input.level || c.mode == FlightMode::Angle || c.mode == FlightMode::ViewOnly {
+            1.0
+        } else if c.mode == FlightMode::Horizon {
+            let out = c.roll.abs().max(c.pitch.abs());
+            (1.0 - (out - HORIZON_FROM) / (HORIZON_TO - HORIZON_FROM)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if levelling > 0.0 {
+            let up = input.state.rotation.inverse() * glam::Vec3::Y;
+            let banked = (-up.x).atan2(up.y);
+            let nosed = up.z.atan2(up.y);
+            let quick = 2.5;
+            let roll_to = (quick * (c.roll.clamp(-1.0, 1.0) * PLANE_LEVEL_BANK.to_radians() - banked)).clamp(-roll_rate, roll_rate);
+            let nose_to = -(quick * (c.pitch.clamp(-1.0, 1.0) * PLANE_LEVEL_PITCH.to_radians() - nosed)).clamp(-0.5 * roll_rate, 0.5 * roll_rate);
+            p_wanted += levelling * (roll_to - p_wanted);
+            q_wanted += levelling * (nose_to - q_wanted);
+        }
         // The rates' errors add up to how far the attitude is from where
         // the sticks have put it: holding that against the trim the plane
         // needs and the propeller's torque is what keeps it where it is left.

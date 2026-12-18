@@ -684,7 +684,7 @@ fn heli() -> DroneParams {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::control::Controls;
+    use crate::control::{Controls, FlightMode};
     use crate::sensors::SensorNoise;
     use crate::sim::Sim;
 
@@ -854,6 +854,47 @@ mod tests {
             (c.roll, c.pitch, c.yaw) = (0.0, 0.0, 0.0);
             run(&mut sim, 1.0, &c, |_, _| {});
         }
+    }
+
+    /// In angle mode the plane levels itself: rolled and nosed down by hand,
+    /// then sticks centred, it comes back to wings level and flies on; full
+    /// roll stick holds a bank near the most it is allowed, not a roll.
+    #[test]
+    fn the_plane_levels_itself_in_angle_mode() {
+        let mut sim = plane_on_the_runway();
+        let mut c = Controls { armed: true, throttle: 1.0, ..Controls::default() };
+        // Off the catapult and climbing away in angle mode, the stick
+        // back.
+        sim.launch();
+        sim.mode = FlightMode::Angle;
+        c.pitch = -0.6;
+        run(&mut sim, 6.0, &c, |_, _| {});
+        let up = sim.state.rotation * Vec3::Y;
+        println!("climbed: {:.0} m up, {:.1} m/s, up {up}", sim.state.position.y, sim.state.velocity.length());
+        assert!(sim.state.position.y > 12.0 && up.y > 0.95, "did not climb away level in angle mode");
+        c.throttle = 0.7;
+        // Banked and nose down by hand in acro...
+        sim.mode = FlightMode::Acro;
+        (c.roll, c.pitch) = (0.4, 0.2);
+        run(&mut sim, 0.4, &c, |_, _| {});
+        let up = sim.state.rotation * Vec3::Y;
+        println!("banked: up {up}");
+        assert!(up.y < 0.9, "not banked: {up}");
+        // ...then angle mode, sticks centred: level again.
+        sim.mode = FlightMode::Angle;
+        (c.roll, c.pitch) = (0.0, 0.0);
+        run(&mut sim, 4.0, &c, |_, _| {});
+        let up = sim.state.rotation * Vec3::Y;
+        println!("levelled: up {up}, {:.0} m up, {:.1} m/s", sim.state.position.y, sim.state.velocity.length());
+        assert!(up.y > 0.98, "not level: {up}");
+        assert!(!sim.on_ground);
+        // Full roll stick: a steady bank, about the most allowed.
+        c.roll = 1.0;
+        run(&mut sim, 3.0, &c, |_, _| {});
+        let up = sim.state.rotation * Vec3::Y;
+        let bank = up.y.clamp(-1.0, 1.0).acos().to_degrees();
+        println!("full stick: bank {bank:.0} degrees");
+        assert!((30.0..60.0).contains(&bank), "bank {bank}");
     }
 
     /// With nobody flying it: the surfaces fixed a touch nose-up, the motor off. A stable
