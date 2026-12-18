@@ -189,18 +189,28 @@ static func _houses(group: Node) -> void:
 	var cache := {}
 	var baked_all: Array[MeshInstance3D] = []
 	_keep_arrays = FAR_LODS
+	# What goes into each square on this thread; the merging and the meshes
+	# on the worker threads, all squares at once (`_build_all`).
+	var jobs: Array = []
 	for key: Vector3i in squares:
 		var list: Array = squares[key]
 		var first := list[0] as MultiMeshInstance3D
-		var parent := first.get_parent() as Node3D
-		var baked := _bake(list, parent, cache, PackedFloat32Array(), func(_m): return true, atlas)
+		var job := _gather(list, first.get_parent() as Node3D, cache, PackedFloat32Array(), func(_m): return true, atlas)
+		if job.is_empty():
+			continue
+		job["name"] = "Far_%d_%d_%d" % [key.x, key.y, key.z]
+		job["list"] = list
+		jobs.append(job)
+	_build_all(jobs)
+	for job: Dictionary in jobs:
+		var baked := _instance(job)
 		if baked == null:
 			continue
-		baked.name = "Far_%d_%d_%d" % [key.x, key.y, key.z]
+		baked.name = job["name"]
 		baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(baked)
+		(job["parent"] as Node3D).add_child(baked)
 		baked_all.append(baked)
-		for mmi: MultiMeshInstance3D in list:
+		for mmi: MultiMeshInstance3D in job["list"]:
 			mmi.queue_free()
 	_keep_arrays = false
 	if FAR_LODS:
@@ -279,6 +289,7 @@ static func _props(group: Node) -> void:
 		squares[key].append(mmi)
 	var atlas := _atlas(_materials_of(squares)) if ATLAS else {}
 	var cache := {}
+	var jobs: Array = []
 	for key: Vector3i in squares:
 		var list: Array = squares[key]
 		var parent := (list[0] as Node).get_parent() as Node3D
@@ -289,15 +300,23 @@ static func _props(group: Node) -> void:
 		for k in LEVELS:
 			edges.append(seen_from * PIXEL_PER_M * PROP_ERROR_PIXELS * pow(2.0, k))
 		for casting in [false, true]:
-			var baked := _bake(list, parent, cache, edges,
+			var job := _gather(list, parent, cache, edges,
 					func(m: MultiMeshInstance3D) -> bool: return (float(m.get_meta("kit_size")) >= PROP_FAR_SHADOW_SIZE) == casting, atlas)
-			if baked == null:
+			if job.is_empty():
 				continue
-			baked.name = "Far_%d_%d_%d%s" % [key.x, key.y, key.z, "_casting" if casting else ""]
-			baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casting \
-					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			parent.add_child(baked)
-			DitherFade.setup(baked, DitherFade.in_at(PROP_NEAR, PROP_FADE, PROP_FAR, PROP_FAR_FADE))
+			job["name"] = "Far_%d_%d_%d%s" % [key.x, key.y, key.z, "_casting" if casting else ""]
+			job["casting"] = casting
+			jobs.append(job)
+	_build_all(jobs)
+	for job: Dictionary in jobs:
+		var baked := _instance(job)
+		if baked == null:
+			continue
+		baked.name = job["name"]
+		baked.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if job["casting"] \
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(job["parent"] as Node3D).add_child(baked)
+		DitherFade.setup(baked, DitherFade.in_at(PROP_NEAR, PROP_FADE, PROP_FAR, PROP_FAR_FADE))
 	for fade: Array in fades:
 		DitherFade.setup(fade[0], fade[1])
 
@@ -362,6 +381,17 @@ static func _radius(list: Array) -> float:
 ## forms of its own for the others; without, at full detail. Null if nothing
 ## was taken.
 static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedFloat32Array, take: Callable, atlas := {}) -> MeshInstance3D:
+	var job := _gather(list, parent, cache, edges, take, atlas)
+	if job.is_empty():
+		return null
+	_build(job)
+	return _instance(job)
+
+
+## `_bake` in three steps, so that many squares are baked at once: what of
+## `list` goes into the square, by material (on the main thread: it reads
+## the nodes); empty if nothing was taken.
+static func _gather(list: Array, parent: Node3D, cache: Dictionary, edges: PackedFloat32Array, take: Callable, atlas := {}) -> Dictionary:
 	var origin := (list[0] as MultiMeshInstance3D).position
 	var by_material := {}
 	var order: Array = []
@@ -412,11 +442,28 @@ static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedF
 				order.append(key)
 			by_material[key][1].append(part)
 	if order.is_empty():
-		return null
+		return {}
+	return {"origin": origin, "parent": parent, "order": order, "by_material": by_material, "edges": edges}
+
+
+## Then the merged mesh of a gathered square (`job["mesh"]`, null if it came
+## to nothing) from its merged surfaces (`job["merged"]`, one Dictionary
+## per material in `job["order"]`, from MeshMerge): touches no node and
+## calls nothing of the Rust library, so it runs on the worker threads.
+static func _build(job: Dictionary) -> void:
+	if not job.has("merged"):
+		var merged_list: Array = []
+		for key: Variant in job["order"]:
+			merged_list.append(ClassDB.class_call_static("MeshMerge", "merge", job["by_material"][key][1]))
+		job["merged"] = merged_list
+	var order: Array = job["order"]
+	var by_material: Dictionary = job["by_material"]
+	var edges: PackedFloat32Array = job["edges"]
 	var out := ArrayMesh.new()
 	var kept: Array = []
-	for key: Variant in order:
-		var merged: Dictionary = ClassDB.class_call_static("MeshMerge", "merge", by_material[key][1])
+	for n in order.size():
+		var key: Variant = order[n]
+		var merged: Dictionary = job["merged"][n]
 		if (merged["index"] as PackedInt32Array).is_empty():
 			continue
 		var arrays := []
@@ -437,14 +484,41 @@ static func _bake(list: Array, parent: Node3D, cache: Dictionary, edges: PackedF
 				lods[edges[k + 1]] = levels[k]
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
 		out.surface_set_material(out.get_surface_count() - 1, by_material[key][0])
-		kept.append([arrays, by_material[key][0]])
-	if out.get_surface_count() == 0:
+		if _keep_arrays:
+			kept.append([arrays, by_material[key][0]])
+	job["mesh"] = out if out.get_surface_count() > 0 else null
+	job["kept"] = kept
+	job.erase("merged")
+
+
+## Every gathered square of `jobs` built: all merged at once by MeshMerge
+## (over the CPU's cores, in Rust), then the meshes made on the worker
+## threads (`_build`).
+static func _build_all(jobs: Array) -> void:
+	var parts: Array = []
+	for job: Dictionary in jobs:
+		for key: Variant in job["order"]:
+			parts.append(job["by_material"][key][1])
+	var merged: Array = ClassDB.class_call_static("MeshMerge", "merge_many", parts)
+	var at := 0
+	for job: Dictionary in jobs:
+		var n: int = (job["order"] as Array).size()
+		job["merged"] = merged.slice(at, at + n)
+		at += n
+	var task := WorkerThreadPool.add_group_task(func(i: int) -> void: _build(jobs[i]), jobs.size())
+	WorkerThreadPool.wait_for_group_task_completion(task)
+
+
+## Last, on the main thread: the MeshInstance3D drawing a built square,
+## standing where its first piece stands (not yet added to the tree).
+static func _instance(job: Dictionary) -> MeshInstance3D:
+	if job.get("mesh") == null:
 		return null
 	var inst := MeshInstance3D.new()
-	inst.mesh = out
-	inst.position = origin
+	inst.mesh = job["mesh"]
+	inst.position = job["origin"]
 	if _keep_arrays:
-		inst.set_meta("bake_surfaces", kept)
+		inst.set_meta("bake_surfaces", job["kept"])
 	return inst
 
 
@@ -587,27 +661,26 @@ static func _surface(mesh: Mesh, s: int, edges: PackedFloat32Array, cache: Dicti
 	var key := [mesh.get_instance_id(), s, edges]
 	if cache.has(key):
 		return cache[key]
+	# What the surface is, read once whatever the edges (the props' squares
+	# each ask for their own).
+	var base_key := [mesh.get_instance_id(), s]
+	if not cache.has(base_key):
+		cache[base_key] = _surface_base(mesh, s)
+	var base: Dictionary = cache[base_key]
 	var out := {}
-	var arrays := mesh.surface_get_arrays(s)
-	if mesh.surface_get_primitive_type(s) == Mesh.PRIMITIVE_TRIANGLES and not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] != null:
-		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		out["vertex"] = vertices
-		out["normal"] = arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
-		out["tangent"] = arrays[Mesh.ARRAY_TANGENT] if arrays[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
-		out["uv"] = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
-		var whole: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if not base.is_empty():
+		out["vertex"] = base["vertex"]
+		out["normal"] = base["normal"]
+		out["tangent"] = base["tangent"]
+		out["uv"] = base["uv"]
+		var whole: PackedInt32Array = base["whole"]
 		var levels: Array = []
 		if not edges.is_empty() and not whole.is_empty():
-			# The simpler forms Godot made on import (edge length, triangles),
-			# finest first.
-			var stored: Array = []
-			for lod: Dictionary in RenderingServer.mesh_get_surface(mesh.get_rid(), s).get("lods", []):
-				var bytes: PackedByteArray = lod["index_data"]
-				stored.append([float(lod["edge_length"]), bytes.to_int32_array() if vertices.size() > 65536 else _u16(bytes)])
-			# For each edge: the last of them whose edges are under it.
+			# For each edge: the last of the stored forms whose edges are
+			# under it.
 			for edge in edges:
 				var pick := whole
-				for lod: Array in stored:
+				for lod: Array in base["stored"]:
 					if lod[0] > edge:
 						break
 					pick = lod[1]
@@ -618,6 +691,27 @@ static func _surface(mesh: Mesh, s: int, edges: PackedFloat32Array, cache: Dicti
 		out["lods"] = levels.slice(1)
 	cache[key] = out
 	return out
+
+
+## A surface's arrays and the simpler forms Godot made on import ("stored":
+## [edge length, triangles], finest first); empty if it is not triangles.
+static func _surface_base(mesh: Mesh, s: int) -> Dictionary:
+	var arrays := mesh.surface_get_arrays(s)
+	if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES or arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null:
+		return {}
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var stored: Array = []
+	for lod: Dictionary in RenderingServer.mesh_get_surface(mesh.get_rid(), s).get("lods", []):
+		var bytes: PackedByteArray = lod["index_data"]
+		stored.append([float(lod["edge_length"]), bytes.to_int32_array() if vertices.size() > 65536 else _u16(bytes)])
+	return {
+		"vertex": vertices,
+		"normal": arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array(),
+		"tangent": arrays[Mesh.ARRAY_TANGENT] if arrays[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array(),
+		"uv": arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array(),
+		"whole": arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(),
+		"stored": stored,
+	}
 
 
 static func _u16(bytes: PackedByteArray) -> PackedInt32Array:

@@ -125,6 +125,7 @@ const TOGGLES := {
 	"sim": "the sim (paused)",
 	"lod_off": "mesh LOD (every mesh at full detail)",
 	"map_scripts": "the map's own _process (ground cover streaming, shader parameters)",
+	"clutter_shadows": "the shadows of the clutter (it stays drawn)",
 }
 
 var _args := {}
@@ -242,10 +243,14 @@ func _run() -> void:
 		if load:
 			summary["loadavg_1min"] = float(load.get_line().split(" ")[0])
 		if _args.has("series"):
-			# Every frame: time, scripts, render CPU, GPU (ms), draw calls.
+			# Every frame: time, scripts, render CPU, GPU (ms), draw calls (all,
+			# of them in shadows), where the camera was (x, y, z).
 			var series: Array = []
-			for f in pilot.frames:
-				series.append([snappedf(f["frame"], 0.01), snappedf(f["scripts"], 0.01), snappedf(f["render_cpu"] + f["setup"], 0.01), snappedf(f["gpu"], 0.01), f["draws"] + f["sh_draws"]])
+			for k in pilot.frames.size():
+				var f: Dictionary = pilot.frames[k]
+				var at: Vector3 = pilot.places[k]
+				series.append([snappedf(f["frame"], 0.01), snappedf(f["scripts"], 0.01), snappedf(f["render_cpu"] + f["setup"], 0.01), snappedf(f["gpu"], 0.01), f["draws"] + f["sh_draws"], f["sh_draws"],
+						snappedf(at.x, 0.1), snappedf(at.y, 0.1), snappedf(at.z, 0.1)])
 			summary["series"] = series
 		_results["paths"][name] = summary
 		_print_row(name, summary)
@@ -321,6 +326,14 @@ func _switch_off(name: String) -> void:
 			# parameters): its picture freezes as it is.
 			for node in [_map] + _all_under(_map):
 				node.set_process(false)
+		"clutter_shadows":
+			var off := 0
+			for node in _all_under(_map):
+				var rel := String(_map.get_path_to(node))
+				if node is GeometryInstance3D and _targets("clutter").any(func(p: String) -> bool: return rel.match(p) or rel.match(p + "/*")):
+					(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					off += 1
+			print("BENCH toggle clutter_shadows: %d nodes cast no shadow" % off)
 		_:
 			var patterns: Array = _targets(name)
 			if patterns.is_empty():
@@ -487,6 +500,7 @@ class Pilot extends Node:
 		measuring = measure
 		_pace = pace
 		frames.clear()
+		places.clear()
 		_last_us = 0
 		if path["mode"] == "fly":
 			_build(path["points"])
@@ -503,6 +517,7 @@ class Pilot extends Node:
 		var now := Time.get_ticks_usec()
 		if _last_us != 0 and measuring:
 			var sample := _sample((now - _last_us) / 1000.0)
+			places.append(_eye)
 			# Every node's _process this frame, the game's scripts and the
 			# sim's hand-over: from the first (Clock) to this, the last.
 			sample["scripts"] = (now - clock.first_us) / 1000.0
@@ -662,6 +677,11 @@ class Pilot extends Node:
 		var b := _along[i]
 		return _dense[i - 1].lerp(_dense[i], 0.0 if b <= a else (d - a) / (b - a))
 
+	## Where the camera was put last, and for each frame measured (for the
+	## series).
+	var _eye := Vector3.ZERO
+	var places: Array[Vector3] = []
+
 	func _place() -> void:
 		var eye: Vector3
 		var forward: Vector3
@@ -676,6 +696,7 @@ class Pilot extends Node:
 			if ahead.length() < 0.5:
 				ahead = eye - _at(d - 10.0)
 			forward = Vector3(ahead.x, 0.0, ahead.z).normalized() if Vector2(ahead.x, ahead.z).length() > 0.01 else Vector3.FORWARD
+		_eye = eye
 		var down := deg_to_rad(float(path.get("look_down", 5.0)))
 		var look := Basis.looking_at(forward, Vector3.UP) * Basis(Vector3.RIGHT, -down)
 		# The camera hangs on the drone tilted up: the drone is pitched so
