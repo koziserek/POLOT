@@ -8,7 +8,7 @@ shader_type spatial;
 // grid of cells metres across did).
 //
 // The layers: outside the outer wall, mist over the fields, thickest at
-// the plain's level and thinning upward, in slow drifts; inside, a slab of
+// the plain's level and thinning upward, and haze over everything; inside, a slab of
 // fog in each tier from its floor to the top of the wall that holds it
 // (thick in tiers 1 and 2, less in 3, thin in 4 and 5, none above), like
 // water standing in terraced basins.
@@ -18,7 +18,6 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_disabled, shadows_disabled, fog_disabled;
 
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
-uniform sampler2D noise_tex : repeat_enable, filter_linear;
 /// The fog's light: the haze's colour lit by the sky, and more of it
 /// towards the moon (forward scatter).
 uniform vec3 fog_colour : source_color = vec3(0.16, 0.2, 0.28);
@@ -124,25 +123,21 @@ void fragment() {
 	// The sky (nothing drawn there) counts as far off.
 	float len = depth <= 1e-7 ? sky_distance : min(length(view), sky_distance);
 
-	// Outside: the ray's stretch beyond the outer wall's radius.
-	float out_tau = 0.0;
+	// The ground mist, on the ray's stretch beyond the outer wall's radius
+	// (within, the wall hides where it would end). No drifts: noise looked
+	// up once per ray is the same all the way up a ray's direction, and
+	// stood in the sky as curtains, like an aurora.
 	vec2 wall = cylinder(o, d, outside_radius);
-	float drift_at = min(len, 400.0) * 0.5;
-	vec2 drift_xz = o.xz + d.xz * drift_at;
-	// Only broad drifts: finer noise, sampled once per ray, streaks.
-	float drift = texture(noise_tex, drift_xz / 260.0).r;
-	float drifts = mix(0.4, 1.6, smoothstep(0.2, 0.8, drift));
-	for (int layer = 0; layer < 2; layer++) {
-		vec2 f = layer == 0 ? outside_mist : outside_haze;
-		float tau_l;
-		if (wall.x >= wall.y || wall.y <= 0.0 || wall.x >= len) {
-			tau_l = exp_fog(o, d, 0.0, len, 0.0, f.x, f.y);
-		} else {
-			tau_l = exp_fog(o, d, 0.0, max(wall.x, 0.0), 0.0, f.x, f.y)
-				+ exp_fog(o, d, min(wall.y, len), len, 0.0, f.x, f.y);
-		}
-		out_tau += tau_l * (layer == 0 ? drifts : 1.0);
+	float out_tau;
+	if (wall.x >= wall.y || wall.y <= 0.0 || wall.x >= len) {
+		out_tau = exp_fog(o, d, 0.0, len, 0.0, outside_mist.x, outside_mist.y);
+	} else {
+		out_tau = exp_fog(o, d, 0.0, max(wall.x, 0.0), 0.0, outside_mist.x, outside_mist.y)
+			+ exp_fog(o, d, min(wall.y, len), len, 0.0, outside_mist.x, outside_mist.y);
 	}
+	// The haze over everything, the city too: cut off at the wall's radius
+	// it stood round the city as a wall of its own.
+	out_tau += exp_fog(o, d, 0.0, len, 0.0, outside_haze.x, outside_haze.y);
 
 	float city_tau = 0.0;
 	for (int i = 0; i < slabs; i++) {

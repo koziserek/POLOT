@@ -1034,13 +1034,17 @@ with its own script (`maps/citadel_v2_night.gd`) over v2's. As it loads:
 - Mist and fog worked out per pixel (`maps/shaders/night_fog.gdshader`):
   one quad over the screen sums, exactly along each pixel's view ray up to
   what it shows, the fog in a few layers, each in closed form. Outside the
-  outer wall, a thick mist a few metres deep on the low ground in broad
-  drifts, and a thin haze above it; inside, a slab of fog in each tier from
-  its floor to the top of the wall that holds it, like water in terraced
-  basins: tiers 1 and 2 about 100 m to see across, tier 3 about 200 m,
-  tiers 4 and 5 mild, none above (`TIER_FOG`, `OUTSIDE_MIST`,
+  outer wall, a thick mist a few metres deep on the low ground; over
+  everything, the city too, a thin haze; inside, a slab of fog in each tier
+  from its floor to the top of the wall that holds it, like water in
+  terraced basins: tiers 1 and 2 about 50 m to see across, tier 3 about
+  100 m, tiers 4 and 5 mild, none above (`TIER_FOG`, `OUTSIDE_MIST`,
   `OUTSIDE_HAZE` in `citadel_v2_night.gd`). The tiers' fog gets half the
-  open mist's moonlight and some warm lantern light. Whatever stands in it
+  open mist's moonlight and some warm lantern light. (The mist once lay in
+  drifts, from noise looked up once per pixel: the same all the way up a
+  direction, it stood in the sky as curtains, like an aurora. The haze
+  once stopped at the outer wall's radius, a wall of haze of its own.)
+  Whatever stands in it
   lies between its own colour and the fog's: a dark tree in pale mist is
   darker than the mist. (The mist used to be a fog volume in Godot's
   volumetric fog, whose cells, 5 to 11 m across at 150 to 300 m, painted

@@ -44,18 +44,19 @@ const MIST_TOP := 22.0
 ## it), extinction per metre at the floor and its scale height (m). Thick
 ## in tiers 1 and 2, less in 3, thin in 4 and 5; none above.
 const TIER_FOG := [
-	[400.0, 470.0, 0.0, 28.0, 0.03, 40.0],
-	[335.0, 400.0, 35.56, 45.6, 0.03, 40.0],
-	[272.0, 335.0, 71.12, 81.1, 0.015, 40.0],
-	[210.0, 272.0, 106.68, 116.7, 0.006, 6.0],
-	[150.0, 210.0, 142.24, 152.2, 0.006, 6.0],
+	[400.0, 470.0, 0.0, 28.0, 0.06, 40.0],
+	[335.0, 400.0, 35.56, 45.6, 0.06, 40.0],
+	[272.0, 335.0, 71.12, 81.1, 0.03, 40.0],
+	[210.0, 272.0, 106.68, 116.7, 0.012, 6.0],
+	[150.0, 210.0, 142.24, 152.2, 0.012, 6.0],
 ]
 ## Outside the outer wall, each as extinction per metre at the plain's level
-## and scale height (m): mist on the ground (in drifts) and haze above it.
-const OUTSIDE_MIST := Vector2(0.04, 6.0)
-const OUTSIDE_HAZE := Vector2(0.003, 60.0)
+## and scale height (m): mist on the ground and haze above it (the haze over
+## the city too).
+const OUTSIDE_MIST := Vector2(0.08, 6.0)
+const OUTSIDE_HAZE := Vector2(0.006, 60.0)
 ## The fog's light, times the haze's colour.
-const FOG_LIGHT := 2.4
+const FOG_LIGHT := 1.2
 ## The moonlit sky's sheen on the water (water.gdshader `sky_sheen`).
 const WATER_SHEEN := Color(0.10, 0.13, 0.19)
 ## How far one sees across the land by night (m): the haze has all but
@@ -80,9 +81,9 @@ var _restore: Array = []
 
 ## Per darkness level: the moon's strength, the ambient light's, exposure.
 const LEVELS := {
-	1: {"moon": 1.5, "ambient": 0.75, "exposure": 1.45},
-	2: {"moon": 1.15, "ambient": 0.6, "exposure": 1.35},
-	3: {"moon": 0.8, "ambient": 0.42, "exposure": 1.25},
+	1: {"moon": 0.375, "ambient": 0.75, "exposure": 1.45},
+	2: {"moon": 0.29, "ambient": 0.6, "exposure": 1.35},
+	3: {"moon": 0.2, "ambient": 0.42, "exposure": 1.25},
 }
 
 
@@ -397,7 +398,6 @@ func _fog(haze: Color) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://maps/shaders/night_fog.gdshader")
 	mat.render_priority = Material.RENDER_PRIORITY_MAX
-	mat.set_shader_parameter("noise_tex", load("res://maps/citadel_v2/materials/noise_tex_1.tres"))
 	mat.set_shader_parameter("fog_colour", Color(haze.r, haze.g, haze.b) * FOG_LIGHT)
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun:
