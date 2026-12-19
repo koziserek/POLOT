@@ -27,6 +27,11 @@ void vertex() {
 	} else {
 		// (Written once, POSITION is used for every vertex.)
 		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
+		// Never cut off by the camera's far limit (the night map's view
+		// distance is shorter than the far side of the ellipsoid from
+		// outside it): the glow had a hole there, an oval with a hard rim.
+		// Its depth is used for nothing (no depth test, no depth written).
+		POSITION.z = POSITION.w * 0.5;
 	}
 }
 
@@ -51,8 +56,10 @@ void fragment() {
 	vec4 at = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	float meets = length(at.xyz / at.w);
 	// Against the sky it reads as a halo; against the ground or the
-	// mountain behind, as a stain on them: less there.
-	float sky = meets > t1 ? 1.0 : 0.4;
+	// mountain behind, as a stain on them: less there. Eased over 200 m
+	// round where the ray leaves the ellipsoid: switched there, whatever
+	// stands against the sky inside the glow got a lighter outline.
+	float sky = mix(0.4, 1.0, smoothstep(t1 - 100.0, t1 + 100.0, meets));
 	t1 = min(t1, meets);
 	float len = max(t1 - t0, 0.0);
 	if (len <= 0.0) {
