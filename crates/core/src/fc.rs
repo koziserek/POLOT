@@ -135,6 +135,12 @@ pub trait FlightController: Send {
     /// Called instead of `step` while the sim is paused, at its rate: a
     /// controller with a life of its own can tell it so.
     fn hold(&mut self) {}
+    /// Whether it has turned the motors backwards itself (Betaflight's flip
+    /// over after crash, on a board in the loop): its outputs are flown
+    /// with the props reversed, as the sim's own turtle mode does.
+    fn motors_reversed(&self) -> bool {
+        false
+    }
     /// Its own idea of whether it is armed, its mode and its latest warning.
     /// One that does not say leaves the pilot's arm switch to stand for it.
     fn status(&self) -> FcStatus {

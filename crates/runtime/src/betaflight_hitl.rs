@@ -53,12 +53,13 @@ use crate::serial::{betaflight_boards, board_lock, Port};
 
 /// MSP2_POLOT_HITL and the version of its frames.
 const CMD_HITL: u16 = 0x30F0;
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 /// The request's flags: the sim holds (paused).
 const HOLD: u8 = 1;
 /// The answer's flags.
 const ARMED: u8 = 1;
 const REFUSED: u8 = 4;
+const REVERSED: u8 = 8;
 /// The sim's input device while the sticks come from the board.
 pub const DEVICE: &str = "Radio, through the flight controller (hardware in the loop)";
 /// With no answer for this long the board is taken to have gone quiet, and
@@ -179,6 +180,9 @@ pub struct BetaflightHitl {
     refused: bool,
     /// When the sim last held (paused).
     held_at: Option<Instant>,
+    /// The board's flip over after crash (turtle mode) is on: its motors
+    /// turn backwards.
+    reversed: bool,
     gone: bool,
     warning: Option<String>,
     link: FcLinkStats,
@@ -244,6 +248,7 @@ impl BetaflightHitl {
             mode: String::new(),
             refused: false,
             held_at: None,
+            reversed: false,
             gone: false,
             warning,
             link: FcLinkStats::default(),
@@ -274,13 +279,14 @@ impl BetaflightHitl {
                         *m = motor_signal(v);
                     }
                     self.armed = answer.armed;
+                    self.reversed = answer.reversed;
                     self.disabled = answer.disabled;
                     self.refused = answer.refused;
                     if let Some(mode) = answer.mode {
                         self.mode = mode.into();
                     }
                     if let Some(sticks) = answer.sticks {
-                        self.take_sticks(sticks);
+                        self.take_sticks(sticks, &answer.channels);
                     }
                     if self.awaiting == Some(answer.time_us) {
                         self.awaiting = None;
@@ -319,14 +325,24 @@ impl BetaflightHitl {
         }
     }
 
-    /// The board's sticks (throttle, roll, pitch, yaw) as the sim's input.
-    fn take_sticks(&self, [throttle, roll, pitch, yaw]: [f32; 4]) {
+    /// The board's sticks (throttle, roll, pitch, yaw) as the sim's input,
+    /// and all its channels (us) as the radio's own, for what the game does
+    /// with the switches and knobs.
+    fn take_sticks(&self, [throttle, roll, pitch, yaw]: [f32; 4], channels: &[u16]) {
         let Some(hub) = &self.hub else { return };
         if hub.device().as_deref() != Some(DEVICE) {
             hub.set_device(Some(DEVICE.to_owned()));
         }
         hub.set_sticks(throttle, roll, pitch, yaw);
         hub.set_arm_switch(self.armed);
+        // In the radio's order (roll, pitch, throttle, yaw: AETR) as a
+        // receiver gives them, each -1..1.
+        let mut raw: Vec<f32> = channels.iter().map(|&us| ((us as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0)).collect();
+        if raw.len() >= 4 {
+            // Betaflight's order is roll, pitch, yaw, throttle.
+            raw.swap(2, 3);
+        }
+        hub.set_raw(raw.into_iter(), 0);
     }
 }
 
@@ -413,6 +429,10 @@ impl FlightController for BetaflightHitl {
     /// sticks, so it must not try to help.
     fn takes_orders_from_elsewhere(&self) -> bool {
         true
+    }
+
+    fn motors_reversed(&self) -> bool {
+        self.reversed && self.armed
     }
 
     fn name(&self) -> &str {
@@ -597,6 +617,8 @@ pub(crate) struct Answer {
     pub armed: bool,
     /// It refused the request it answers (short, or not finite).
     pub refused: bool,
+    /// Its flip over after crash is on: the motors turn backwards.
+    pub reversed: bool,
     /// The time of the request it answers, us.
     pub time_us: u32,
     pub disabled: u32,
@@ -606,6 +628,9 @@ pub(crate) struct Answer {
     pub mode: Option<&'static str>,
     /// Its receiver's sticks (throttle, roll, pitch, yaw).
     pub sticks: Option<[f32; 4]>,
+    /// Its receiver's channels, us, in Betaflight's order (roll, pitch, yaw,
+    /// throttle, then the AUX channels).
+    pub channels: Vec<u16>,
 }
 
 pub(crate) fn parse_answer(p: &[u8]) -> Option<Answer> {
@@ -616,24 +641,50 @@ pub(crate) fn parse_answer(p: &[u8]) -> Option<Answer> {
     let time_us = u32::from_le_bytes(p.get(2..6)?.try_into().ok()?);
     let disabled = u32::from_le_bytes(p.get(10..14)?.try_into().ok()?);
     let count = *p.get(14)? as usize;
+    // Motors as whole numbers, 16 bits each.
     let motors = (0..count)
-        .map(|i| p.get(15 + 4 * i..19 + 4 * i).map(|b| f32::from_le_bytes(b.try_into().unwrap())))
+        .map(|i| p.get(15 + 2 * i..17 + 2 * i).map(|b| u16::from_le_bytes([b[0], b[1]]) as f32))
         .collect::<Option<Vec<f32>>>()?;
-    let after = 15 + 4 * count;
+    let after = 15 + 2 * count;
     let mode = p.get(after).map(|&m| match m {
         m if m & 1 != 0 => "ANGLE",
         m if m & 2 != 0 => "HORIZON",
         _ => "ACRO",
     });
-    let sticks = p.get(after + 1).and_then(|&c| sticks(p.get(after + 2..after + 2 + 2 * c as usize)?));
+    // The sticks at 16 bits, the rest a byte each, (us - 1000) / 4.
+    let channels: Vec<u16> = p
+        .get(after + 1)
+        .map(|&c| {
+            let mut at = after + 2;
+            (0..c as usize)
+                .map_while(|i| {
+                    if i < 4 {
+                        let b = p.get(at..at + 2)?;
+                        at += 2;
+                        Some(u16::from_le_bytes([b[0], b[1]]))
+                    } else {
+                        let b = *p.get(at)?;
+                        at += 1;
+                        Some(1000 + 4 * b as u16)
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sticks = (channels.len() >= 4).then(|| {
+        let bytes: Vec<u8> = channels[..4].iter().flat_map(|c| c.to_le_bytes()).collect();
+        sticks(&bytes)
+    }).flatten();
     Some(Answer {
         armed: flags & ARMED != 0,
         refused: flags & REFUSED != 0,
+        reversed: flags & REVERSED != 0,
         time_us,
         disabled,
         motors,
         mode,
         sticks,
+        channels,
     })
 }
 
@@ -820,7 +871,7 @@ mod tests {
         payload.extend_from_slice(&8u32.to_le_bytes());
         payload.extend_from_slice(&(1u32 << 2).to_le_bytes());
         payload.push(4);
-        for m in [0.0f32, 48.0, 1047.5, 2047.0] {
+        for m in [0u16, 48, 1048, 2047] {
             payload.extend_from_slice(&m.to_le_bytes());
         }
         let mut stream = b"\xc8\x0c garbage $".to_vec();
@@ -834,15 +885,17 @@ mod tests {
             Answer {
                 armed: true,
                 refused: false,
+                reversed: false,
                 time_us: 7,
                 disabled: 4,
-                motors: vec![0.0, 48.0, 1047.5, 2047.0],
+                motors: vec![0.0, 48.0, 1048.0, 2047.0],
                 mode: None,
-                sticks: None
+                sticks: None,
+                channels: vec![],
             }
         );
         let signals: Vec<f32> = answer.motors.iter().map(|&m| motor_signal(m)).collect();
-        assert_eq!(signals, vec![0.0, 0.0, 0.5, 1.0]);
+        assert!((signals[2] - 0.5).abs() < 1e-3 && signals[3] == 1.0 && signals[1] == 0.0, "{signals:?}");
         let (reply, _) = next_reply(&stream[end..]).unwrap();
         assert_eq!((reply.v2, reply.cmd, reply.payload), (false, 150, &[1u8, 2][..]));
         // Half a frame: not yet.
@@ -854,17 +907,21 @@ mod tests {
         let mut payload = vec![VERSION, 0];
         payload.extend_from_slice(&[0; 12]);
         payload.push(1);
-        payload.extend_from_slice(&48.0f32.to_le_bytes());
+        payload.extend_from_slice(&48u16.to_le_bytes());
         payload.push(0b10);
-        payload.push(5);
-        for v in [2000u16, 1250, 1500, 1000, 2000] {
+        // Six channels: the sticks at 16 bits, then two a byte each.
+        payload.push(6);
+        for v in [2000u16, 1250, 1500, 1000] {
             payload.extend_from_slice(&v.to_le_bytes());
         }
+        payload.extend_from_slice(&[250, 125]);
+        assert!(payload.len() + 9 <= 64, "one USB packet");
         let answer = parse_answer(&payload).unwrap();
         assert_eq!(answer.mode, Some("HORIZON"));
         assert_eq!(answer.sticks, Some([0.0, 1.0, -0.5, 0.0]));
-        // Cut short: the motors still count, the rest does not.
-        let answer = parse_answer(&payload[..payload.len() - 4]).unwrap();
+        assert_eq!(answer.channels, vec![2000, 1250, 1500, 1000, 2000, 1500]);
+        // Cut short: the motors still count, what is cut is not taken.
+        let answer = parse_answer(&payload[..payload.len() - 7]).unwrap();
         assert_eq!((answer.motors.len(), answer.sticks), (1, None));
     }
 

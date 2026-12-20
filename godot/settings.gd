@@ -40,6 +40,14 @@ const GPS_KINDS := {
 	"realistic": "Realistic (wanders 1-2 m, lost under cover)",
 }
 
+## What a radio's switches do beyond the sticks (`radio_switches.gd`): the
+## RadioMaster Boxer's layout (arm on SE, channel 9, and the switches and
+## knobs set out there), or the usual one (arm on channel 5, nothing else).
+const RADIO_LAYOUTS := {
+	"boxer": "RadioMaster Boxer: arm SE (ch 9), modes SB, turtle SA, readout SC, camera SD, reset SF, camera angle S1, view S2",
+	"usual": "Usual: arm on channel 5, the other switches unused",
+}
+
 ## How the battery behaves (`Drone.set_battery_mode`).
 const BATTERY_MODES := {
 	"emptying": "Emptying (sags under load and runs down, as a real pack)",
@@ -127,6 +135,8 @@ static var controller := "builtin"
 static var gps := "ideal"
 ## One of `BATTERY_MODES`.
 static var battery := "emptying"
+## One of `RADIO_LAYOUTS`.
+static var radio_layout := "boxer"
 ## The pilot's own pack for each drone (keys of `DRONES`), mAh; a drone not
 ## here flies with the pack it comes with.
 static var battery_mah := {}
@@ -182,6 +192,9 @@ static func load_saved() -> void:
 	gps = file.get_value("flight", "gps", gps)
 	battery = file.get_value("flight", "battery", battery)
 	battery_mah = file.get_value("flight", "battery_mah", battery_mah)
+	radio_layout = file.get_value("flight", "radio_layout", radio_layout)
+	if not RADIO_LAYOUTS.has(radio_layout):
+		radio_layout = "boxer"
 	if not BATTERY_MODES.has(battery):
 		battery = "emptying"
 	if not GPS_KINDS.has(gps):
@@ -214,6 +227,7 @@ static func save() -> void:
 	file.set_value("flight", "gps", gps)
 	file.set_value("flight", "battery", battery)
 	file.set_value("flight", "battery_mah", battery_mah)
+	file.set_value("flight", "radio_layout", radio_layout)
 	file.set_value("flight", "track", track)
 	file.set_value("flight", "gate_size", gate_size)
 	file.set_value("flight", "gate_style", gate_style)
@@ -236,6 +250,8 @@ static func _whole_input(kept: Variant) -> Dictionary:
 
 ## Tell `drone` which device to read and how.
 static func apply_input(drone: Object) -> void:
+	# Where the radio arms when there is no mapping of the pilot's own.
+	drone.set_usual_arm_channel(9 if radio_layout == "boxer" else 5)
 	drone.set_input_map(String(input["device"]), bool(input["custom"]), PackedInt32Array(input["axes"]),
 			PackedInt32Array(input["inverted"]), float(input["deadzone"]), int(input["arm_kind"]),
 			int(input["arm_index"]), int(input["reset_button"]), int(input["hold_kind"]), int(input["hold_index"]))

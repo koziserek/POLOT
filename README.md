@@ -46,6 +46,24 @@ All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
 - **Sensors:** the gyro and accelerometer the flight controller sees carry
   broadband noise and vibration at each rotor's turning frequency.
 - **Wind:** a steady wind, chosen on the start screen.
+- **Radio switches:** with the RadioMaster Boxer layout (the default; the
+  start screen's Radio switches, or the usual one, arm on channel 5):
+
+  | Switch | Channel | Does |
+  | --- | --- | --- |
+  | SE | 9 | arm |
+  | SB | 6 | flight mode: acro, angle, horizon |
+  | SA | 5 | turtle mode |
+  | SF (momentary) | 10 | reset to the spawn point |
+  | SC | 7 | flight readout: none, digital, glass cockpit |
+  | SD | 8 | camera: realistic (fisheye, richer light, a small camera's look) or standard |
+  | S1 | 11 | camera angle, centred on the start screen's (or the drone's own) |
+  | S2 | 12 | field of view, centred on 95 degrees, 50 to 140 |
+
+  The radio's model needs S1 and S2 mixed onto channels 11 and 12, and
+  ExpressLRS in its Wide switch mode for them to come through finely. For
+  Betaflight on your flight controller, `scripts/boxer-hitl.cli` sets the
+  board's switches to match (ARM on SE, angle and horizon on SB).
 - **Battery:** chosen on the start screen: emptying (sags under load and
   runs down, as a real pack), sagging (sags under load and recovers, never
   runs down) or infinite (always full). An emptying pack runs flat: past

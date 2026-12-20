@@ -66,6 +66,7 @@ var _drone: OptionButton
 var _controller: OptionButton
 var _gps: OptionButton
 var _battery: OptionButton
+var _radio_layout: OptionButton
 var _battery_mah: SpinBox
 var _battery_mah_label: Label
 var _tilt: HSlider
@@ -269,6 +270,14 @@ func _ready() -> void:
 	# A drone picked by hand is the pilot's choice from then on.
 	_drone.item_selected.connect(func(_i: int) -> void: _own.erase("drone"))
 	right.add_child(_drone)
+
+	right.add_child(_heading("Radio switches"))
+	_radio_layout = OptionButton.new()
+	for id in Settings.RADIO_LAYOUTS:
+		_radio_layout.add_item(Settings.RADIO_LAYOUTS[id])
+	_radio_layout.select(maxi(Settings.RADIO_LAYOUTS.keys().find(Settings.radio_layout), 0))
+	_radio_layout.item_selected.connect(func(i: int) -> void: Settings.radio_layout = Settings.RADIO_LAYOUTS.keys()[i])
+	right.add_child(_radio_layout)
 
 	right.add_child(_heading("Flight controller"))
 	_controller = OptionButton.new()

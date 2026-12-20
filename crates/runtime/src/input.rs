@@ -62,6 +62,10 @@ pub struct InputMap {
     /// A helicopter's throttle hold on a switch on an axis (a radio's
     /// channel): which, and whether it holds on its low side.
     pub hold: Option<(usize, bool)>,
+    /// In the usual layout (`custom` off), the radio's channel that arms,
+    /// counted from 0: 4 (channel 5) as most radios have it; the radio
+    /// layout chosen on the start screen may put it elsewhere.
+    pub usual_arm_channel: usize,
 }
 
 impl Default for InputMap {
@@ -74,6 +78,7 @@ impl Default for InputMap {
             arm: ArmControl::None,
             reset_button: None,
             hold: None,
+            usual_arm_channel: 4,
         }
     }
 }

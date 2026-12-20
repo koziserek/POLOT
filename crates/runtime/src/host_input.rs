@@ -86,7 +86,7 @@ impl HostStick {
             hub.set_sticks((axis(2) + 1.0) * 0.5, axis(0), axis(1), axis(3));
             // Channel 5 arms, if the radio has it; so does its first button.
             if axes.len() > 4 {
-                flip(&mut self.arm_channel, axis(4) > 0.0, &|on| hub.set_arm_switch(on));
+                flip(&mut self.arm_channel, axis(map.usual_arm_channel) > 0.0, &|on| hub.set_arm_switch(on));
             }
             // (Found off when first seen, it leaves the arming alone.)
             if self.arm_button.is_none() && !held(0) {

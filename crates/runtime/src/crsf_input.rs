@@ -220,7 +220,7 @@ fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
                     } else {
                         // AETR, as a radio's USB joystick has them.
                         hub.set_sticks((stick(2) + 1.0) * 0.5, stick(0), stick(1), stick(3));
-                        stick(4) > 0.0
+                        stick(map.usual_arm_channel) > 0.0
                     };
                     if arm_channel != Some(on) {
                         arm_channel = Some(on);

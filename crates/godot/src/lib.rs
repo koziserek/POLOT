@@ -1329,6 +1329,7 @@ impl Drone {
             device: device.to_string(),
             custom,
             deadzone: deadzone.clamp(0.0, 0.5),
+            usual_arm_channel: self.hub.map().usual_arm_channel,
             ..InputMap::default()
         };
         for k in 0..4 {
@@ -1349,6 +1350,16 @@ impl Drone {
             1 | 2 if custom => Some((hold_index.max(0) as usize, hold_kind == 2)),
             _ => None,
         };
+        self.hub.set_map(map);
+    }
+
+    /// The radio's channel (1 to 16) that arms in its usual layout (no
+    /// mapping of the pilot's own): 5 as most radios have it, or where the
+    /// radio layout chosen puts it.
+    #[func]
+    fn set_usual_arm_channel(&mut self, channel: i64) {
+        let mut map = self.hub.map();
+        map.usual_arm_channel = (channel.clamp(1, 16) - 1) as usize;
         self.hub.set_map(map);
     }
 

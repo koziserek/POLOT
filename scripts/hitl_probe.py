@@ -18,7 +18,7 @@ import time
 import serial
 
 CMD = 0x30F0
-VERSION = 1
+VERSION = 2
 
 ARMING = [
     "NOGYRO", "FAILSAFE", "RXLOSS", "NOT_DISARMED", "BOXFAILSAFE",
@@ -145,7 +145,7 @@ def main():
                     errors += 1
                     continue
                 version, flags, echo, board_us, arming, count = struct.unpack("<BBIIIB", p[:15])
-                motors = struct.unpack("<%df" % count, p[15:15 + 4 * count])
+                motors = struct.unpack("<%dH" % count, p[15:15 + 2 * count])
                 if echo in sent:
                     lags.append(time.perf_counter() - sent.pop(echo))
                 last = (version, flags, board_us, arming, motors)

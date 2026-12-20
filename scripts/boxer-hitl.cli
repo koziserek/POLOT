@@ -1,0 +1,14 @@
+# A RadioMaster Boxer's switches on a Betaflight board for hardware in the
+# loop, as the sim's Boxer layout has them (godot/radio_switches.gd):
+# ARM on SE (AUX5, channel 9); SB (AUX2, channel 6) low acro, middle angle,
+# high horizon; FLIP OVER AFTER CRASH (turtle mode) on SA (AUX1, channel 5),
+# which also lets it arm upside down. Paste into Betaflight's CLI after
+# flashing, or:
+#   python3 scripts/fc_cli.py <port> - $(grep -v '^#' scripts/boxer-hitl.cli)
+# (with each line as one argument). The sim does the rest of the switches
+# itself (reset, readout, camera).
+aux 0 0 4 1700 2100 0 0
+aux 1 1 1 1300 1700 0 0
+aux 2 2 1 1700 2100 0 0
+aux 3 35 0 1700 2100 0 0
+save

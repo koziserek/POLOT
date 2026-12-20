@@ -292,7 +292,7 @@ impl Sim {
         }
         let before = self.state;
         let mut around = self.surroundings(dt);
-        around.reversed = turtle;
+        around.reversed = turtle || self.fc.motors_reversed();
         self.state
             .integrate(&self.params, motors, surfaces, &around, dt);
         if self.noclip {

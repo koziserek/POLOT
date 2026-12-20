@@ -164,6 +164,8 @@ var fisheye_lens: ShaderMaterial
 ## The small-camera look: blur from turning, fringes, dark corners, noise,
 ## and exposure that follows the scene. On the on-board view only.
 var camera_look := false
+## What the radio's switches and knobs do (`radio_switches.gd`).
+var switches: RefCounted
 ## How dark cloud shadows are here and now, and how far they have drifted.
 var cloud_shade := 0.0
 var cloud_drift := Vector2.ZERO
@@ -338,6 +340,8 @@ func _ready() -> void:
 	# Which gamepad or radio, and what its axes and buttons do.
 	if Settings.from_menu:
 		Settings.apply_input(drone)
+	else:
+		drone.set_usual_arm_channel(9 if Settings.radio_layout == "boxer" else 5)
 	# The pilot's stick curves for the built-in controller; the school's
 	# first lessons are judged with its own.
 	if Settings.from_menu and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5:
@@ -482,6 +486,9 @@ func _use_fc(which: int) -> void:
 func _process(delta: float) -> void:
 	if not scripted:
 		Settings.feed_joypads(drone)
+		if switches == null:
+			switches = preload("res://radio_switches.gd").new(self)
+		switches.update()
 	if not drone.has_stick_device() and not scripted:
 		var climb := float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
 		key_throttle = clampf(key_throttle + climb * KEY_THROTTLE_RATE * delta, 0.0, 1.0)
@@ -841,6 +848,7 @@ const HELP := [
 		["P", "pause"],
 		["/", "next flight mode: acro, view only (sticks not passed on), angle, horizon"],
 		["Z", "turtle mode: armed, the stick turns that side's motors backwards to flip off its back"],
+		["Boxer radio", "SE arm, SB acro / angle / horizon, SA turtle, SF reset, SC readout none / digital / glass, SD camera realistic / standard, S1 camera angle, S2 field of view (start screen: Radio switches)"],
 		["X", "noclip: fly through everything"],
 		["N / Backspace", "flying school: skip the step / start the lesson again"],
 		["W / S", "keyboard: throttle up / down"],
