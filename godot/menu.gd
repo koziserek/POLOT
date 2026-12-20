@@ -65,6 +65,7 @@ var _from: OptionButton
 var _drone: OptionButton
 var _controller: OptionButton
 var _gps: OptionButton
+var _battery: OptionButton
 var _tilt: HSlider
 var _tilt_label: Label
 var _curves_button: Button
@@ -286,6 +287,12 @@ func _ready() -> void:
 		_gps.add_item(Settings.GPS_KINDS[id])
 	_gps.select(maxi(Settings.GPS_KINDS.keys().find(Settings.gps), 0))
 	right.add_child(_gps)
+	right.add_child(_heading("Battery"))
+	_battery = OptionButton.new()
+	for id in Settings.BATTERY_MODES:
+		_battery.add_item(Settings.BATTERY_MODES[id])
+	_battery.select(maxi(Settings.BATTERY_MODES.keys().find(Settings.battery), 0))
+	right.add_child(_battery)
 
 	var pad_button := Button.new()
 	pad_button.text = "Controller and its mapping..."
@@ -1094,6 +1101,7 @@ func _start() -> void:
 	Settings.gate_style = Tracks.GATE_STYLES.keys()[_gate_style.selected]
 	Settings.camera_tilt = _tilt.value if _tilt.value >= 0.0 else -1.0
 	Settings.gps = Settings.GPS_KINDS.keys()[_gps.selected]
+	Settings.battery = Settings.BATTERY_MODES.keys()[_battery.selected]
 	# What is remembered is the pilot's own choice, also where a lesson has
 	# shut it; the flight then takes what is on the screen.
 	Settings.wind_kmh = _own.get("wind", _wind.value)

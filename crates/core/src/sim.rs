@@ -21,6 +21,9 @@ pub struct Sim {
     pub world: Arc<World>,
     /// Steady wind, world frame, m/s.
     pub wind: Vec3,
+    /// How the battery behaves: never sagging or running down, sagging
+    /// under load only, or as a real pack.
+    pub battery: crate::dynamics::BatteryMode,
     pub sensor_noise: SensorNoise,
     /// The GPS receiver, for flight controllers that navigate by it: ideal
     /// unless replaced.
@@ -162,6 +165,7 @@ impl Sim {
             state: State::default(),
             world: Arc::new(World::flat_ground()),
             wind: Vec3::ZERO,
+            battery: crate::dynamics::BatteryMode::default(),
             sensor_noise: SensorNoise::default(),
             gps: Gps::default(),
             motor_commands: [0.0; MAX_ROTORS],
@@ -369,6 +373,7 @@ impl Sim {
             clearance,
             turbulence: self.disturbances.turbulence(dt),
             reversed: false,
+            battery: self.battery,
         }
     }
 
@@ -855,6 +860,31 @@ mod tests {
             armed: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_battery_does_as_the_pilot_chose() {
+        use crate::dynamics::BatteryMode;
+        // Full throttle for half a minute: what is the voltage at the end
+        // under load, and a moment after letting go?
+        let fly = |mode: BatteryMode| {
+            let mut sim = Sim::new(DroneParams::default());
+            sim.battery = mode;
+            sim.noclip = true;
+            run(&mut sim, 30.0, &Controls { throttle: 1.0, armed: true, ..Default::default() });
+            let loaded = sim.state.battery_voltage;
+            run(&mut sim, 0.5, &Controls { throttle: 0.0, armed: true, ..Default::default() });
+            (loaded, sim.state.battery_voltage, sim.state.battery_used_ah)
+        };
+        let full = DroneParams::default().open_circuit_voltage(0.0);
+        let (infinite_loaded, _, infinite_used) = fly(BatteryMode::Infinite);
+        assert!((infinite_loaded - full).abs() < 0.01, "{infinite_loaded} vs {full}");
+        assert!(infinite_used > 0.05, "mAh are still counted");
+        let (sagging_loaded, sagging_rested, _) = fly(BatteryMode::Sagging);
+        assert!(sagging_loaded < full - 0.5, "sags under load: {sagging_loaded}");
+        assert!(sagging_rested > full - 0.2, "and recovers to full: {sagging_rested}");
+        let (_, emptying_rested, _) = fly(BatteryMode::Emptying);
+        assert!(emptying_rested < sagging_rested - 0.3, "runs down: {emptying_rested}");
     }
 
     #[test]

@@ -48,6 +48,18 @@ impl Default for State {
 /// Thrust of a propeller turning backwards, as a fraction of its usual.
 pub const REVERSED_THRUST: f32 = 0.6;
 
+/// How the battery behaves, as the pilot chooses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BatteryMode {
+    /// Always full: the voltage neither sags under load nor falls.
+    Infinite,
+    /// Sags under load and recovers, but never runs down.
+    Sagging,
+    /// Sags under load and runs down as charge is drawn: a real pack.
+    #[default]
+    Emptying,
+}
+
 /// The surroundings of the quad for one step, supplied by the sim.
 #[derive(Clone, Copy, Debug)]
 pub struct Surroundings {
@@ -60,6 +72,8 @@ pub struct Surroundings {
     /// The motors are turning backwards (turtle mode): the props push the
     /// other way, and poorly, being shaped for the usual direction.
     pub reversed: bool,
+    /// How the battery behaves.
+    pub battery: BatteryMode,
 }
 
 impl Default for Surroundings {
@@ -69,6 +83,7 @@ impl Default for Surroundings {
             clearance: [f32::INFINITY; MAX_ROTORS],
             turbulence: [0.0; MAX_ROTORS],
             reversed: false,
+            battery: BatteryMode::default(),
         }
     }
 }
@@ -203,7 +218,7 @@ impl State {
         let disc_area = std::f32::consts::PI * p.prop_radius * p.prop_radius;
 
         let signals = signals.map(|s| s.clamp(0.0, 1.0));
-        let volts = self.battery_voltage_for(p, signals);
+        let volts = self.battery_voltage_for(p, signals, around.battery);
         let kt = p.motor_kt();
 
         let mut force = Vec3::ZERO;
@@ -223,7 +238,7 @@ impl State {
                 air_velocity,
                 around.clearance[0],
                 around.turbulence[0],
-                p.open_circuit_voltage(self.battery_used_ah),
+                self.open_circuit_voltage(p, around.battery),
                 dt,
             );
             force += f;
@@ -317,8 +332,9 @@ impl State {
         }
 
         self.battery_current = battery_current;
-        self.battery_voltage =
-            p.open_circuit_voltage(self.battery_used_ah) - battery_current * p.battery_resistance;
+        self.battery_voltage = self.open_circuit_voltage(p, around.battery)
+            - battery_current * battery_resistance(p, around.battery);
+        // Counted whatever the mode, for the flight readout's mAh used.
         self.battery_used_ah = (self.battery_used_ah + battery_current * dt / 3600.0).max(0.0);
 
         // Airframe drag.
@@ -353,16 +369,34 @@ impl State {
     /// Battery voltage with the motors drawing what these signals ask for.
     /// Voltage and current depend on each other; ignoring the ESC current
     /// limits there is an exact solution, used here.
-    fn battery_voltage_for(&self, p: &DroneParams, signals: PerRotor) -> f32 {
-        let open = p.open_circuit_voltage(self.battery_used_ah);
+    fn battery_voltage_for(&self, p: &DroneParams, signals: PerRotor, mode: BatteryMode) -> f32 {
+        let open = self.open_circuit_voltage(p, mode);
         // I = sum u (u V - e) / R  and  V = open - I Rb
         let (mut uu, mut ue) = (0.0, 0.0);
         for (u, w) in signals.iter().zip(self.rotor_speed).take(p.rotors()) {
             uu += u * u;
             ue += u * w / p.motor_kv;
         }
-        let k = p.battery_resistance / p.motor_resistance;
+        let k = battery_resistance(p, mode) / p.motor_resistance;
         ((open + k * ue) / (1.0 + k * uu)).clamp(0.5 * open, 1.1 * open)
+    }
+
+    /// The pack's voltage at no load: falling as charge is drawn, unless it
+    /// never runs down.
+    fn open_circuit_voltage(&self, p: &DroneParams, mode: BatteryMode) -> f32 {
+        match mode {
+            BatteryMode::Emptying => p.open_circuit_voltage(self.battery_used_ah),
+            BatteryMode::Infinite | BatteryMode::Sagging => p.open_circuit_voltage(0.0),
+        }
+    }
+}
+
+/// The pack's internal resistance, which makes it sag under load: none for
+/// a battery that never sags.
+fn battery_resistance(p: &DroneParams, mode: BatteryMode) -> f32 {
+    match mode {
+        BatteryMode::Infinite => 0.0,
+        BatteryMode::Sagging | BatteryMode::Emptying => p.battery_resistance,
     }
 }
 

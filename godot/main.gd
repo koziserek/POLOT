@@ -40,6 +40,7 @@ extends Node3D
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 ## Their GPS: `--gps=ideal` (the default) or `--gps=realistic`.
+## Their battery: `--battery=emptying` (the default), `sagging` or `infinite`.
 ## `--fc=px4-autonomy` is PX4 set up for offboard programs and missions
 ## (stock modes and failsafes) instead of acro, see the README.
 ## `--fc=rotorflight-sitl` flies the helicopter with Rotorflight, after
@@ -212,6 +213,7 @@ func _ready() -> void:
 	var controller := "builtin"
 	var airframe := "racer"
 	var gps := "ideal"
+	var battery := "emptying"
 	# The race track: null leaves the map as it is built, "" is none,
 	# "classic" the map's own course, else a variant of maps/tracks.gd.
 	var track: Variant = null
@@ -227,6 +229,7 @@ func _ready() -> void:
 		controller = Settings.controller
 		airframe = Settings.drone
 		gps = Settings.gps
+		battery = Settings.battery
 	else:
 		for arg in args:
 			if arg.begins_with("--map="):
@@ -244,6 +247,8 @@ func _ready() -> void:
 				airframe = arg.trim_prefix("--drone=")
 			elif arg.begins_with("--gps="):
 				gps = arg.trim_prefix("--gps=")
+			elif arg.begins_with("--battery="):
+				battery = arg.trim_prefix("--battery=")
 			elif arg.begins_with("--track="):
 				track = arg.trim_prefix("--track=")
 			elif arg.begins_with("--gates="):
@@ -324,6 +329,7 @@ func _ready() -> void:
 	if not spawns.is_empty():
 		drone.transform = spawns[current_spawn].global_transform.orthonormalized()
 	drone.set_wind(wind)
+	drone.set_battery_mode(battery)
 	# Which gamepad or radio, and what its axes and buttons do.
 	if Settings.from_menu:
 		Settings.apply_input(drone)

@@ -89,6 +89,8 @@ struct Shared {
     owed: std::sync::atomic::AtomicU32,
     /// Steady wind the sim flies in, world frame, m/s.
     wind: Mutex<Vec3>,
+    /// How the battery behaves.
+    battery: Mutex<polot_core::BatteryMode>,
     /// The GPS the flight controller gets (`Sim::gps`'s mode).
     gps: Mutex<polot_core::GpsMode>,
     snapshot: Mutex<Snapshot>,
@@ -123,6 +125,7 @@ impl Runtime {
             manual: AtomicBool::new(false),
             owed: std::sync::atomic::AtomicU32::new(0),
             wind: Mutex::new(sim.wind),
+            battery: Mutex::new(sim.battery),
             gps: Mutex::new(sim.gps.mode()),
             snapshot: Mutex::new(Snapshot {
                 state: sim.state,
@@ -215,6 +218,12 @@ impl Runtime {
     /// Steady wind, world frame, m/s: the velocity of the air.
     pub fn set_wind(&self, wind: Vec3) {
         *self.shared.wind.lock().unwrap() = wind;
+    }
+
+    /// How the battery behaves: never sagging or running down, sagging
+    /// only, or as a real pack.
+    pub fn set_battery(&self, mode: polot_core::BatteryMode) {
+        *self.shared.battery.lock().unwrap() = mode;
     }
 
     /// The ideal GPS or the realistic one, changed in flight
@@ -312,6 +321,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             continue;
         }
         sim.wind = *shared.wind.lock().unwrap();
+        sim.battery = *shared.battery.lock().unwrap();
         let gps = *shared.gps.lock().unwrap();
         if gps != sim.gps.mode() {
             sim.gps.set_mode(gps);

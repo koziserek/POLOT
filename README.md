@@ -46,6 +46,10 @@ All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
 - **Sensors:** the gyro and accelerometer the flight controller sees carry
   broadband noise and vibration at each rotor's turning frequency.
 - **Wind:** a steady wind, chosen on the start screen.
+- **Battery:** chosen on the start screen: emptying (sags under load and
+  runs down, as a real pack), sagging (sags under load and recovers, never
+  runs down) or infinite (always full). Betaflight on your flight
+  controller, and in-process, reads it on its meters, warnings and all.
 
 The prop sound is synthesised from the same rotor speeds
 (`crates/runtime/src/sound.rs`): each rotor hums at its own blade-pass
@@ -343,7 +347,8 @@ still (Citadel v2: about 14 s in all on the RTX 5090).
 To skip it, name the map on the command line:
 `godot --path godot -- --map=res://maps/citadel.tscn`, with `--time=morning`
 (or `noon`, `golden`, `dusk`), `--wind=20,270` (km/h, and the compass bearing
-it blows from) and `--fc=betaflight` as wanted.
+it blows from), `--battery=sagging` (or `infinite`, `emptying`) and
+`--fc=betaflight` as wanted.
 
 How edges are smoothed, and at what resolution the world is drawn, is
 chosen on the start screen ("Picture: smoothing", kept in

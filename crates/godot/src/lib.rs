@@ -101,6 +101,7 @@ struct Drone {
     host_stick: polot_runtime::host_input::HostStick,
     manual_clock: bool,
     wind: Vec3,
+    battery: polot_core::BatteryMode,
     /// Which GPS the flight controller gets.
     gps: GpsMode,
     /// A racing line being worked out on a thread of its own, and then the
@@ -154,6 +155,7 @@ impl INode3D for Drone {
             host_stick: Default::default(),
             manual_clock: false,
             wind: Vec3::ZERO,
+            battery: polot_core::BatteryMode::default(),
             gps: GpsMode::Ideal,
             racing_line: None,
             plan_jobs: Vec::new(),
@@ -291,6 +293,7 @@ impl Drone {
         runtime.set_mode(polot_core::FlightMode::from_index(self.mode));
         runtime.set_manual_clock(self.manual_clock);
         runtime.set_wind(self.wind);
+        runtime.set_battery(self.battery);
         self.runtime = Some(runtime);
     }
 }
@@ -1164,6 +1167,21 @@ impl Drone {
     #[func]
     fn get_hover_throttle(&self) -> f32 {
         self.params.hover_throttle()
+    }
+
+    /// How the battery behaves: "infinite" (never sags or runs down),
+    /// "sagging" (sags under load, never runs down) or "emptying" (a real
+    /// pack; anything else).
+    #[func]
+    fn set_battery_mode(&mut self, mode: GString) {
+        self.battery = match mode.to_string().as_str() {
+            "infinite" => polot_core::BatteryMode::Infinite,
+            "sagging" => polot_core::BatteryMode::Sagging,
+            _ => polot_core::BatteryMode::Emptying,
+        };
+        if let Some(runtime) = &self.runtime {
+            runtime.set_battery(self.battery);
+        }
     }
 
     /// Steady wind: the velocity of the air in world coordinates, m/s.
