@@ -67,6 +67,8 @@ var _controller: OptionButton
 var _gps: OptionButton
 var _battery: OptionButton
 var _radio_layout: OptionButton
+## The drop-downs set two to a row, for their tooltips.
+var _choices: Array[OptionButton] = []
 var _battery_mah: SpinBox
 var _battery_mah_label: Label
 var _tilt: HSlider
@@ -216,7 +218,7 @@ func _ready() -> void:
 	# The choices scroll if the window is too low for them; the button to
 	# fly stays in sight under them.
 	var side := VBoxContainer.new()
-	side.custom_minimum_size.x = 356
+	side.custom_minimum_size.x = 600
 	side.add_theme_constant_override("separation", 8)
 	columns.add_child(side)
 	var scroll := ScrollContainer.new()
@@ -227,107 +229,34 @@ func _ready() -> void:
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.add_theme_constant_override("separation", 8)
 	scroll.add_child(right)
-	right.add_child(_heading("Gates (for the tracks laid out by rule)"))
-	_gate_size = OptionButton.new()
-	for id in Tracks.GATE_SIZES:
-		_gate_size.add_item(Tracks.GATE_SIZES[id][0])
-	_gate_size.select(maxi(Tracks.GATE_SIZES.keys().find(Settings.gate_size), 0))
-	right.add_child(_gate_size)
-	_gate_style = OptionButton.new()
-	for id in Tracks.GATE_STYLES:
-		_gate_style.add_item(Tracks.GATE_STYLES[id])
-	_gate_style.select(maxi(Tracks.GATE_STYLES.keys().find(Settings.gate_style), 0))
-	right.add_child(_gate_style)
-
-	right.add_child(_heading("Time of day"))
-	_time = OptionButton.new()
+	var when := _pair(right, "Time of day", "Drone")
+	_time = _choice(when[0])
 	for time in Daylight.TIMES:
 		_time.add_item(Daylight.NAMES[time])
 	_time.select(maxi(Daylight.TIMES.find(Settings.time), 0))
-	right.add_child(_time)
-
-	right.add_child(_heading("Wind"))
-	_wind_label = Label.new()
-	right.add_child(_wind_label)
-	_wind = HSlider.new()
-	_wind.max_value = 60.0
-	_wind.step = 1.0
-	_wind.value = Settings.wind_kmh
-	_wind.value_changed.connect(func(_v: float) -> void: _show_wind())
-	right.add_child(_wind)
-	_from = OptionButton.new()
-	for point in COMPASS:
-		_from.add_item("from the " + point)
-	_from.select(posmod(roundi(Settings.wind_from / 45.0), 8))
-	right.add_child(_from)
-	_show_wind()
-
-	right.add_child(_heading("Drone"))
-	_drone = OptionButton.new()
+	_drone = _choice(when[1])
 	for id in Settings.DRONES:
 		_drone.add_item(Settings.DRONES[id])
 	_drone.select(maxi(Settings.DRONES.keys().find(Settings.drone), 0))
 	# A drone picked by hand is the pilot's choice from then on.
 	_drone.item_selected.connect(func(_i: int) -> void: _own.erase("drone"))
-	right.add_child(_drone)
 
-	right.add_child(_heading("Radio switches"))
-	_radio_layout = OptionButton.new()
-	for id in Settings.RADIO_LAYOUTS:
-		_radio_layout.add_item(Settings.RADIO_LAYOUTS[id])
-	_radio_layout.select(maxi(Settings.RADIO_LAYOUTS.keys().find(Settings.radio_layout), 0))
-	_radio_layout.item_selected.connect(func(i: int) -> void: Settings.radio_layout = Settings.RADIO_LAYOUTS.keys()[i])
-	right.add_child(_radio_layout)
-
-	right.add_child(_heading("Flight controller"))
-	_controller = OptionButton.new()
-	for id in Settings.CONTROLLERS:
-		_controller.add_item(Settings.CONTROLLER_NAMES[id])
-	if not Settings.controller_available(Settings.controller):
-		Settings.controller = "builtin"
-	_controller.select(maxi(Settings.CONTROLLERS.find(Settings.controller), 0))
-	right.add_child(_controller)
-	_controller.item_selected.connect(func(_i: int) -> void: _show_curves_button())
-	_drone.item_selected.connect(func(_i: int) -> void: _suit_controllers())
-	_curves_button = Button.new()
-	_curves_button.pressed.connect(_open_curves)
-	right.add_child(_curves_button)
-	right.add_child(_heading("GPS (for PX4 and ArduPilot)"))
-	_gps = OptionButton.new()
-	for id in Settings.GPS_KINDS:
-		_gps.add_item(Settings.GPS_KINDS[id])
-	_gps.select(maxi(Settings.GPS_KINDS.keys().find(Settings.gps), 0))
-	right.add_child(_gps)
-	right.add_child(_heading("Battery"))
-	_battery = OptionButton.new()
-	for id in Settings.BATTERY_MODES:
-		_battery.add_item(Settings.BATTERY_MODES[id])
-	_battery.select(maxi(Settings.BATTERY_MODES.keys().find(Settings.battery), 0))
-	right.add_child(_battery)
-	# The pack, for the drone chosen: its own unless given (0).
-	_battery_mah_label = Label.new()
-	right.add_child(_battery_mah_label)
-	_battery_mah = SpinBox.new()
-	_battery_mah.max_value = 100000.0
-	_battery_mah.step = 50.0
-	_battery_mah.suffix = "mAh"
-	_battery_mah.value_changed.connect(func(_v: float) -> void: _show_battery_mah())
-	right.add_child(_battery_mah)
-	_drone.item_selected.connect(func(_i: int) -> void: _load_battery_mah())
-	_load_battery_mah()
-
-	var pad_button := Button.new()
-	pad_button.text = "Controller and its mapping..."
-	pad_button.pressed.connect(_open_pad)
-	right.add_child(pad_button)
-	var setups_button := Button.new()
-	setups_button.text = "Setups: save and load..."
-	setups_button.pressed.connect(_open_setups)
-	right.add_child(setups_button)
-
-	right.add_child(_heading("Camera tilt (on board; J and K in flight)"))
+	var air := _pair(right, "Wind", "Camera tilt (J, K in flight)")
+	_wind_label = Label.new()
+	air[0].add_child(_wind_label)
+	_wind = HSlider.new()
+	_wind.max_value = 60.0
+	_wind.step = 1.0
+	_wind.value = Settings.wind_kmh
+	_wind.value_changed.connect(func(_v: float) -> void: _show_wind())
+	air[0].add_child(_wind)
+	_from = _choice(air[0])
+	for point in COMPASS:
+		_from.add_item("from the " + point)
+	_from.select(posmod(roundi(Settings.wind_from / 45.0), 8))
+	_show_wind()
 	_tilt_label = Label.new()
-	right.add_child(_tilt_label)
+	air[1].add_child(_tilt_label)
 	_tilt = HSlider.new()
 	# One notch under 0 stands for "as the airframe has it".
 	_tilt.min_value = -5.0
@@ -335,7 +264,7 @@ func _ready() -> void:
 	_tilt.step = 5.0
 	_tilt.value = Settings.camera_tilt if Settings.camera_tilt >= 0.0 else -5.0
 	_tilt.value_changed.connect(func(_v: float) -> void: _show_tilt())
-	right.add_child(_tilt)
+	air[1].add_child(_tilt)
 	_show_tilt()
 
 	_fixed_note = Label.new()
@@ -344,33 +273,76 @@ func _ready() -> void:
 	_fixed_note.modulate = Color(1.0, 0.92, 0.6)
 	right.add_child(_fixed_note)
 
-	# The on-board camera's picture to a ground station (video_feed.gd).
-	right.add_child(_heading("Video to QGroundControl"))
-	var video := OptionButton.new()
-	video.add_item("Off")
-	video.add_item("On: H.264 over UDP to 127.0.0.1:5600")
-	video.select(1 if preload("res://video_feed.gd").saved_on() else 0)
-	video.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_on(i == 1))
-	right.add_child(video)
-	# The radios at either end of the link: how far the picture reaches.
-	var radios := OptionButton.new()
-	var presets: PackedStringArray = VideoLink.range_names()
-	for preset in presets:
-		radios.add_item("Range: " + preset + ", " + VideoLink.describe_range(preset))
-	radios.select(maxi(0, presets.find(preload("res://video_feed.gd").saved_range())))
-	radios.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_range(presets[i]))
-	right.add_child(radios)
+	# Two columns from here: each pair of choices side by side.
+	var gates := _pair(right, "Gates: size", "Gates: type")
+	_gate_size = _choice(gates[0])
+	for id in Tracks.GATE_SIZES:
+		_gate_size.add_item(Tracks.GATE_SIZES[id][0])
+	_gate_size.select(maxi(Tracks.GATE_SIZES.keys().find(Settings.gate_size), 0))
+	_gate_style = _choice(gates[1])
+	for id in Tracks.GATE_STYLES:
+		_gate_style.add_item(Tracks.GATE_STYLES[id])
+	_gate_style.select(maxi(Tracks.GATE_STYLES.keys().find(Settings.gate_style), 0))
+
+	var control := _pair(right, "Radio switches", "Flight controller")
+	_radio_layout = _choice(control[0])
+	for id in Settings.RADIO_LAYOUTS:
+		_radio_layout.add_item(Settings.RADIO_LAYOUTS[id])
+	_radio_layout.select(maxi(Settings.RADIO_LAYOUTS.keys().find(Settings.radio_layout), 0))
+	_radio_layout.item_selected.connect(func(i: int) -> void: Settings.radio_layout = Settings.RADIO_LAYOUTS.keys()[i])
+	_controller = _choice(control[1])
+	for id in Settings.CONTROLLERS:
+		_controller.add_item(Settings.CONTROLLER_NAMES[id])
+	if not Settings.controller_available(Settings.controller):
+		Settings.controller = "builtin"
+	_controller.select(maxi(Settings.CONTROLLERS.find(Settings.controller), 0))
+	_controller.item_selected.connect(func(_i: int) -> void: _show_curves_button())
+	_drone.item_selected.connect(func(_i: int) -> void: _suit_controllers())
+
+	var realism := _pair(right, "Realism: GPS (PX4, ArduPilot)", "Realism: battery")
+	_gps = _choice(realism[0])
+	for id in Settings.GPS_KINDS:
+		_gps.add_item(Settings.GPS_KINDS[id])
+	_gps.select(maxi(Settings.GPS_KINDS.keys().find(Settings.gps), 0))
+	_battery = _choice(realism[1])
+	for id in Settings.BATTERY_MODES:
+		_battery.add_item(Settings.BATTERY_MODES[id])
+	_battery.select(maxi(Settings.BATTERY_MODES.keys().find(Settings.battery), 0))
+	# The pack, for the drone chosen: its own unless given (0).
+	_battery_mah_label = Label.new()
+	_battery_mah_label.add_theme_font_size_override("font_size", 14)
+	_battery_mah_label.clip_text = true
+	realism[1].add_child(_battery_mah_label)
+	_battery_mah = SpinBox.new()
+	_battery_mah.max_value = 100000.0
+	_battery_mah.step = 50.0
+	_battery_mah.suffix = "mAh"
+	_battery_mah.value_changed.connect(func(_v: float) -> void: _show_battery_mah())
+	realism[1].add_child(_battery_mah)
+	_drone.item_selected.connect(func(_i: int) -> void: _load_battery_mah())
+	_load_battery_mah()
 
 	# How edges are smoothed and at what resolution the world is drawn
-	# (picture.gd).
-	right.add_child(_heading("Picture: smoothing"))
-	var smoothing := OptionButton.new()
+	# (picture.gd); the on-board camera's picture to a ground station
+	# (video_feed.gd) and how far the link reaches.
+	var out := _pair(right, "Picture: smoothing", "Video to QGroundControl")
+	var smoothing := _choice(out[0])
 	var choices: Array = Picture.CHOICES.keys()
 	for key: String in choices:
 		smoothing.add_item(Picture.CHOICES[key])
 	smoothing.select(maxi(0, choices.find(Picture.saved())))
 	smoothing.item_selected.connect(func(i: int) -> void: Picture.keep(choices[i]))
-	right.add_child(smoothing)
+	var video := _choice(out[1])
+	video.add_item("Off")
+	video.add_item("On: H.264 over UDP to 127.0.0.1:5600")
+	video.select(1 if preload("res://video_feed.gd").saved_on() else 0)
+	video.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_on(i == 1))
+	var radios := _choice(out[1])
+	var presets: PackedStringArray = VideoLink.range_names()
+	for preset in presets:
+		radios.add_item("Range: " + preset + ", " + VideoLink.describe_range(preset))
+	radios.select(maxi(0, presets.find(preload("res://video_feed.gd").saved_range())))
+	radios.item_selected.connect(func(i: int) -> void: preload("res://video_feed.gd").keep_range(presets[i]))
 
 	var fly := Button.new()
 	fly.text = "Fly  (Enter)"
@@ -378,14 +350,66 @@ func _ready() -> void:
 	fly.add_theme_font_size_override("font_size", 24)
 	fly.pressed.connect(_start)
 	side.add_child(fly)
+	# Under it, what opens a window of its own.
+	var more := HBoxContainer.new()
+	more.add_theme_constant_override("separation", 8)
+	side.add_child(more)
+	_curves_button = Button.new()
+	_curves_button.pressed.connect(_open_curves)
+	_curves_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	more.add_child(_curves_button)
+	var pad_button := Button.new()
+	pad_button.text = "Controller map"
+	pad_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad_button.pressed.connect(_open_pad)
+	more.add_child(pad_button)
+	var setups_button := Button.new()
+	setups_button.text = "Setups"
+	setups_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	setups_button.pressed.connect(_open_setups)
+	more.add_child(setups_button)
 	var hint := Label.new()
 	hint.text = "Esc quits. In flight, Esc comes back here."
+	for choice in _choices:
+		if choice.selected >= 0:
+			choice.tooltip_text = choice.get_item_text(choice.selected)
 	hint.modulate = Color(1, 1, 1, 0.55)
 	side.add_child(hint)
 
 	_wanted_track = Settings.track
 	_find_maps()
 	_list.grab_focus()
+
+
+## Two choices side by side under their headings, in `parent`: the two
+## columns to put them in.
+func _pair(parent: Control, left_title: String, right_title: String) -> Array[VBoxContainer]:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	parent.add_child(row)
+	var columns: Array[VBoxContainer] = []
+	for title in [left_title, right_title]:
+		var column := VBoxContainer.new()
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.add_theme_constant_override("separation", 6)
+		column.add_child(_heading(title))
+		row.add_child(column)
+		columns.append(column)
+	return columns
+
+
+## A drop-down in a column of a pair: as wide as the column, its choice
+## cut short there (whole in its list, and as a tooltip).
+func _choice(column: Control) -> OptionButton:
+	var choice := OptionButton.new()
+	choice.fit_to_longest_item = false
+	choice.clip_text = true
+	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choice.custom_minimum_size.x = 120
+	choice.item_selected.connect(func(i: int) -> void: choice.tooltip_text = choice.get_item_text(i))
+	column.add_child(choice)
+	_choices.append(choice)
+	return choice
 
 
 ## The pack field for the drone now chosen.
@@ -400,10 +424,10 @@ func _show_battery_mah() -> void:
 	var own := Drone.airframe_capacity_mah(id)
 	if _battery_mah.value > 0.0:
 		Settings.battery_mah[id] = _battery_mah.value
-		_battery_mah_label.text = "Pack: your own (it comes with %d mAh; 0 for that)" % roundi(own)
+		_battery_mah_label.text = "Pack: your own (0: its %d mAh)" % roundi(own)
 	else:
 		Settings.battery_mah.erase(id)
-		_battery_mah_label.text = "Pack: the one it comes with, %d mAh (or give your own)" % roundi(own)
+		_battery_mah_label.text = "Pack: its own, %d mAh (or give yours)" % roundi(own)
 
 
 func _heading(text: String) -> Label:
@@ -529,6 +553,8 @@ func _fix_for(school: int) -> void:
 		_fixed_note.text = "Drills for multirotors, in rate mode: any of them, any flight controller, any wind."
 	else:
 		_fixed_note.text = "The school's courses are laid out for multirotors."
+	# Room only when there is something to say.
+	_fixed_note.visible = _fixed_note.text != ""
 
 
 ## Shut `button` on its item `forced`, or with -1 open it again on what the
