@@ -23,14 +23,13 @@
 //! pauses, and so on); then choose Bind in the radio's ExpressLRS script.
 //! The receiver remembers the radio from then on.
 
-use std::ffi::CString;
-use std::os::fd::RawFd;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::input::InputHub;
+use crate::serial::Port;
 
 /// Baud rate of a CRSF receiver's UART.
 const BAUD: u32 = 420_000;
@@ -63,9 +62,10 @@ pub fn spawn(hub: &Arc<InputHub>) {
                 } else {
                     Some(PathBuf::from(&choice))
                 };
-                if let Some(path) = found {
-                    if let Some(port) = Port::open(&path) {
-                        read(port, &hub);
+                // Not a board the sim flies (hardware in the loop).
+                if let Some(path) = found.filter(|p| !crate::betaflight_hitl::is_taken(p)) {
+                    if let Some(port) = Port::open(&path, Duration::from_millis(200)) {
+                        read(port, &path, &hub);
                     }
                 }
                 crate::reader_nap(Duration::from_secs(1));
@@ -87,96 +87,28 @@ pub fn board_present() -> bool {
 
 /// The first flight controller running Betaflight that is plugged in.
 fn find_board() -> Option<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir("/dev/serial/by-id")
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.to_lowercase().contains("betaflight"))
-        })
-        .collect();
-    found.sort();
-    found.into_iter().next()
+    crate::serial::betaflight_boards()
+        .into_iter()
+        .find(|p| !crate::betaflight_hitl::is_taken(p))
 }
 
-/// A serial port opened raw. Reads give up after a fifth of a second.
-struct Port {
-    fd: RawFd,
-}
-
-impl Port {
-    fn open(path: &std::path::Path) -> Option<Port> {
-        let c_path = CString::new(path.to_str()?).ok()?;
-        // SAFETY: plain syscalls with a valid path and a fully initialised
-        // termios; every failure is checked.
-        unsafe {
-            let fd = libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
-            if fd < 0 {
-                return None;
-            }
-            let mut tio: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(fd, &mut tio) != 0 {
-                libc::close(fd);
-                return None;
-            }
-            libc::cfmakeraw(&mut tio);
-            tio.c_cflag |= libc::CLOCAL | libc::CREAD;
-            tio.c_cc[libc::VMIN] = 0;
-            tio.c_cc[libc::VTIME] = 2;
-            libc::tcsetattr(fd, libc::TCSANOW, &tio);
-            libc::tcflush(fd, libc::TCIOFLUSH);
-            Some(Port { fd })
-        }
-    }
-
-    /// Bytes read into `buf`: none if nothing came in time, `None` if the
-    /// port is gone.
-    fn read(&self, buf: &mut [u8]) -> Option<usize> {
-        // SAFETY: `buf` is valid for `buf.len()` bytes.
-        let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 {
-            let again = std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
-            return again.then_some(0);
-        }
-        Some(n as usize)
-    }
-
-    fn write(&self, bytes: &[u8]) {
-        // SAFETY: `bytes` is valid for `bytes.len()` bytes.
-        unsafe {
-            libc::write(self.fd, bytes.as_ptr().cast(), bytes.len());
-        }
-    }
-
-    /// Everything that arrives within `wait`.
-    fn gather(&self, wait: Duration) -> Vec<u8> {
-        let until = Instant::now() + wait;
-        let mut out = Vec::new();
-        let mut buf = [0u8; 512];
-        while Instant::now() < until {
-            match self.read(&mut buf) {
-                Some(n) => out.extend_from_slice(&buf[..n]),
-                None => break,
-            }
-        }
-        out
-    }
-}
-
-impl Drop for Port {
-    fn drop(&mut self) {
-        // SAFETY: the descriptor is ours and is closed once.
-        unsafe {
-            libc::close(self.fd);
-        }
-    }
-}
 
 /// Put the board into passthrough to its receiver, unless it already is.
-/// False if it did not answer as a Betaflight command line does.
-fn bridge(port: &Port) -> bool {
+/// False if it did not answer as a Betaflight command line does, or is a
+/// hardware-in-the-loop build (the sim's to fly, not a receiver).
+fn bridge(port: &Port, path: &std::path::Path) -> bool {
+    // A hardware-in-the-loop build answers this (and nothing changes on it);
+    // any other Betaflight answers with an error.
+    port.write(&crate::betaflight_hitl::probe());
+    let answer = port.gather(Duration::from_millis(200));
+    if contains_frame(&answer) {
+        // Still in passthrough from an earlier run.
+        return true;
+    }
+    if crate::betaflight_hitl::answers_as_hitl(&answer) {
+        crate::betaflight_hitl::mark_known(path);
+        return false;
+    }
     port.write(b"#");
     let hello = port.gather(Duration::from_millis(500));
     if contains_frame(&hello) {
@@ -194,29 +126,39 @@ fn bridge(port: &Port) -> bool {
     }
     port.write(b"serial\r\n");
     let ports = String::from_utf8_lossy(&port.gather(Duration::from_millis(500))).into_owned();
-    let uart = receiver_uart(&ports).unwrap_or(0);
+    let uart = receiver_uart(&ports).unwrap_or_else(|| "0".to_string());
     port.write(format!("serialpassthrough {uart} {BAUD}\r\n").as_bytes());
     // Its answer ("Forwarding, power cycle to exit") comes first.
     port.gather(Duration::from_millis(200));
     true
 }
 
-/// From the output of Betaflight's `serial` command, the identifier of the
-/// port whose function includes the serial receiver (64).
-fn receiver_uart(listing: &str) -> Option<u32> {
+/// From the output of Betaflight's `serial` command, the receiver's port as
+/// `serialpassthrough` takes it: up to 4.5, the identifier of the port whose
+/// function includes the serial receiver (64), from lines such as
+/// `serial 0 64 115200 57600 0 115200`; in newer ones (2026.12) its name, from
+/// the line `set rx_uart = UART1` (ports are assigned by setting there).
+fn receiver_uart(listing: &str) -> Option<String> {
     listing.lines().find_map(|line| {
         let mut words = line.split_whitespace();
-        if words.next()? != "serial" {
-            return None;
+        match words.next()? {
+            "serial" => {
+                let id: u32 = words.next()?.parse().ok()?;
+                let function: u32 = words.next()?.parse().ok()?;
+                (function & 64 != 0).then(|| id.to_string())
+            }
+            "set" => {
+                (words.next()? == "rx_uart" && words.next()? == "=").then_some(())?;
+                let name = words.next()?;
+                (name != "NONE").then(|| name.to_string())
+            }
+            _ => None,
         }
-        let id: u32 = words.next()?.parse().ok()?;
-        let function: u32 = words.next()?.parse().ok()?;
-        (function & 64 != 0).then_some(id)
     })
 }
 
-fn read(port: Port, hub: &Weak<InputHub>) {
-    if !bridge(&port) {
+fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
+    if !bridge(&port, path) {
         return;
     }
     if std::env::var_os("POLOT_RECEIVER_BIND").is_some_and(|v| v != "0") {
@@ -235,7 +177,7 @@ fn read(port: Port, hub: &Weak<InputHub>) {
     let mut quality = 0u8;
     let mut named_quality = None;
     loop {
-        if crate::readers_stopping() {
+        if crate::readers_stopping() || crate::betaflight_hitl::is_taken(path) {
             return;
         }
         let Some(hub) = hub.upgrade() else { return };
@@ -464,7 +406,11 @@ mod tests {
     #[test]
     fn the_receiver_port_is_read_from_the_serial_listing() {
         let listing = "serial\r\nserial 20 1 115200 57600 0 115200\r\nserial 0 64 115200 57600 0 115200\r\nserial 1 0 115200 57600 0 115200\r\n# ";
-        assert_eq!(receiver_uart(listing), Some(0));
+        assert_eq!(receiver_uart(listing).as_deref(), Some("0"));
         assert_eq!(receiver_uart("serial 20 1 115200 57600 0 115200\r\n"), None);
+        // 2026.12.
+        let listing = "serial\r\nset msp_1_uart = VCP\r\nset rx_uart = UART1\r\n# ";
+        assert_eq!(receiver_uart(listing).as_deref(), Some("UART1"));
+        assert_eq!(receiver_uart("set rx_uart = NONE\r\n"), None);
     }
 }

@@ -1,0 +1,66 @@
+//! The hardware-in-the-loop bridge against a real board: a craft sitting
+//! level, stepped in real time at 1 kHz for three seconds. Needs a
+//! Betaflight board with a hardware-in-the-loop build plugged in, so it is
+//! run by hand:
+//!     cargo test -p polot-runtime --test hitl_board -- --ignored --nocapture
+//! With POLOT_TEST_STICKS=1 the sticks the board reports go to an input
+//! hub too, as in the game, and are printed.
+
+#![cfg(target_os = "linux")]
+
+use std::time::{Duration, Instant};
+
+use polot_core::glam::Vec3;
+use polot_core::{Controls, FcInput, FlightController, GpsReading, Reading, State};
+use polot_runtime::{BetaflightHitl, InputHub};
+
+#[test]
+#[ignore = "needs a flight controller with a hardware-in-the-loop build"]
+fn a_board_keeps_up_at_a_kilohertz() {
+    // POLOT_TEST_STICKS=1: the sticks asked for too, as in the game.
+    let hub = std::env::var_os("POLOT_TEST_STICKS").map(|_| std::sync::Arc::new(InputHub::default()));
+    let mut fc = BetaflightHitl::launch(None, hub.clone()).expect("the board");
+    let controls = Controls::default();
+    let state = State::default();
+    let dt = 0.001;
+    let start = Instant::now();
+    let (mut steps, mut missed) = (0, 0);
+    let mut late = Duration::ZERO;
+    for i in 0..3000u32 {
+        let due = start + Duration::from_millis(i as u64);
+        while Instant::now() < due {
+            std::hint::spin_loop();
+        }
+        late = late.max(Instant::now() - due);
+        fc.step(&FcInput {
+            controls: &controls,
+            imu: Reading { gyro: Vec3::ZERO, accel: Vec3::new(0.0, 9.80665, 0.0) },
+            state: &state,
+            on_ground: true,
+            airspeed: 0.0,
+            time: i as f64 * dt as f64,
+            dt,
+            level: false,
+            range: None,
+            flow: None,
+            gps: GpsReading::default(),
+        });
+        if let Some(link) = fc.take_link_stats() {
+            steps += link.steps;
+            missed += link.missed;
+        }
+    }
+    let status = fc.status();
+    if let Some(hub) = &hub {
+        let (input, _) = hub.latest();
+        println!("sticks from the board: throttle {:.2} roll {:.2} pitch {:.2} yaw {:.2}, device {:?}",
+            input.throttle, input.roll, input.pitch, input.yaw, hub.device());
+    }
+    println!(
+        "{steps} steps, {missed} without a fresh answer ({:.1}%); worst step start {late:?} late; status {status:?}",
+        100.0 * missed as f64 / steps as f64
+    );
+    assert_eq!(status.armed, Some(false));
+    assert!(!status.message.contains("does not answer"), "{}", status.message);
+    assert!(!status.mode.is_empty(), "the flight mode never came");
+}

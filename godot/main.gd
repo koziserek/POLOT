@@ -97,7 +97,7 @@ const PX4_AUTONOMY_MODES := [
 	["STABILIZED", "stabilized: the stick sets the bank, the throttle is yours"],
 ]
 
-enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_ROTORFLIGHT_SITL, FC_COUNT }
+enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_SITL, FC_ROTORFLIGHT_SITL, FC_BETAFLIGHT_HITL, FC_COUNT }
 enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
 const VIEW_NAMES := ["on board", "chase", "from the ground"]
 
@@ -112,6 +112,8 @@ var flight_shown := true
 const HUD_FILE := "user://hud.cfg"
 var hud_race: Label
 var hud_info: Label
+## The sticks on screen (F4 or ;).
+var sticks_view: Control
 ## Lap timing, or null on a map without a course.
 var race: Node
 ## The racing line for the course and the drone flown (F3, racing_line.gd).
@@ -391,6 +393,10 @@ func _ready() -> void:
 	hud_race = _readout(layer, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER)
 	hud_race.add_theme_font_size_override("font_size", 22)
 	hud_info = _readout(layer, Control.PRESET_BOTTOM_LEFT, HORIZONTAL_ALIGNMENT_LEFT)
+	sticks_view = preload("res://sticks.gd").new()
+	sticks_view.drone = drone
+	layer.add_child(sticks_view)
+	sticks_view.visible = saved_hud.get_value("hud", "sticks", false)
 
 	race = preload("res://race.gd").new()
 	add_child(race)
@@ -411,6 +417,8 @@ func _ready() -> void:
 		_use_fc(FC_BETAFLIGHT)
 	elif controller == "betaflight-sitl":
 		_use_fc(FC_BETAFLIGHT_SITL)
+	elif controller == "betaflight-hitl":
+		_use_fc(FC_BETAFLIGHT_HITL)
 	elif controller == "ardupilot-sitl":
 		_use_fc(FC_ARDUPILOT_SITL)
 	elif controller == "px4-sitl" or controller == "px4-autonomy":
@@ -439,6 +447,8 @@ func _use_fc(which: int) -> void:
 			fc_error = drone.use_betaflight(build.path_join("libbetaflight_inprocess.so"), sitl, workdir)
 		FC_BETAFLIGHT_SITL:
 			fc_error = drone.use_betaflight_sitl(sitl, workdir)
+		FC_BETAFLIGHT_HITL:
+			fc_error = drone.use_betaflight_hitl()
 		FC_ARDUPILOT_SITL:
 			fc_error = drone.use_ardupilot_sitl(build.path_join("arducopter"), build.path_join("arducopter-defaults.parm"),
 					ProjectSettings.globalize_path("user://ardupilot"))
@@ -510,6 +520,14 @@ func _lay_out_bottom() -> float:
 		var taken: float = lesson.place_above(below + 12.0 * Settings.text_scale())
 		below = maxf(below, taken)
 	return below
+
+
+## Remember one of the screen's settings (`HUD_FILE`), keeping the others.
+func _save_hud(key: String, value: Variant) -> void:
+	var saved := ConfigFile.new()
+	saved.load(HUD_FILE)
+	saved.set_value("hud", key, value)
+	saved.save(HUD_FILE)
 
 
 func _readout(layer: CanvasLayer, corner: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
@@ -667,17 +685,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				osd.mode = (osd.mode + 1) % osd.NAMES.size()
 				_show_flight(flight_shown)
 				Radio.say("flight display: " + osd.NAMES[osd.mode])
-				var saved_hud := ConfigFile.new()
-				saved_hud.set_value("hud", "style", osd.mode)
-				saved_hud.save(HUD_FILE)
+				_save_hud("style", osd.mode)
 			KEY_I:
 				hud_race.visible = not hud_race.visible
 				if race:
 					race.set_marker_visible(hud_race.visible)
 			KEY_O:
 				hud_info.visible = not hud_info.visible
+			KEY_F4, KEY_SEMICOLON:
+				sticks_view.visible = not sticks_view.visible
+				_save_hud("sticks", sticks_view.visible)
 			KEY_F2:
-				_use_fc((current_fc + 1) % FC_COUNT)
+				var next := (current_fc + 1) % FC_COUNT
+				# Past a flight controller that is not plugged in.
+				if next == FC_BETAFLIGHT_HITL and not Settings.controller_available("betaflight-hitl"):
+					next = (next + 1) % FC_COUNT
+				_use_fc(next)
 			KEY_F3:
 				racing_line.toggle()
 			KEY_F6:
@@ -820,6 +843,7 @@ const HELP := [
 		["Y", "next style of flight readout: text, analog, digital, glass cockpit"],
 		["I", "race readout and the pointer to the next gate"],
 		["O", "settings and system lines"],
+		["F4 or ;", "the sticks on screen (with hardware in the loop, as the flight controller's receiver has them)"],
 		["F1 or ?", "this help"],
 		["( / )", "text smaller / larger (here and on the start screen; not the flight display)"],
 		["Esc", "close this help; else pause and ask before leaving (Q confirms)"],
@@ -949,14 +973,16 @@ func _show_help(on: bool) -> void:
 		return
 	help_layer.visible = on
 	if on:
-		_shown_before = [flight_shown, hud_race.visible, hud_info.visible]
+		_shown_before = [flight_shown, hud_race.visible, hud_info.visible, sticks_view.visible]
 		_show_flight(false)
 		hud_race.visible = false
 		hud_info.visible = false
+		sticks_view.visible = false
 	else:
 		_show_flight(_shown_before[0])
 		hud_race.visible = _shown_before[1]
 		hud_info.visible = _shown_before[2]
+		sticks_view.visible = _shown_before[3]
 	if race:
 		race.set_marker_visible(hud_race.visible)
 	Radio.set_hidden(on)

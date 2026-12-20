@@ -525,6 +525,21 @@ const ARMING_DISABLED: [&str; 30] = [
     "FLIP_SWITCH", "ALT_HOLD_SW", "POS_HOLD_SW", "AUTOPILOT_SW", "ARM_SWITCH",
 ];
 
+/// Why Betaflight will not arm, from its arming disable flags; empty when
+/// nothing stops it.
+pub(crate) fn arming_disabled_message(disabled: u32) -> String {
+    if disabled == 0 {
+        return String::new();
+    }
+    let names: Vec<&str> = ARMING_DISABLED
+        .iter()
+        .enumerate()
+        .filter(|(bit, _)| disabled & (1 << bit) != 0)
+        .map(|(_, name)| *name)
+        .collect();
+    format!("arming disabled: {}", names.join(" "))
+}
+
 /// What an `MSP_STATUS_EX` reply says: armed is the first of the active
 /// modes, angle and horizon the next two when there is an accelerometer;
 /// then, past the profile numbers and any further mode bytes, the flags
@@ -544,17 +559,7 @@ pub(crate) fn parse_status_ex(p: &[u8]) -> Option<FcStatus> {
     } else {
         "ACRO"
     };
-    let message = if armed || disabled == 0 {
-        String::new()
-    } else {
-        let names: Vec<&str> = ARMING_DISABLED
-            .iter()
-            .enumerate()
-            .filter(|(bit, _)| disabled & (1 << bit) != 0)
-            .map(|(_, name)| *name)
-            .collect();
-        format!("arming disabled: {}", names.join(" "))
-    };
+    let message = if armed { String::new() } else { arming_disabled_message(disabled) };
     Some(FcStatus { armed: Some(armed), mode: mode.into(), message, waypoint: None })
 }
 

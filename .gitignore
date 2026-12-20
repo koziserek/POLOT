@@ -25,3 +25,7 @@ godot/addons/terrain_3d/
 # Builds to hand out (scripts/build-release.sh).
 /dist/
 /bench-results/
+
+# Flight controller backups (scripts/fc-image.sh): the board's own firmware
+# and settings.
+/fc-backups/

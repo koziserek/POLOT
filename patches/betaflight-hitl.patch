@@ -1,0 +1,585 @@
+diff --git a/mk/source.mk b/mk/source.mk
+index 93f65e5..1434761 100644
+--- a/mk/source.mk
++++ b/mk/source.mk
+@@ -162,6 +162,7 @@ COMMON_SRC = \
+             drivers/rx/rx_pwm.c \
+             drivers/serial_softserial.c \
+             fc/core.c \
++            fc/hitl.c \
+             fc/gps_lap_timer.c \
+             fc/rc.c \
+             fc/rc_adjustments.c \
+diff --git a/src/main/cli/cli.c b/src/main/cli/cli.c
+index 26299d7..46ecd57 100644
+--- a/src/main/cli/cli.c
++++ b/src/main/cli/cli.c
+@@ -6826,6 +6826,9 @@ static void printVersion(bool printBoardInfo)
+ #if defined(__CONFIG_REVISION__)
+     cliPrintLinef("# config rev: %s", shortConfigGitRevision);
+ #endif
++#ifdef USE_HITL
++    cliPrintLine("# POLOT hardware in the loop: flies a simulator, never its motors");
++#endif
+ 
+     if (currentSystemConfig()->configResetReason != CONFIG_RESET_NONE) {
+         cliPrint("# config reset:");
+diff --git a/src/main/drivers/dshot.c b/src/main/drivers/dshot.c
+index 63635ee..b28b8d7 100644
+--- a/src/main/drivers/dshot.c
++++ b/src/main/drivers/dshot.c
+@@ -45,6 +45,7 @@
+ #include "drivers/timer.h"
+ 
+ #include "drivers/dshot_command.h"
++#include "fc/hitl.h"
+ #include "drivers/nvic.h"
+ 
+ 
+@@ -267,8 +268,14 @@ FAST_CODE_NOINLINE void updateDshotTelemetry(void)
+         return;
+     }
+ 
++#ifdef USE_HITL
++    // The simulated motors' speeds, every time.
++    const bool simulated = hitlActive();
++#else
++    const bool simulated = false;
++#endif
+     // Only process telemetry in case it hasn´t been processed yet
+-    if (dshotTelemetryState.rawValueState != DSHOT_RAW_VALUE_STATE_NOT_PROCESSED) {
++    if (!simulated && dshotTelemetryState.rawValueState != DSHOT_RAW_VALUE_STATE_NOT_PROCESSED) {
+         return;
+     }
+ 
+@@ -281,7 +288,17 @@ FAST_CODE_NOINLINE void updateDshotTelemetry(void)
+         dshotTelemetryType_t type;
+         uint32_t value;
+ 
+-        dshot_decode_telemetry_value(k, &value, &type);
++#ifdef USE_HITL
++        if (simulated) {
++            type = DSHOT_TELEMETRY_TYPE_eRPM;
++            if (!hitlErpm(k, &value)) {
++                value = DSHOT_TELEMETRY_INVALID;
++            }
++        } else
++#endif
++        {
++            dshot_decode_telemetry_value(k, &value, &type);
++        }
+ 
+         if (value != DSHOT_TELEMETRY_INVALID) {
+             dshotUpdateTelemetryData(k, type, value);
+diff --git a/src/main/drivers/motor.c b/src/main/drivers/motor.c
+index 85a8c37..03b7672 100644
+--- a/src/main/drivers/motor.c
++++ b/src/main/drivers/motor.c
+@@ -38,6 +38,7 @@
+ 
+ #include "drivers/time.h"
+ 
++#include "fc/hitl.h"
+ #include "fc/rc_controls.h" // for flight3DConfig_t
+ 
+ #include "sensors/battery.h"
+@@ -78,6 +79,12 @@ void motorShutdown(void)
+ 
+ void motorWriteAll(float *values)
+ {
++#ifdef USE_HITL
++    // To the simulator only: a hardware-in-the-loop build never drives its
++    // motors.
++    hitlMotorsWritten(values, motorDevice.count);
++    return;
++#endif
+ #ifdef USE_PWM_OUTPUT
+     if (motorDevice.enabled) {
+ #ifdef USE_DSHOT_BITBANG
+diff --git a/src/main/fc/core.c b/src/main/fc/core.c
+index 56c7210..502fdbf 100644
+--- a/src/main/fc/core.c
++++ b/src/main/fc/core.c
+@@ -53,6 +53,7 @@
+ #include "drivers/transponder_ir.h"
+ 
+ #include "fc/controlrate_profile.h"
++#include "fc/hitl.h"
+ #include "fc/rc.h"
+ #include "fc/rc_adjustments.h"
+ #include "fc/rc_controls.h"
+@@ -301,6 +302,12 @@ void resetArmingDisabled(void)
+ #ifdef USE_ACC
+ static bool accNeedsCalibration(void)
+ {
++#ifdef USE_HITL
++    if (hitlActive()) {
++        // The simulated accelerometer needs none.
++        return false;
++    }
++#endif
+     if (sensors(SENSOR_ACC)) {
+ 
+         // Check to see if the ACC has already been calibrated
+@@ -508,6 +515,15 @@ if (crashFlipModeActive) {
+         }
+ #endif
+ 
++#ifdef USE_HITL
++        // Nothing to fly without the simulator's sensors.
++        if (hitlActive()) {
++            unsetArmingDisabled(ARMING_DISABLED_NO_GYRO);
++        } else {
++            setArmingDisabled(ARMING_DISABLED_NO_GYRO);
++        }
++#endif
++
+ #ifdef USE_DSHOT_BITBANG
+         if (isDshotBitbangActive(&motorConfig()->dev) && dshotBitbangGetStatus() != DSHOT_BITBANG_STATUS_OK) {
+             setArmingDisabled(ARMING_DISABLED_DSHOT_BITBANG);
+diff --git a/src/main/fc/hitl.c b/src/main/fc/hitl.c
+new file mode 100644
+index 0000000..ffdac12
+--- /dev/null
++++ b/src/main/fc/hitl.c
+@@ -0,0 +1,180 @@
++/*
++ * This file is part of Betaflight.
++ *
++ * Betaflight is free software. You can redistribute this software
++ * and/or modify this software under the terms of the GNU General
++ * Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later
++ * version.
++ *
++ * Betaflight is distributed in the hope that they will be
++ * useful, but WITHOUT ANY WARRANTY; without even the implied
++ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public
++ * License along with this software.
++ *
++ * If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// Hardware in the loop (POLOT): see hitl.h.
++
++#include <math.h>
++#include <string.h>
++
++#include "platform.h"
++
++#ifdef USE_HITL
++
++#include "common/maths.h"
++#include "drivers/time.h"
++#include "fc/runtime_config.h"
++#include "flight/mixer.h"
++#include "pg/motor.h"
++#include "rx/rx.h"
++
++#ifdef USE_DSHOT
++#include "drivers/dshot.h"
++#endif
++
++#include "fc/hitl.h"
++
++#define HITL_STALE_US        100000
++#define HITL_EXTRAPOLATE_US  3000
++
++// Written by the MSP task, read by the gyro, accelerometer and PID tasks:
++// one scheduler, no preemption between them.
++static struct {
++    timeUs_t receivedUs;  // board time of the latest frame; 0 before one
++    uint32_t simTimeUs;
++    float gyro[3];
++    float gyroRate[3];
++    float acc[3];
++    float rpm[HITL_MAX_MOTORS];
++    uint8_t rpmCount;
++} in;
++
++static float motorOut[HITL_MAX_MOTORS];
++static uint8_t motorOutCount;
++
++bool hitlActive(void)
++{
++    return in.receivedUs != 0 && cmpTimeUs(micros(), in.receivedUs) < HITL_STALE_US;
++}
++
++bool hitlGyro(float rates[3])
++{
++    if (!hitlActive()) {
++        return false;
++    }
++    const float dt = constrainf(cmpTimeUs(micros(), in.receivedUs), 0, HITL_EXTRAPOLATE_US) * 1e-6f;
++    for (int axis = 0; axis < 3; axis++) {
++        rates[axis] = in.gyro[axis] + in.gyroRate[axis] * dt;
++    }
++    return true;
++}
++
++bool hitlAcc(float acc[3])
++{
++    if (!hitlActive()) {
++        return false;
++    }
++    memcpy(acc, in.acc, sizeof(in.acc));
++    return true;
++}
++
++bool hitlErpm(unsigned motor, uint32_t *erpm)
++{
++    if (!hitlActive() || motor >= in.rpmCount) {
++        return false;
++    }
++#ifdef USE_DSHOT
++    // As the ESC counts it: electrical turns (pole pairs a turn), in 100s.
++    const float e = fmaxf(in.rpm[motor], 0) * (motorConfig()->motorPoleCount / 2.0f) / 100.0f;
++    *erpm = (uint32_t)lrintf(fminf(e, 65535));
++    return true;
++#else
++    UNUSED(erpm);
++    return false;
++#endif
++}
++
++void hitlMotorsWritten(const float *values, unsigned count)
++{
++    motorOutCount = MIN(count, HITL_MAX_MOTORS);
++    memcpy(motorOut, values, motorOutCount * sizeof(float));
++}
++
++static float readFloat(sbuf_t *src)
++{
++    float f;
++    sbufReadData(src, &f, sizeof(f));  // zero past the end
++    return f;
++}
++
++static void writeFloat(sbuf_t *dst, float f)
++{
++    sbufWriteData(dst, &f, sizeof(f));
++}
++
++void hitlProcessMsp(sbuf_t *src, sbuf_t *dst)
++{
++    const uint8_t version = sbufReadU8(src);
++    sbufWriteU8(dst, HITL_VERSION);
++    if (version != HITL_VERSION) {
++        return;
++    }
++    sbufReadU8(src);  // flags
++    const uint32_t simTimeUs = sbufReadU32(src);
++    for (int axis = 0; axis < 3; axis++) {
++        in.gyro[axis] = readFloat(src);
++    }
++    for (int axis = 0; axis < 3; axis++) {
++        in.gyroRate[axis] = readFloat(src);
++    }
++    for (int axis = 0; axis < 3; axis++) {
++        in.acc[axis] = readFloat(src);
++    }
++    const unsigned count = sbufReadU8(src);
++    in.rpmCount = MIN(count, HITL_MAX_MOTORS);
++    for (unsigned i = 0; i < count; i++) {
++        const float rpm = readFloat(src);
++        if (i < HITL_MAX_MOTORS) {
++            in.rpm[i] = rpm;
++        }
++    }
++    in.simTimeUs = simTimeUs;
++    const timeUs_t now = micros();
++    in.receivedUs = now ? now : 1;
++
++    uint8_t flags = HITL_FLAG_ACTIVE;
++    if (ARMING_FLAG(ARMED)) {
++        flags |= HITL_FLAG_ARMED;
++    }
++    sbufWriteU8(dst, flags);
++    sbufWriteU32(dst, simTimeUs);
++    sbufWriteU32(dst, now);
++    sbufWriteU32(dst, getArmingDisableFlags());
++    sbufWriteU8(dst, motorOutCount);
++    for (unsigned i = 0; i < motorOutCount; i++) {
++        writeFloat(dst, motorOut[i]);
++    }
++    // What the simulator would otherwise ask for over MSP, with requests of
++    // its own between these frames (which delayed them).
++    uint8_t modes = 0;
++    if (FLIGHT_MODE(ANGLE_MODE)) {
++        modes |= HITL_MODE_ANGLE;
++    }
++    if (FLIGHT_MODE(HORIZON_MODE)) {
++        modes |= HITL_MODE_HORIZON;
++    }
++    sbufWriteU8(dst, modes);
++    const unsigned channels = MIN((unsigned)rxRuntimeState.channelCount, HITL_CHANNELS);
++    sbufWriteU8(dst, channels);
++    for (unsigned i = 0; i < channels; i++) {
++        sbufWriteU16(dst, lrintf(rcNormToUs(rcGetChannel(i))));
++    }
++}
++
++#endif // USE_HITL
+diff --git a/src/main/fc/hitl.h b/src/main/fc/hitl.h
+new file mode 100644
+index 0000000..b788310
+--- /dev/null
++++ b/src/main/fc/hitl.h
+@@ -0,0 +1,92 @@
++/*
++ * This file is part of Betaflight.
++ *
++ * Betaflight is free software. You can redistribute this software
++ * and/or modify this software under the terms of the GNU General
++ * Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later
++ * version.
++ *
++ * Betaflight is distributed in the hope that they will be
++ * useful, but WITHOUT ANY WARRANTY; without even the implied
++ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public
++ * License along with this software.
++ *
++ * If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/*
++ * Hardware in the loop (POLOT): the flight controller flies a simulated
++ * craft. A simulator on the USB port sends, about once a millisecond, what
++ * the craft's gyro and accelerometer would read and how fast its motors
++ * turn (MSP2_POLOT_HITL); the board puts these in place of its own sensors
++ * and DShot telemetry, runs everything else as it always does (its own
++ * gyro's interrupts still pace the loop), and answers with its motor
++ * outputs, which are never sent to the motor pins.
++ *
++ * Built only with USE_HITL. Such a build never drives its motors, so it is
++ * of no use on a craft meant to fly. Until a simulator is heard (and when
++ * none has been for 100 ms) the board reads its own sensors and arming is
++ * disabled (NOGYRO).
++ *
++ * Frames are little-endian. The request, version 1:
++ *   u8  version (1)
++ *   u8  flags (none yet: 0)
++ *   u32 simulator time, us (echoed)
++ *   f32 gyro[3], deg/s: about Betaflight's body axes, X forward, Y left,
++ *       Z up (roll right, pitch nose down and yaw nose left positive)
++ *   f32 gyro rate of change[3], deg/s/s: extrapolates the gyro until the
++ *       next frame, by the board's own clock (up to 3 ms)
++ *   f32 acc[3], g: specific force along the same axes (+1 on Z when level)
++ *   u8  motor count n
++ *   f32 rpm[n]: each motor's mechanical speed, as its DShot telemetry
++ * The reply:
++ *   u8  version (1)
++ *   u8  flags: bit 0 armed, bit 1 the simulator's data in use
++ *   u32 the request's simulator time
++ *   u32 board time, us
++ *   u32 arming disable flags
++ *   u8  motor count n
++ *   f32 motor[n]: the mixer's outputs, as the motor protocol takes them
++ *       (DShot: 0 stopped, 48 to 2047 running)
++ *   u8  flight modes: bit 0 angle, bit 1 horizon (neither: acro)
++ *   u8  channel count c (up to 8)
++ *   u16 channel[c], us: the receiver's, as MSP_RC gives them (roll, pitch,
++ *       yaw, throttle, then the AUX channels)
++ * Fields may be added at the end; a reader takes what it knows.
++ * A request of another version is answered by the version alone.
++ */
++
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#include "common/streambuf.h"
++
++#define HITL_VERSION 1
++#define HITL_MAX_MOTORS 8U
++#define HITL_CHANNELS 8U
++
++#define HITL_MODE_ANGLE   (1 << 0)
++#define HITL_MODE_HORIZON (1 << 1)
++
++#define HITL_FLAG_ARMED  (1 << 0)
++#define HITL_FLAG_ACTIVE (1 << 1)
++
++// Whether a simulator has been heard within the last 100 ms.
++bool hitlActive(void);
++// The simulator's gyro now (deg/s), if active.
++bool hitlGyro(float rates[3]);
++// The simulator's accelerometer (g), if active.
++bool hitlAcc(float acc[3]);
++// The simulator's speed of a motor as DShot telemetry gives it (eRPM / 100),
++// if active and it sent one for that motor.
++bool hitlErpm(unsigned motor, uint32_t *erpm);
++// The mixer's outputs, as they would have gone to the motors.
++void hitlMotorsWritten(const float *values, unsigned count);
++// MSP2_POLOT_HITL.
++void hitlProcessMsp(sbuf_t *src, sbuf_t *dst);
+diff --git a/src/main/io/serial.c b/src/main/io/serial.c
+index f5e4bfe..918c422 100644
+--- a/src/main/io/serial.c
++++ b/src/main/io/serial.c
+@@ -267,7 +267,12 @@ void pgResetFn_serialConfig(serialConfig_t *serialConfig)
+     memset(serialConfig, 0, sizeof(serialConfig_t));
+ 
+     serialConfig->reboot_character = 'R';
++#ifdef USE_HITL
++    // The simulator's frames come once a millisecond: answered within half.
++    serialConfig->serial_update_rate_hz = 2000;
++#else
+     serialConfig->serial_update_rate_hz = 100;
++#endif
+ }
+ 
+ baudRate_e lookupBaudRateIndex(uint32_t baudRate)
+diff --git a/src/main/msp/msp.c b/src/main/msp/msp.c
+index ec64dd9..d777686 100644
+--- a/src/main/msp/msp.c
++++ b/src/main/msp/msp.c
+@@ -78,6 +78,7 @@
+ #include "fc/board_info.h"
+ #include "fc/controlrate_profile.h"
+ #include "fc/core.h"
++#include "fc/hitl.h"
+ #include "fc/dispatch.h"
+ #include "fc/rc.h"
+ #include "fc/rc_adjustments.h"
+@@ -2521,6 +2522,11 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
+ {
+ 
+     switch (cmdMSP) {
++#ifdef USE_HITL
++    case MSP2_POLOT_HITL:
++        hitlProcessMsp(src, dst);
++        break;
++#endif
+     case MSP_BOXNAMES:
+         {
+             const int page = sbufBytesRemaining(src) ? sbufReadU8(src) : 0;
+diff --git a/src/main/msp/msp_protocol_v2_betaflight.h b/src/main/msp/msp_protocol_v2_betaflight.h
+index 3e05994..8935790 100644
+--- a/src/main/msp/msp_protocol_v2_betaflight.h
++++ b/src/main/msp/msp_protocol_v2_betaflight.h
+@@ -37,6 +37,8 @@
+ #define MSP2_CLI_SETTING                    0x3010
+ #define MSP2_CLI_SETTING_INFO               0x3011
+ #define MSP2_CLI_COMMAND                    0x3012
++// POLOT's hardware in the loop (fc/hitl.h), in builds with USE_HITL only.
++#define MSP2_POLOT_HITL                     0x30F0
+ 
+ // MSP2_CLI_COMMAND response flags (byte following the u16 total-length header)
+ #define MSP2_CLI_COMMAND_FLAG_TRUNCATED     (1 << 0) // output exceeded the pageable buffer
+diff --git a/src/main/msp/msp_serial.c b/src/main/msp/msp_serial.c
+index 3f68d82..b2220cd 100644
+--- a/src/main/msp/msp_serial.c
++++ b/src/main/msp/msp_serial.c
+@@ -614,6 +614,13 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
+             continue;
+         }
+ 
++#ifdef USE_HITL
++        // Every complete frame waiting, not one a run: POLOT's hardware in
++        // the loop sends one a millisecond, each over two USB packets, and
++        // one a run (often finishing a frame begun the run before) fell
++        // behind. A few at most, so as not to hold up the other tasks.
++        for (int frame = 0; frame < 4; frame++) {
++#endif
+         // whilst port is idle, poll incoming until portState changes or no more bytes
+         while (mspPort->portState == PORT_IDLE && serialRxBytesWaiting(mspPort->port)) {
+             mspPort->lastActivityMs = millis();
+@@ -663,6 +670,12 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
+         default:
+             break;
+         }
++#ifdef USE_HITL
++            if (mspPort->portState != PORT_IDLE || !serialRxBytesWaiting(mspPort->port)) {
++                break;
++            }
++        }
++#endif
+     }
+ }
+ 
+diff --git a/src/main/sensors/acceleration.c b/src/main/sensors/acceleration.c
+index 2208c56..1f337c4 100644
+--- a/src/main/sensors/acceleration.c
++++ b/src/main/sensors/acceleration.c
+@@ -33,6 +33,8 @@
+ 
+ #include "config/feature.h"
+ 
++#include "fc/hitl.h"
++
+ #include "sensors/acceleration_init.h"
+ #include "sensors/boardalignment.h"
+ #include "sensors/gyro.h"
+@@ -133,6 +135,15 @@ void accUpdate(timeUs_t currentTimeUs)
+     alignAccelerometer();
+     calibrateAccelerometer();
+     applyAccelerationTrims(accelerationRuntime.accelerationTrims);
++#ifdef USE_HITL
++    // The simulated craft's accelerometer in place of the board's.
++    float simulated[XYZ_AXIS_COUNT];
++    if (hitlAcc(simulated)) {
++        for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
++            acc.accADC.v[axis] = simulated[axis] * acc.dev.acc_1G;
++        }
++    }
++#endif
+     postProcessAccelerometer();
+ 
+ #ifdef USE_CRSF_ACCGYRO_TELEMETRY
+diff --git a/src/main/sensors/gyro.c b/src/main/sensors/gyro.c
+index 251650d..d2f0bc3 100644
+--- a/src/main/sensors/gyro.c
++++ b/src/main/sensors/gyro.c
+@@ -43,6 +43,7 @@
+ #include "drivers/io.h"
+ 
+ #include "config/config.h"
++#include "fc/hitl.h"
+ #include "fc/runtime_config.h"
+ 
+ #ifdef USE_DYN_NOTCH_FILTER
+@@ -442,6 +443,17 @@ FAST_CODE void gyroUpdate(void)
+         gyro.gyroADC[Z] = adcSum[Z] / active;
+     }
+ 
++#ifdef USE_HITL
++    // The simulated craft's gyro in place of the board's (which still paces
++    // the loop, and is still calibrated at power-up).
++    float simulated[XYZ_AXIS_COUNT];
++    if (hitlGyro(simulated)) {
++        gyro.gyroADC[X] = simulated[X];
++        gyro.gyroADC[Y] = simulated[Y];
++        gyro.gyroADC[Z] = simulated[Z];
++    }
++#endif
++
+     if (gyro.downsampleFilterEnabled) {
+         // using gyro lowpass 2 filter for downsampling
+         gyro.sampleSum[X] = gyro.lowpass2FilterApplyFn((filter_t *)&gyro.lowpass2Filter[X], gyro.gyroADC[X]);
+diff --git a/src/platform/STM32/vcpf4/usbd_conf.h b/src/platform/STM32/vcpf4/usbd_conf.h
+index e98b5d9..08068eb 100644
+--- a/src/platform/STM32/vcpf4/usbd_conf.h
++++ b/src/platform/STM32/vcpf4/usbd_conf.h
+@@ -56,7 +56,13 @@
+ #define CDC_DATA_MAX_PACKET_SIZE       64   /* Endpoint IN & OUT Packet size */
+ #define CDC_CMD_PACKET_SZE             8    /* Control Endpoint Packet size */
+ 
++#ifdef USE_HITL
++// Every frame (1 ms): POLOT's hardware in the loop waits for each reply, and
++// every 16th frame made it wait up to 16 ms.
++#define CDC_IN_FRAME_INTERVAL          0
++#else
+ #define CDC_IN_FRAME_INTERVAL          15    /* Number of frames between IN transfers */
++#endif
+ #define APP_RX_DATA_SIZE               2048  /* Total size of IN (outbound from FC) buffer:
+                                                  APP_RX_DATA_SIZE*8/MAX_BAUDARATE*1000 should be > CDC_IN_FRAME_INTERVAL */
+ #define APP_TX_DATA_SIZE               2048  /* total size of the OUT (inbound to FC) buffer */

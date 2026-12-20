@@ -1368,7 +1368,7 @@ Directly: `--track=<id>` (`first_laps`, `sprint`, `flow`, `figure_eight`,
 ## Flight controllers
 
 Choose one on the start screen, press F2 in flight to cycle, or start with
-`-- --map=... --fc=betaflight`, `betaflight-sitl`, `ardupilot-sitl`,
+`-- --map=... --fc=betaflight`, `betaflight-sitl`, `betaflight-hitl`, `ardupilot-sitl`,
 `px4-sitl`, `px4-autonomy` (PX4 set up for offboard programs and
 missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
 `rotorflight-sitl` (the helicopter only).
@@ -1378,6 +1378,7 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
 | Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
 | Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics. Deterministic. | none |
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
+| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux so far. | about 1.4 ms (USB) |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
 | PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors and the helicopter. | 1 ms, loop at 250 Hz |
@@ -1402,6 +1403,51 @@ serial port (TCP 5762, to read whether it has armed) and nothing else, so
 you fly Betaflight's defaults.
 
 Betaflight needs about six seconds after starting before it will arm.
+
+### Betaflight on your own flight controller (hardware in the loop)
+
+`--fc=betaflight-hitl`, or "Betaflight on your flight controller" on the
+start screen. Betaflight runs on your own board, plugged in by USB, on its
+own processor and clock as in a real craft; your radio talks to the
+receiver on the board, so the sticks never pass through the computer. Each
+millisecond the sim sends the board what the craft's gyro and
+accelerometer read and how fast each motor turns; the board uses these in
+place of its own sensors and its ESCs' RPM telemetry (so the RPM filter
+works), and answers with its motor outputs, which the sim flies. About
+1.4 ms pass from the sensors to the motors, USB's frames being a
+millisecond each way.
+
+It needs Betaflight built for your board with `patches/betaflight-hitl.patch`
+(on Betaflight 2026.12.2). Such a build **never drives its motors**: it is
+for the sim only, and cannot fly a real craft. Take the board off a craft,
+or at least take the propellers off.
+
+```sh
+scripts/fc-image.sh backup                        # the board's firmware and settings, byte for byte
+scripts/build-betaflight-hitl.sh FLYWOOF405S_AIO  # your board's board_name (Betaflight's `version`)
+scripts/fc-image.sh flash third_party/build/betaflight_hitl_FLYWOOF405S_AIO.hex
+```
+
+Flashing erases the settings: paste the backup's `diff_all.txt` back into
+Betaflight's command line, and set up arming on your radio's arm switch
+(`aux`, or the Modes tab in Configurator) and DShot with bidirectional
+telemetry, as for a real craft. `scripts/fc-image.sh restore
+fc-backups/<the backup>` puts back the board exactly as it was.
+
+- `scripts/fc-image.sh` reads and writes the whole flash through the
+  board's bootloader (USB DFU), which on Linux needs access to USB device
+  `0483:df11` (a udev rule; the script says which). If the board does not
+  come up in its bootloader, unplug it, plug it in and run it again;
+  switching the radio off first helps (a receiver sending on UART1 can
+  catch the bootloader's ear).
+- `scripts/hitl_probe.py` stands in for the sim to try a board: how fast it
+  answers, what keeps it from arming, its motor outputs.
+- While the sim flies the board, the radio receiver bridge leaves it alone,
+  and never bridges a hardware-in-the-loop build.
+- Without the sim the board is ordinary Betaflight, and Configurator works
+  on it as usual; it will not arm (`NOGYRO`) until the sim talks to it.
+- STM32F4 boards are what it has been tried on (the patch also makes the
+  F4's USB send every millisecond rather than every 16th).
 
 ### Rotorflight (the helicopter)
 

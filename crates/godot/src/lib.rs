@@ -839,6 +839,29 @@ impl Drone {
         self.start_or_fall_back(fc)
     }
 
+    /// Fly with Betaflight on the pilot's own flight controller, plugged in
+    /// by USB, in a hardware-in-the-loop build (`patches/betaflight-hitl.patch`):
+    /// the sim sends it the craft's sensors and flies its motor outputs; the
+    /// radio goes to the receiver on the board. Returns as `use_betaflight`
+    /// does.
+    #[func]
+    fn use_betaflight_hitl(&mut self) -> GString {
+        if let Some(why) = self.betaflight_cannot_fly() {
+            return why;
+        }
+        self.runtime = None;
+        #[cfg(target_os = "linux")]
+        {
+            let fc = polot_runtime::BetaflightHitl::launch(None, Some(self.hub.clone()));
+            self.start_or_fall_back(fc)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.start(None);
+            GString::from("Betaflight on a flight controller (hardware in the loop) works on Linux only so far")
+        }
+    }
+
     /// Fly the helicopter with real Rotorflight firmware running as a
     /// separate SITL process in lockstep with the sim. `sitl_binary` is
     /// `rotorflight_SITL.elf`, `workdir` where it keeps its `eeprom.bin`.

@@ -20,11 +20,12 @@ const DRONES := {
 	"plane": "Plane, 1.5 m trainer, 1.8 kg",
 	"heli": "Helicopter, 700 size, 12S, 3.8 kg",
 }
-const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy", "rotorflight-sitl"]
+const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "betaflight-hitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy", "rotorflight-sitl"]
 const CONTROLLER_NAMES := {
 	"builtin": "Built-in (simple, no setup)",
 	"betaflight": "Betaflight, in-process",
 	"betaflight-sitl": "Betaflight SITL (separate process)",
+	"betaflight-hitl": "Betaflight on your flight controller (hardware in the loop, USB)",
 	"ardupilot-sitl": "ArduPilot SITL (ArduCopter, acro)",
 	"px4-sitl": "PX4 SITL (acro)",
 	"px4-autonomy": "PX4 SITL, autonomy setup (offboard, missions, failsafes)",
@@ -77,7 +78,7 @@ static func px4_dir() -> String:
 ## only (`Drone.use_betaflight` says so too, and falls back to the built-in
 ## controller).
 static func controller_flies(id: String, drone_id: String) -> bool:
-	if id == "betaflight" or id == "betaflight-sitl":
+	if id == "betaflight" or id == "betaflight-sitl" or id == "betaflight-hitl":
 		return drone_id in ["racer", "whoop", "three", "longrange"]
 	if id == "px4-sitl" or id == "px4-autonomy":
 		# The autonomy setup's modes and failsafes are for multirotors and
@@ -102,6 +103,13 @@ static func controller_available(id: String) -> bool:
 			return DirAccess.dir_exists_absolute(px4_dir())
 		"rotorflight-sitl":
 			return FileAccess.file_exists(rotorflight_binary())
+		"betaflight-hitl":
+			# A Betaflight board plugged in (whether its build has hardware in
+			# the loop is found out on starting it).
+			for f in DirAccess.get_files_at("/dev/serial/by-id"):
+				if "betaflight" in f.to_lower():
+					return true
+			return false
 	return true
 static var map := "res://maps/valley.tscn"
 static var time := "default"
