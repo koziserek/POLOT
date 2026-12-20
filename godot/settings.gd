@@ -127,6 +127,9 @@ static var controller := "builtin"
 static var gps := "ideal"
 ## One of `BATTERY_MODES`.
 static var battery := "emptying"
+## The pilot's own pack for each drone (keys of `DRONES`), mAh; a drone not
+## here flies with the pack it comes with.
+static var battery_mah := {}
 ## The race track: "" for none, "classic" for the course a map was built
 ## with, or the id of one of the variants in maps/tracks.gd. And its gates.
 static var track := "classic"
@@ -178,6 +181,7 @@ static func load_saved() -> void:
 	controller = file.get_value("flight", "controller", controller)
 	gps = file.get_value("flight", "gps", gps)
 	battery = file.get_value("flight", "battery", battery)
+	battery_mah = file.get_value("flight", "battery_mah", battery_mah)
 	if not BATTERY_MODES.has(battery):
 		battery = "emptying"
 	if not GPS_KINDS.has(gps):
@@ -209,6 +213,7 @@ static func save() -> void:
 	file.set_value("flight", "controller", controller)
 	file.set_value("flight", "gps", gps)
 	file.set_value("flight", "battery", battery)
+	file.set_value("flight", "battery_mah", battery_mah)
 	file.set_value("flight", "track", track)
 	file.set_value("flight", "gate_size", gate_size)
 	file.set_value("flight", "gate_style", gate_style)

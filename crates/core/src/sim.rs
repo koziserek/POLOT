@@ -863,6 +863,24 @@ mod tests {
     }
 
     #[test]
+    fn an_emptying_pack_runs_flat_and_the_craft_comes_down() {
+        let mut p = DroneParams::default();
+        // A small pack, to be spent in seconds.
+        p.capacity_ah = 0.05;
+        let mut sim = Sim::new(p.clone());
+        sim.noclip = true;
+        run(&mut sim, 1.0, &Controls { throttle: 0.0, armed: true, ..Default::default() });
+        run(&mut sim, 20.0, &Controls { throttle: 1.0, armed: true, ..Default::default() });
+        assert!(sim.state.battery_used_ah > p.capacity_ah, "spent: {} Ah", sim.state.battery_used_ah);
+        assert!(sim.state.battery_voltage < 1.0, "flat: {} V", sim.state.battery_voltage);
+        // Full throttle, and falling.
+        run(&mut sim, 1.0, &Controls { throttle: 1.0, armed: true, ..Default::default() });
+        assert!(sim.state.velocity.y < -3.0, "falls: {}", sim.state.velocity.y);
+        // Not past the collapse: within a twentieth more.
+        assert!(sim.state.battery_used_ah < p.capacity_ah * 1.06);
+    }
+
+    #[test]
     fn the_battery_does_as_the_pilot_chose() {
         use crate::dynamics::BatteryMode;
         // Full throttle for half a minute: what is the voltage at the end

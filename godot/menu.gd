@@ -66,6 +66,8 @@ var _drone: OptionButton
 var _controller: OptionButton
 var _gps: OptionButton
 var _battery: OptionButton
+var _battery_mah: SpinBox
+var _battery_mah_label: Label
 var _tilt: HSlider
 var _tilt_label: Label
 var _curves_button: Button
@@ -293,6 +295,17 @@ func _ready() -> void:
 		_battery.add_item(Settings.BATTERY_MODES[id])
 	_battery.select(maxi(Settings.BATTERY_MODES.keys().find(Settings.battery), 0))
 	right.add_child(_battery)
+	# The pack, for the drone chosen: its own unless given (0).
+	_battery_mah_label = Label.new()
+	right.add_child(_battery_mah_label)
+	_battery_mah = SpinBox.new()
+	_battery_mah.max_value = 100000.0
+	_battery_mah.step = 50.0
+	_battery_mah.suffix = "mAh"
+	_battery_mah.value_changed.connect(func(_v: float) -> void: _show_battery_mah())
+	right.add_child(_battery_mah)
+	_drone.item_selected.connect(func(_i: int) -> void: _load_battery_mah())
+	_load_battery_mah()
 
 	var pad_button := Button.new()
 	pad_button.text = "Controller and its mapping..."
@@ -364,6 +377,24 @@ func _ready() -> void:
 	_wanted_track = Settings.track
 	_find_maps()
 	_list.grab_focus()
+
+
+## The pack field for the drone now chosen.
+func _load_battery_mah() -> void:
+	var id: String = Settings.DRONES.keys()[_drone.selected]
+	_battery_mah.set_value_no_signal(float(Settings.battery_mah.get(id, 0.0)))
+	_show_battery_mah()
+
+
+func _show_battery_mah() -> void:
+	var id: String = Settings.DRONES.keys()[_drone.selected]
+	var own := Drone.airframe_capacity_mah(id)
+	if _battery_mah.value > 0.0:
+		Settings.battery_mah[id] = _battery_mah.value
+		_battery_mah_label.text = "Pack: your own (it comes with %d mAh; 0 for that)" % roundi(own)
+	else:
+		Settings.battery_mah.erase(id)
+		_battery_mah_label.text = "Pack: the one it comes with, %d mAh (or give your own)" % roundi(own)
 
 
 func _heading(text: String) -> Label:

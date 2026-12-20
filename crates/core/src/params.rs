@@ -248,8 +248,15 @@ impl DroneParams {
         1.0 / self.motor_kv
     }
 
-    /// Resting voltage of the pack with `used_ah` drawn from it.
+    /// Resting voltage of the pack with `used_ah` drawn from it. Past its
+    /// capacity a spent LiPo has nothing left: the voltage collapses within
+    /// another twentieth of it, and the motors with it.
     pub fn open_circuit_voltage(&self, used_ah: f32) -> f32 {
+        const SPENT: f32 = 0.05;
+        let over = used_ah / self.capacity_ah - 1.0;
+        if over > 0.0 {
+            return self.cells as f32 * 3.20 * (1.0 - over / SPENT).max(0.0);
+        }
         // Typical LiPo cell: (fraction remaining, volts).
         const CURVE: [(f32, f32); 6] = [
             (0.0, 3.20),

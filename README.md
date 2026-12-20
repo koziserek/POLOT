@@ -48,8 +48,13 @@ All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
 - **Wind:** a steady wind, chosen on the start screen.
 - **Battery:** chosen on the start screen: emptying (sags under load and
   runs down, as a real pack), sagging (sags under load and recovers, never
-  runs down) or infinite (always full). Betaflight on your flight
-  controller, and in-process, reads it on its meters, warnings and all.
+  runs down) or infinite (always full). An emptying pack runs flat: past
+  its capacity the voltage collapses within another twentieth of it, and
+  the craft comes down. Each drone comes with a pack (300 mAh for the
+  whoop, 1300 for the racer, 2200 for the 7-inch, and so on); give your own
+  capacity there too, remembered for each drone. Betaflight on your flight
+  controller, and in-process, reads the battery on its meters, warnings and
+  all.
 
 The prop sound is synthesised from the same rotor speeds
 (`crates/runtime/src/sound.rs`): each rotor hums at its own blade-pass
@@ -347,8 +352,8 @@ still (Citadel v2: about 14 s in all on the RTX 5090).
 To skip it, name the map on the command line:
 `godot --path godot -- --map=res://maps/citadel.tscn`, with `--time=morning`
 (or `noon`, `golden`, `dusk`), `--wind=20,270` (km/h, and the compass bearing
-it blows from), `--battery=sagging` (or `infinite`, `emptying`) and
-`--fc=betaflight` as wanted.
+it blows from), `--battery=sagging` (or `infinite`, `emptying`),
+`--battery-mah=650` (a pack of your own) and `--fc=betaflight` as wanted.
 
 How edges are smoothed, and at what resolution the world is drawn, is
 chosen on the start screen ("Picture: smoothing", kept in

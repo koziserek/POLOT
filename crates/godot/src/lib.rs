@@ -783,6 +783,23 @@ impl Drone {
         true
     }
 
+    /// The battery's capacity for this airframe, mAh: `mah`, or (0) the
+    /// airframe's own. Set after `set_airframe` and before flying.
+    #[func]
+    fn set_battery_capacity_mah(&mut self, mah: f32) {
+        let own = self.params.airframe.params().capacity_ah;
+        self.params.capacity_ah = if mah > 0.0 { mah / 1000.0 } else { own };
+        if self.runtime.is_some() {
+            self.start(None);
+        }
+    }
+
+    /// The battery capacity an airframe comes with, mAh (0 for an unknown key).
+    #[func]
+    fn airframe_capacity_mah(key: GString) -> f32 {
+        Airframe::from_key(&key.to_string()).map_or(0.0, |a| a.params().capacity_ah * 1000.0)
+    }
+
     #[func]
     fn get_airframe(&self) -> GString {
         GString::from(self.params.airframe.key())

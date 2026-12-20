@@ -40,7 +40,8 @@ extends Node3D
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 ## Their GPS: `--gps=ideal` (the default) or `--gps=realistic`.
-## Their battery: `--battery=emptying` (the default), `sagging` or `infinite`.
+## Their battery: `--battery=emptying` (the default), `sagging` or `infinite`;
+## `--battery-mah=650` for a pack of your own (else the drone's).
 ## `--fc=px4-autonomy` is PX4 set up for offboard programs and missions
 ## (stock modes and failsafes) instead of acro, see the README.
 ## `--fc=rotorflight-sitl` flies the helicopter with Rotorflight, after
@@ -214,6 +215,7 @@ func _ready() -> void:
 	var airframe := "racer"
 	var gps := "ideal"
 	var battery := "emptying"
+	var battery_mah := 0.0
 	# The race track: null leaves the map as it is built, "" is none,
 	# "classic" the map's own course, else a variant of maps/tracks.gd.
 	var track: Variant = null
@@ -230,6 +232,7 @@ func _ready() -> void:
 		airframe = Settings.drone
 		gps = Settings.gps
 		battery = Settings.battery
+		battery_mah = float(Settings.battery_mah.get(Settings.drone, 0.0))
 	else:
 		for arg in args:
 			if arg.begins_with("--map="):
@@ -247,6 +250,8 @@ func _ready() -> void:
 				airframe = arg.trim_prefix("--drone=")
 			elif arg.begins_with("--gps="):
 				gps = arg.trim_prefix("--gps=")
+			elif arg.begins_with("--battery-mah="):
+				battery_mah = float(arg.trim_prefix("--battery-mah="))
 			elif arg.begins_with("--battery="):
 				battery = arg.trim_prefix("--battery=")
 			elif arg.begins_with("--track="):
@@ -339,6 +344,7 @@ func _ready() -> void:
 		drone.set_rates(PackedFloat32Array(Settings.rates))
 	if not drone.set_airframe(airframe):
 		push_warning("No airframe '%s': flying the racer (there are %s)" % [airframe, ", ".join(Settings.DRONES.keys())])
+	drone.set_battery_capacity_mah(battery_mah)
 	if not drone.set_gps(gps):
 		push_warning("No GPS '%s': the ideal one (there are %s)" % [gps, ", ".join(Settings.GPS_KINDS.keys())])
 	add_child(drone)
