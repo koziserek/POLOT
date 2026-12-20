@@ -117,7 +117,7 @@ fn fly_airframe(fc: Box<dyn FlightController>, params: DroneParams) {
         if rt.snapshot().motor_commands[..4].iter().all(|&m| m > 0.0) {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(40), "never armed");
+        assert!(start.elapsed() < Duration::from_secs(40), "never armed: {:?}", rt.fc_status());
         hub.set_arm_switch(false);
         sleep(Duration::from_millis(300));
     }

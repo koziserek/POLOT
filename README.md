@@ -1376,8 +1376,8 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
 | | What it is | Sensor → motor delay |
 | --- | --- | --- |
 | Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
-| Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics. Deterministic. | none |
-| Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
+| Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics, its gyro at 8 kHz, flying DShot with the sim's motor speeds as telemetry (RPM filter, dynamic idle) and the sim's battery on its meters. Deterministic. | none |
+| Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP (gyro at 1 kHz, no DShot, so no RPM filter). | 1 ms |
 | Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux and Windows. | 1 ms |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
@@ -1391,9 +1391,28 @@ on NixOS the script fetches them itself):
 scripts/build-betaflight.sh
 ```
 
-It checks out a pinned Betaflight revision into `third_party/`, applies
-`patches/betaflight-inprocess.patch` and builds both variants. The patch only
-takes effect in the in-process build.
+It checks out Betaflight 2026.12.2 (as the hardware-in-the-loop build) into
+`third_party/`, applies `patches/betaflight-inprocess.patch` and builds both
+variants. The patch only takes effect in the in-process build, where it
+also:
+
+- samples the gyro at 8 kHz, as boards do: the sim hands it eight samples
+  a step, each made at its moment (the rates carried on by their rate of
+  change, each rotor's vibration at its true frequency, white noise of the
+  same strength per hertz as the sim's sensors);
+- flies DShot with telemetry, the sim's motor speeds as its ESCs', so the
+  RPM filter and dynamic idle work (the dynamic notch needs ARM's DSP
+  library and stays out, as in every PC build of Betaflight);
+- reads the sim's battery on its meters;
+- makes its own first settings (`bfsimConfigure`): the stock SITL's lack
+  its DShot settings, and it would throw them all away for defaults.
+
+The sim's own 1 kHz gyro (for the SITL, ArduPilot, PX4 and the built-in
+controller) shows no rotor vibration above half its sample rate, as a real
+gyro's anti-alias filter keeps out what it cannot sample (it used to fold a
+700 Hz rotor back to 300 Hz). While the sim is paused, the SITL, which runs
+on its own clock, is fed a craft standing still with centred sticks, so that
+nothing builds up in it; the others run on the sim's clock and simply wait.
 
 Betaflight keeps its settings in `eeprom.bin` under Godot's user data folder
 (`betaflight/`). While either Betaflight option is running, Betaflight

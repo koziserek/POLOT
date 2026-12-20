@@ -1,8 +1,300 @@
+diff --git a/src/main/cli/cli.c b/src/main/cli/cli.c
+index 26299d7..146f4bf 100644
+--- a/src/main/cli/cli.c
++++ b/src/main/cli/cli.c
+@@ -9313,6 +9313,13 @@ int cliExecuteCommand(const char *cmdline, char *outBuf, int outBufLen)
+ #ifdef CONFIG_IN_FILE
+ #include <stdio.h>
+ 
++#ifdef SITL_INPROCESS
++// POLOT's in-process build: the host's process must not end with the file;
++// back to the host's call instead (sitl.c).
++void sitlConfigExit(int code) __attribute__((noreturn));
++#define exit(code) sitlConfigExit(code)
++#endif
++
+ static void stdoutBufWrite(void *arg, const uint8_t *data, int count)
+ {
+     UNUSED(arg);
+@@ -9463,6 +9470,9 @@ void cliProcessConfigFile(const char *filename)
+         exit(1);
+     }
+ }
++#ifdef SITL_INPROCESS
++#undef exit
++#endif
+ #endif // CONFIG_IN_FILE
+ 
+ #endif // USE_CLI
+diff --git a/src/main/config/config.c b/src/main/config/config.c
+index 5d51fd9..793741f 100644
+--- a/src/main/config/config.c
++++ b/src/main/config/config.c
+@@ -216,6 +216,13 @@ static void validateAndFixRatesSettings(void)
+ 
+ static void validateAndFixConfig(void)
+ {
++#ifdef SITL_INPROCESS
++    // POLOT's in-process build: its ESCs are the host's, DShot with
++    // telemetry (its settings may have been made by the stock SITL, which
++    // has no DShot).
++    motorConfigMutable()->dev.motorProtocol = MOTOR_PROTOCOL_DSHOT600;
++    motorConfigMutable()->dev.useDshotTelemetry = true;
++#endif
+ #if !defined(USE_QUAD_MIXER_ONLY)
+     // Reset unsupported mixer mode to default.
+     // This check will be gone when motor/servo mixers are loaded dynamically
+diff --git a/src/main/drivers/accgyro/accgyro_virtual.h b/src/main/drivers/accgyro/accgyro_virtual.h
+index 1702188..28db4fa 100644
+--- a/src/main/drivers/accgyro/accgyro_virtual.h
++++ b/src/main/drivers/accgyro/accgyro_virtual.h
+@@ -24,8 +24,14 @@
+ // 8 kHz real-sensor default only re-reads stale data while the 125 us gyro
+ // scheduling windows starve every other task on a hosted target.
+ #ifndef VIRTUAL_GYRO_SAMPLE_RATE_HZ
++#ifdef SITL_INPROCESS
++// POLOT's in-process build: the host hands over a gyro sample every 125 us,
++// as a real gyro gives them.
++#define VIRTUAL_GYRO_SAMPLE_RATE_HZ 8000
++#else
+ #define VIRTUAL_GYRO_SAMPLE_RATE_HZ 1000
+ #endif
++#endif
+ 
+ struct accDev_s;
+ extern struct accDev_s *virtualAccDev;
+diff --git a/src/main/drivers/dshot.c b/src/main/drivers/dshot.c
+index 63635ee..e5b29fc 100644
+--- a/src/main/drivers/dshot.c
++++ b/src/main/drivers/dshot.c
+@@ -34,7 +34,12 @@
+ #ifdef USE_DSHOT
+ 
+ #include "build/debug.h"
++#ifdef SITL_INPROCESS
++// POLOT's in-process build: no interrupts to keep out, one thread.
++#define ATOMIC_BLOCK(prio) for (int atomicOnce_ = ((void)(prio), 1); atomicOnce_; atomicOnce_ = 0)
++#else
+ #include "build/atomic.h"
++#endif
+ 
+ #include "common/filter.h"
+ #include "common/maths.h"
+@@ -267,8 +272,14 @@ FAST_CODE_NOINLINE void updateDshotTelemetry(void)
+         return;
+     }
+ 
++#ifdef SITL_INPROCESS
++    // The host's motor speeds, every time.
++    const bool simulated = true;
++#else
++    const bool simulated = false;
++#endif
+     // Only process telemetry in case it hasn´t been processed yet
+-    if (dshotTelemetryState.rawValueState != DSHOT_RAW_VALUE_STATE_NOT_PROCESSED) {
++    if (!simulated && dshotTelemetryState.rawValueState != DSHOT_RAW_VALUE_STATE_NOT_PROCESSED) {
+         return;
+     }
+ 
+@@ -281,7 +292,15 @@ FAST_CODE_NOINLINE void updateDshotTelemetry(void)
+         dshotTelemetryType_t type;
+         uint32_t value;
+ 
++#ifdef SITL_INPROCESS
++        (void)dshot_decode_telemetry_value; // the ESCs' own replies: none here
++        type = DSHOT_TELEMETRY_TYPE_eRPM;
++        if (!sitlErpm(k, &value)) {
++            value = DSHOT_TELEMETRY_INVALID;
++        }
++#else
+         dshot_decode_telemetry_value(k, &value, &type);
++#endif
+ 
+         if (value != DSHOT_TELEMETRY_INVALID) {
+             dshotUpdateTelemetryData(k, type, value);
+diff --git a/src/main/drivers/dshot.h b/src/main/drivers/dshot.h
+index 5d024d2..b9e4836 100644
+--- a/src/main/drivers/dshot.h
++++ b/src/main/drivers/dshot.h
+@@ -94,6 +94,10 @@ uint16_t dshotConvertToExternal(float motorValue);
+ 
+ uint16_t prepareDshotPacket(dshotProtocolControl_t *pcb);
+ extern bool useDshotTelemetry;
++#ifdef SITL_INPROCESS
++// The host's motor speed, as an ESC's telemetry gives it (eRPM / 100).
++bool sitlErpm(unsigned motor, uint32_t *erpm);
++#endif
+ extern uint8_t dshotMotorCount;
+ 
+ bool dshotPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig);
+diff --git a/src/main/drivers/motor.c b/src/main/drivers/motor.c
+index 85a8c37..e9eccb4 100644
+--- a/src/main/drivers/motor.c
++++ b/src/main/drivers/motor.c
+@@ -329,6 +329,13 @@ void motorDevInit(unsigned motorCount)
+                 break;
+             }
+ #ifdef USE_DSHOT
++#ifdef SITL_INPROCESS
++            // The simulator's motor device, its ESCs simulated by the host.
++            success = motorPwmDevInit(&motorDevice, motorDevConfig, 0);
++            dshotMotorCount = motorCount;
++            useDshotTelemetry = motorDevConfig->useDshotTelemetry;
++            break;
++#endif
+ #ifdef USE_DSHOT_BITBANG
+             if (isDshotBitbangActive(motorDevConfig)) {
+                 success = dshotBitbangDevInit(&motorDevice, motorDevConfig);
+diff --git a/src/main/fc/tasks.c b/src/main/fc/tasks.c
+index 51107e3..13e1abe 100644
+--- a/src/main/fc/tasks.c
++++ b/src/main/fc/tasks.c
+@@ -579,7 +579,12 @@ void tasksInit(void)
+     setTaskEnabled(TASK_SERIAL, true);
+     rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(serialConfig()->serial_update_rate_hz));
+ 
++#ifdef SITL_INPROCESS
++    // The host's battery is read whatever the meter source.
++    const bool useBatteryVoltage = true;
++#else
+     const bool useBatteryVoltage = batteryConfig()->voltageMeterSource != VOLTAGE_METER_NONE;
++#endif
+     setTaskEnabled(TASK_BATTERY_VOLTAGE, useBatteryVoltage);
+ 
+ #if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
+@@ -589,7 +594,11 @@ void tasksInit(void)
+     }
+ #endif
+ 
++#ifdef SITL_INPROCESS
++    const bool useBatteryCurrent = true;
++#else
+     const bool useBatteryCurrent = batteryConfig()->currentMeterSource != CURRENT_METER_NONE;
++#endif
+     setTaskEnabled(TASK_BATTERY_CURRENT, useBatteryCurrent);
+     const bool useBatteryAlerts = batteryConfig()->useVBatAlerts || batteryConfig()->useConsumptionAlerts || featureIsEnabled(FEATURE_OSD);
+     setTaskEnabled(TASK_BATTERY_ALERTS, (useBatteryVoltage || useBatteryCurrent) && useBatteryAlerts);
+diff --git a/src/main/sensors/battery.c b/src/main/sensors/battery.c
+index 76ea196..c5272f0 100644
+--- a/src/main/sensors/battery.c
++++ b/src/main/sensors/battery.c
+@@ -172,6 +172,19 @@ void batteryUpdateVoltage(timeUs_t currentTimeUs)
+             break;
+     }
+ 
++#ifdef SITL_INPROCESS
++    // The host's battery.
++    float simVoltage, simCurrent;
++    if (sitlBattery(&simVoltage, &simCurrent)) {
++        const uint16_t centivolts = lrintf(constrainf(simVoltage, 0, 655) * 100);
++        voltageMeter.unfiltered = centivolts;
++        voltageMeter.displayFiltered = centivolts;
++#if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
++        voltageMeter.sagFiltered = centivolts;
++#endif
++    }
++#endif
++
+     voltageStableUpdate(&voltageMeter);
+ 
+     DEBUG_SET(DEBUG_BATTERY, 0, voltageMeter.unfiltered);                 //!< Battery Voltage Unfiltered [unit:0.01V]
+@@ -557,6 +570,17 @@ void batteryUpdateCurrentMeter(timeUs_t currentTimeUs)
+             currentMeterReset(&currentMeter);
+             break;
+     }
++#ifdef SITL_INPROCESS
++    float simVoltage, simCurrent;
++    if (sitlBattery(&simVoltage, &simCurrent)) {
++        static float mAhDrawn;
++        const int32_t centiamps = lrintf(constrainf(simCurrent, 0, 2000) * 100);
++        currentMeter.amperage = centiamps;
++        currentMeter.amperageLatest = centiamps;
++        mAhDrawn += constrainf(simCurrent, 0, 2000) * 1000.0f * MAX(lastUpdateAt, 0) / 3.6e9f;
++        currentMeter.mAhDrawn = lrintf(mAhDrawn);
++    }
++#endif
+ }
+ 
+ uint8_t calculateBatteryPercentageRemaining(void)
+diff --git a/src/main/sensors/battery.h b/src/main/sensors/battery.h
+index 160198a..0964131 100644
+--- a/src/main/sensors/battery.h
++++ b/src/main/sensors/battery.h
+@@ -20,6 +20,13 @@
+ 
+ #pragma once
+ 
++#include <stdbool.h>
++
++#ifdef SITL_INPROCESS
++// The host's battery (V, A), if it has given one.
++bool sitlBattery(float *voltage, float *current);
++#endif
++
+ #include "pg/pg.h"
+ 
+ #include "common/filter.h"
+diff --git a/src/main/sensors/gyro_init.c b/src/main/sensors/gyro_init.c
+index 3b02e43..25e0d6c 100644
+--- a/src/main/sensors/gyro_init.c
++++ b/src/main/sensors/gyro_init.c
+@@ -303,7 +303,7 @@ void gyroInitSensor(gyroSensor_t *gyroSensor, const gyroDeviceConfig_t *config)
+     if (gyroSensor->gyroDev.gyroHardware == GYRO_VIRTUAL) {
+         gyroSensor->gyroDev.gyroSampleRateHz = VIRTUAL_GYRO_SAMPLE_RATE_HZ;
+         gyroSensor->gyroDev.accSampleRateHz = VIRTUAL_GYRO_SAMPLE_RATE_HZ;
+-        gyroSensor->gyroDev.gyroRateKHz = GYRO_RATE_1_kHz;
++        gyroSensor->gyroDev.gyroRateKHz = VIRTUAL_GYRO_SAMPLE_RATE_HZ == 8000 ? GYRO_RATE_8_kHz : GYRO_RATE_1_kHz;
+     } else
+ #endif
+     {
+diff --git a/src/main/target/common_pre.h b/src/main/target/common_pre.h
+index b4e057f..3250147 100644
+--- a/src/main/target/common_pre.h
++++ b/src/main/target/common_pre.h
+@@ -112,12 +112,20 @@
+ #if !defined(CLOUD_BUILD) && !defined(SITL)
+ #define USE_DSHOT
+ #endif
++#if defined(SITL_INPROCESS)
++// POLOT's in-process build flies DShot with telemetry, the host simulating
++// the ESCs: the RPM filter and dynamic idle have motor speeds to work on.
++#define USE_DSHOT
++#endif
+ 
+ #ifdef USE_DSHOT
+ #define USE_DSHOT_BITBANG
+ #define USE_DSHOT_TELEMETRY
+ #define USE_DSHOT_TELEMETRY_STATS
+ #endif
++#if defined(SITL_INPROCESS)
++#undef USE_DSHOT_BITBANG
++#endif
+ 
+ #define USE_MOTOR
+ #define USE_DMA
+diff --git a/src/platform/SIMULATOR/include/platform/platform.h b/src/platform/SIMULATOR/include/platform/platform.h
+index 3759c26..2ebdf3a 100644
+--- a/src/platform/SIMULATOR/include/platform/platform.h
++++ b/src/platform/SIMULATOR/include/platform/platform.h
+@@ -40,6 +40,13 @@
+ 
+ #define RUN_LOOP_DELAY_US 50 // max 20khz run loop frequency
+ #define USE_MAIN_ARGS
++
++#ifdef SITL_INPROCESS
++// POLOT's in-process build has DShot telemetry from the host's ESCs: the
++// filters boards build on it. (The dynamic notch needs ARM's DSP library.)
++#define USE_RPM_FILTER
++#define USE_DYN_IDLE
++#endif
+ #define GYRO_COUNT 1 // 1 Gyro
+ 
+ typedef void* ADC_TypeDef; // Dummy definition for ADC_TypeDef
 diff --git a/src/platform/SIMULATOR/sitl.c b/src/platform/SIMULATOR/sitl.c
-index e781f83..47d9831 100644
+index a24de36..5a010cf 100644
 --- a/src/platform/SIMULATOR/sitl.c
 +++ b/src/platform/SIMULATOR/sitl.c
-@@ -114,6 +114,43 @@ static char simulator_ip[32] = "127.0.0.1";
+@@ -114,6 +114,51 @@ static char simulator_ip[32] = "127.0.0.1";
  
  static const char *configFilePath = NULL;
  
@@ -19,13 +311,21 @@ index e781f83..47d9831 100644
 +#include "common/printf_serial.h"
 +#include "fc/init.h"
 +#include "scheduler/scheduler.h"
++#include "cli/cli.h"
++#include "drivers/dshot.h"
++#include "drivers/motor.h"
 +
 +#define BFSIM_OK     0
 +#define BFSIM_REBOOT 1  // firmware asked to reboot (e.g. after saving settings)
 +#define BFSIM_FAILED 2
 +
-+static uint64_t inprocTimeUs = 0;       // the firmware's clock, in microseconds
-+static uint64_t inprocStepEndUs = 0;
++static uint64_t inprocTimeNs = 0;       // the firmware's clock, in nanoseconds
++static uint64_t inprocStepEndNs = 0;
++// What a reading of the clock costs: enough for code spinning until a
++// deadline to get there, little against the gyro's 125 us at 8 kHz (at a
++// microsecond a reading, the scheduler's own bookkeeping took most of it,
++// and the lesser tasks never ran).
++#define INPROC_READ_NS 100
 +static bool inprocRunning = false;
 +static jmp_buf inprocExit;
 +static int inprocExitCode;
@@ -46,7 +346,7 @@ index e781f83..47d9831 100644
  // GPX track logging for post-flight visualisation (enabled with --gpx)
  static FILE *gpxTrackFile = NULL;
  static bool gpxHeaderWritten = false;
-@@ -294,6 +331,7 @@ static void updateState(const fdm_packet* pkt)
+@@ -280,6 +325,7 @@ static void updateState(const fdm_packet* pkt)
      static uint64_t last_realtime = 0; // in uS
  
      const uint64_t realtime_now = micros64_real();
@@ -54,7 +354,7 @@ index e781f83..47d9831 100644
      if (!last_realtime || realtime_now > last_realtime + 500*1e3) { // 500ms timeout
          last_timestamp = pkt->timestamp;
          last_realtime = realtime_now;
-@@ -302,6 +340,7 @@ static void updateState(const fdm_packet* pkt)
+@@ -288,6 +334,7 @@ static void updateState(const fdm_packet* pkt)
          sendMotorUpdate();
          return;
      }
@@ -62,7 +362,7 @@ index e781f83..47d9831 100644
  
      const double deltaSim = pkt->timestamp - last_timestamp;  // in seconds
      if (deltaSim < 0) { // don't use old packet
-@@ -482,7 +521,8 @@ static void updateState(const fdm_packet* pkt)
+@@ -468,7 +515,8 @@ static void updateState(const fdm_packet* pkt)
  
      // Periodic status (about 1 Hz)
      static uint64_t lastDebugTimeUs = 0;
@@ -72,7 +372,7 @@ index e781f83..47d9831 100644
          lastDebugTimeUs = realtime_now;
  
          const armingDisableFlags_e flags = getArmingDisableFlags();
-@@ -510,7 +550,9 @@ static void updateState(const fdm_packet* pkt)
+@@ -496,7 +544,9 @@ static void updateState(const fdm_packet* pkt)
  #endif
      }
  
@@ -82,7 +382,7 @@ index e781f83..47d9831 100644
  
  #if ENABLE_SIMULATOR_GYROPID_SYNC
      pthread_mutex_unlock(&mainLoopLock); // can run main loop
-@@ -606,6 +648,10 @@ void systemInit(void)
+@@ -592,6 +642,10 @@ void systemInit(void)
          exit(1);
      }
  
@@ -93,7 +393,7 @@ index e781f83..47d9831 100644
      ret = udpInit(&pwmLink, simulator_ip, PORT_PWM, false);
      printf("[SITL] init PwmOut UDP link to gazebo %s:%d...%d\n", simulator_ip, PORT_PWM, ret);
  
-@@ -636,6 +682,9 @@ void systemReset(void)
+@@ -622,6 +676,9 @@ void systemReset(void)
      printf("[system]Reset!\n");
      workerRunning = false;
      pthread_join(tcpWorker, NULL);
@@ -103,7 +403,7 @@ index e781f83..47d9831 100644
      pthread_join(udpWorker, NULL);
      exit(0);
  }
-@@ -646,6 +695,9 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
+@@ -632,6 +689,9 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
      printf("[system]ResetToBootloader!\n");
      workerRunning = false;
      pthread_join(tcpWorker, NULL);
@@ -113,7 +413,7 @@ index e781f83..47d9831 100644
      pthread_join(udpWorker, NULL);
      exit(0);
  }
-@@ -658,6 +710,9 @@ void timerInit(void)
+@@ -644,6 +704,9 @@ void timerInit(void)
  void failureMode(failureMode_e mode)
  {
      printf("[failureMode]!!! %d\n", mode);
@@ -123,54 +423,87 @@ index e781f83..47d9831 100644
      while (1);
  }
  
-@@ -692,6 +747,12 @@ uint64_t millis64_real(void)
+@@ -678,6 +741,14 @@ uint64_t millis64_real(void)
  
  uint64_t micros64(void)
  {
 +#ifdef SITL_INPROCESS
-+    // Every reading moves the clock on by a microsecond, as if the read
-+    // itself took time. Code that spins until a deadline therefore makes
-+    // progress, and the result stays fully deterministic.
-+    return inprocTimeUs++;
++    // Every reading moves the clock on a little, as if the read itself took
++    // time. Code that spins until a deadline therefore makes progress, and
++    // the result stays fully deterministic.
++    const uint64_t reading = inprocTimeNs / 1000;
++    inprocTimeNs += INPROC_READ_NS;
++    return reading;
 +#endif
      static uint64_t last = 0;
      static uint64_t out = 0;
      uint64_t now = nanos64_real();
-@@ -704,6 +765,9 @@ uint64_t micros64(void)
+@@ -690,6 +761,9 @@ uint64_t micros64(void)
  
  uint64_t millis64(void)
  {
 +#ifdef SITL_INPROCESS
-+    return inprocTimeUs / 1000;
++    return inprocTimeNs / 1000000;
 +#endif
      static uint64_t last = 0;
      static uint64_t out = 0;
      uint64_t now = nanos64_real();
-@@ -759,6 +823,10 @@ static void microsleep(uint32_t usec)
+@@ -745,6 +819,10 @@ static void microsleep(uint32_t usec)
  
  void delayMicroseconds(uint32_t us)
  {
 +#ifdef SITL_INPROCESS
-+    inprocTimeUs += us; // waiting is just letting the clock run
++    inprocTimeNs += (uint64_t)us * 1000; // waiting is just letting the clock run
 +    return;
 +#endif
      microsleep(us / simRate);
  }
  
-@@ -769,6 +837,10 @@ void delayMicroseconds_real(uint32_t us)
+@@ -755,6 +833,10 @@ void delayMicroseconds_real(uint32_t us)
  
  void delay(uint32_t ms)
  {
 +#ifdef SITL_INPROCESS
-+    inprocTimeUs += (uint64_t)ms * 1000;
++    inprocTimeNs += (uint64_t)ms * 1000000;
 +    return;
 +#endif
      uint64_t start = millis64();
  
      while ((millis64() - start) < ms) {
-@@ -848,6 +920,9 @@ static void pwmCompleteMotorUpdate(void)
+@@ -786,11 +868,21 @@ pwmOutputPort_t *pwmGetMotors(void)
+ 
+ static float pwmConvertFromExternal(uint16_t externalValue)
+ {
++#ifdef SITL_INPROCESS
++    if (isMotorProtocolDshot()) {
++        return dshotConvertFromExternal(externalValue);
++    }
++#endif
+     return (float)externalValue;
+ }
+ 
+ static uint16_t pwmConvertToExternal(float motorValue)
+ {
++#ifdef SITL_INPROCESS
++    if (isMotorProtocolDshot()) {
++        return dshotConvertToExternal(motorValue);
++    }
++#endif
+     return (uint16_t)motorValue;
+ }
+ 
+@@ -833,7 +925,18 @@ static void pwmCompleteMotorUpdate(void)
+     for (int i = 0; i < 4; i++) {
          pwmPkt.motor_speed[i] = motorsPwm[i] / outScale;
      }
++#ifdef SITL_INPROCESS
++    // DShot: 0 stopped, 48 to 2047 running.
++    if (isMotorProtocolDshot()) {
++        for (int i = 0; i < 4; i++) {
++            pwmPkt.motor_speed[i] = motorsPwm[i] < 48 ? 0 : (motorsPwm[i] - 48) / 1999.0;
++        }
++    }
++#endif
  
 +#ifdef SITL_INPROCESS
 +    return; // the host reads pwmPkt directly
@@ -178,7 +511,7 @@ index e781f83..47d9831 100644
      // get one "fdm_packet" can only send one "servo_packet"!!
      if (pthread_mutex_trylock(&updateLock) != 0) return;
      udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet));
-@@ -1049,3 +1124,71 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
+@@ -1035,3 +1138,150 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
  {
      UNUSED(pSerialPinConfig);
  }
@@ -202,7 +535,7 @@ index e781f83..47d9831 100644
 +    initPhase1();
 +    initPhase2();
 +    initPhase3();
-+    inprocStepEndUs = inprocTimeUs;
++    inprocStepEndNs = inprocTimeNs;
 +    inprocRunning = true;
 +    return BFSIM_OK;
 +}
@@ -223,6 +556,85 @@ index e781f83..47d9831 100644
 +//   rc:     SIMULATOR_MAX_RC_CHANNELS channel values in microseconds, or NULL for no new RC frame
 +//   motors: receives the four motor outputs, 0..1
 +// Returns BFSIM_OK, or why the firmware stopped; once stopped it stays stopped.
++// The host's ESCs and battery (POLOT): each motor's speed, rpm, for the
++// DShot telemetry (and so the RPM filter), and the battery's voltage (V)
++// and current (A) for the meters. Held until set again.
++// What the boards' DShot drivers would define.
++bool useDshotTelemetry = false;
++#ifdef USE_DSHOT_TELEMETRY_STATS
++dshotTelemetryCycleCounters_t dshotDMAHandlerCycleCounters;
++#endif
++
++static float inprocRpm[4];
++static bool inprocRpmSet;
++static float inprocVoltage;
++static float inprocCurrent;
++static bool inprocBatterySet;
++
++// Make the settings (POLOT): boot with what `eepromPath` holds (defaults if
++// it is missing), run the CLI file `cliPath` (it ends with `save`), and
++// write them back. The library is spent afterwards: load a fresh copy to
++// fly. Returns 0 when saved. This build's settings differ from the stock
++// SITL's (it has DShot), so it cannot use settings the stock one made.
++void sitlConfigExit(int code)
++{
++    inprocLeave(code == 0 ? BFSIM_OK : BFSIM_FAILED);
++}
++
++BFSIM_API int bfsimConfigure(const char *eepromPath, const char *cliPath)
++{
++    strncpy(inprocEepromPath, eepromPath, sizeof(inprocEepromPath) - 1);
++    if (setjmp(inprocExit)) {
++        return inprocExitCode;
++    }
++#if SERIAL_PORT_COUNT > 0
++    printfSerialInit();
++#endif
++    systemInit();
++    initPhase1();
++    initPhase2();
++    initPhase3();
++    inprocRunning = true;
++    cliProcessConfigFile(cliPath);
++    return BFSIM_FAILED; // it always leaves through sitlConfigExit
++}
++
++BFSIM_API void bfsimSetEscs(const float rpm[4])
++{
++    for (int i = 0; i < 4; i++) {
++        inprocRpm[i] = rpm[i] > 0 ? rpm[i] : 0;
++    }
++    inprocRpmSet = true;
++}
++
++BFSIM_API void bfsimSetBattery(float voltage, float current)
++{
++    inprocVoltage = voltage;
++    inprocCurrent = current;
++    inprocBatterySet = true;
++}
++
++bool sitlErpm(unsigned motor, uint32_t *erpm)
++{
++    if (!inprocRpmSet || motor >= 4) {
++        return false;
++    }
++    // As the ESC counts it: electrical turns (pole pairs a turn), in 100s.
++    const float e = inprocRpm[motor] * (motorConfig()->motorPoleCount / 2.0f) / 100.0f;
++    *erpm = (uint32_t)lrintf(fminf(e, 65535));
++    return true;
++}
++
++bool sitlBattery(float *voltage, float *current)
++{
++    if (!inprocBatterySet) {
++        return false;
++    }
++    *voltage = inprocVoltage;
++    *current = inprocCurrent;
++    return true;
++}
++
 +BFSIM_API int bfsimStep(const fdm_packet *fdm, const uint16_t *rc, uint32_t stepUs, float motors[4])
 +{
 +    if (!inprocRunning) {
@@ -239,8 +651,8 @@ index e781f83..47d9831 100644
 +
 +    // An absolute schedule, so step boundaries never drift against the
 +    // firmware's own loop timing.
-+    inprocStepEndUs += stepUs;
-+    while (inprocTimeUs < inprocStepEndUs) {
++    inprocStepEndNs += (uint64_t)stepUs * 1000;
++    while (inprocTimeNs < inprocStepEndNs) {
 +        scheduler();
 +    }
 +

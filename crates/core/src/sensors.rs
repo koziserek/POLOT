@@ -97,6 +97,20 @@ pub const GYRO_SHAKE_SIN: Vec3 = Vec3::new(1.0, 0.0, 0.0);
 pub const ACCEL_SHAKE_COS: Vec3 = Vec3::new(1.0, 0.0, 0.0);
 pub const ACCEL_SHAKE_SIN: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
+/// How much of a rotor turning at `w` (rad/s) a gyro sampled every `dt`
+/// seconds shows: all of it up to 0.4 of its sample rate, fading to
+/// nothing at half of it. A real gyro's anti-alias filter keeps out what
+/// it cannot sample; without one, a 700 Hz rotor sampled at 1 kHz would
+/// show as a 300 Hz one.
+fn sampled(w: f32, dt: f32) -> f32 {
+    if dt <= 0.0 {
+        return 1.0;
+    }
+    let share = w / std::f32::consts::TAU * dt;
+    let t = ((share - 0.4) / 0.1).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
 #[derive(Clone, Debug)]
 pub struct Disturbances {
     rng: Rng,
@@ -148,7 +162,7 @@ impl Disturbances {
         let (mut cos, mut sin) = (0.0, 0.0);
         for (angle, w) in self.rotor_angle.iter_mut().zip(state.rotor_speed) {
             *angle = (*angle + w * dt) % std::f32::consts::TAU;
-            let strength = (w / self.vibration_reference).powi(2);
+            let strength = (w / self.vibration_reference).powi(2) * sampled(w, dt);
             cos += strength * angle.cos();
             sin += strength * angle.sin();
         }
@@ -172,5 +186,24 @@ impl Disturbances {
             *t = *t * keep + kick * self.rng.normal();
         }
         self.turbulence
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rotor_faster_than_the_gyro_can_sample_does_not_fold_back() {
+        let quiet = SensorNoise { gyro_noise: 0.0, accel_noise: 0.0, ..SensorNoise::default() };
+        let shaking = |hz: f32| {
+            let mut d = Disturbances::default();
+            let mut state = State::default();
+            state.rotor_speed = [hz * std::f32::consts::TAU; MAX_ROTORS];
+            (0..200).map(|_| d.sample(&state, &quiet, 0.001).gyro.length()).fold(0.0, f32::max)
+        };
+        assert!(shaking(300.0) > 0.0);
+        assert_eq!(shaking(700.0), 0.0);
+        assert!(shaking(450.0) < shaking(350.0));
     }
 }

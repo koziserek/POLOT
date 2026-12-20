@@ -59,7 +59,7 @@ const RC_EVERY_N_STEPS: u64 = 2;
 /// Settings applied on first run, when the firmware has no saved config yet.
 /// Afterwards the config lives in `eeprom.bin` in the work directory and can
 /// be edited with Betaflight Configurator (TCP 127.0.0.1:5761).
-const DEFAULT_CLI: &[&str] = &[
+pub(crate) const DEFAULT_CLI: &[&str] = &[
     // Arm on AUX1 high.
     "aux 0 0 0 1700 2100 0 0",
     // AUX2: angle in its middle, horizon high, acro low (the '/' key).
@@ -70,8 +70,9 @@ const DEFAULT_CLI: &[&str] = &[
     // Allow arming at any attitude (after a crash, say).
     "set small_angle = 180",
     // MSP on the second serial port too (TCP 5762), for the sim to ask
-    // whether it has armed while the configurator has the first.
-    "serial UART2 1 115200 57600 0 115200",
+    // whether it has armed while the configurator has the first (`serial`,
+    // which did this up to 4.5, is going: ports are set by function now).
+    "set msp_2_uart = UART2",
 ];
 
 pub struct BetaflightConfig {
@@ -94,6 +95,10 @@ pub struct BetaflightSitl {
     steps: u64,
     link: FcLinkStats,
     msp: MspWatch,
+    /// What was last sent, for standing still while the sim is paused.
+    last_state: Option<[f64; 18]>,
+    last_rc: Option<[u16; 16]>,
+    last_rotation: Quat,
 }
 
 impl BetaflightSitl {
@@ -147,27 +152,29 @@ impl BetaflightSitl {
             steps: 0,
             link: FcLinkStats::default(),
             msp: MspWatch::spawn(),
+            last_state: None,
+            last_rc: None,
+            last_rotation: Quat::IDENTITY,
         })
     }
 
-    fn send_rc(&self, input: &FcInput) {
+    fn send_rc(&mut self, channels: [u16; 16]) {
         let mut packet = [0u8; 8 + 16 * 2];
         packet[..8].copy_from_slice(&self.time.to_le_bytes());
-        for (chunk, ch) in packet[8..].chunks_exact_mut(2).zip(rc_channels(input)) {
+        for (chunk, ch) in packet[8..].chunks_exact_mut(2).zip(channels) {
             chunk.copy_from_slice(&ch.to_le_bytes());
         }
         let _ = self.rc_tx.send(&packet);
+        self.last_rc = Some(channels);
     }
 
-    fn send_state(&self, input: &FcInput) {
+    fn send_state(&mut self, state: [f64; 18]) {
         let mut packet = [0u8; 18 * 8];
-        for (chunk, f) in packet
-            .chunks_exact_mut(8)
-            .zip(state_packet(input, self.time))
-        {
+        for (chunk, f) in packet.chunks_exact_mut(8).zip(state) {
             chunk.copy_from_slice(&f.to_le_bytes());
         }
         let _ = self.state_tx.send(&packet);
+        self.last_state = Some(state);
     }
 
     /// Take the motor packets that have arrived, or failing any the one that
@@ -216,11 +223,32 @@ impl FlightController for BetaflightSitl {
             self.link.missed += 1;
         }
         if self.steps.is_multiple_of(RC_EVERY_N_STEPS) {
-            self.send_rc(input);
+            self.send_rc(rc_channels(input));
         }
-        self.send_state(input);
+        self.send_state(state_packet(input, self.time));
+        self.last_rotation = input.state.rotation;
 
         self.motors.into()
+    }
+
+    /// Paused: the firmware runs on its own clock, so it is kept fed with a
+    /// craft that stands still (no rates; gravity, along its attitude, for
+    /// the accelerometer) and centred sticks (arming, throttle and mode as
+    /// they were), so that nothing builds up in it meanwhile and the flight
+    /// goes on when the sim does.
+    fn hold(&mut self) {
+        let (Some(state), Some(rc)) = (self.last_state, self.last_rc) else { return };
+        self.time += 0.001;
+        self.steps += 1;
+        self.receive_motors();
+        if self.steps.is_multiple_of(RC_EVERY_N_STEPS) {
+            let mut centred = rc;
+            centred[0] = 1500;
+            centred[1] = 1500;
+            centred[3] = 1500;
+            self.send_rc(centred);
+        }
+        self.send_state(standing_still(state, self.time, self.last_rotation));
     }
 
     fn reset(&mut self) {
@@ -272,6 +300,23 @@ pub(crate) fn rc_channels(input: &FcInput) -> [u16; 16] {
         FlightMode::Horizon => 2000,
     };
     channels
+}
+
+/// A state packet of the same craft standing still at `time`: no rates, and
+/// for the accelerometer gravity alone, along its attitude (`rotation`,
+/// body to world, the sim's axes).
+pub(crate) fn standing_still(mut packet: [f64; 18], time: f64, rotation: Quat) -> [f64; 18] {
+    packet[0] = time;
+    packet[1..4].fill(0.0);
+    // Specific force at rest: the world's up, 1 g, in the body's axes; then
+    // as `state_packet` gives the accelerometer.
+    let a = rotation.inverse() * Vec3::new(0.0, 9.80665, 0.0);
+    packet[4] = -a.z as f64;
+    packet[5] = a.x as f64;
+    packet[6] = -a.y as f64;
+    // Not moving either.
+    packet[11..14].fill(0.0);
+    packet
 }
 
 /// The firmware's `fdm_packet`: 18 doubles of simulated sensor data.
@@ -581,6 +626,20 @@ mod tests {
         p.extend_from_slice(&disabled.to_le_bytes());
         p.extend_from_slice(&[0, 0, 0]);
         p
+    }
+
+    #[test]
+    fn standing_still_reads_as_level_gravity_when_level() {
+        let p = standing_still([1.0; 18], 2.0, Quat::IDENTITY);
+        assert_eq!(p[0], 2.0);
+        assert_eq!(&p[1..4], &[0.0, 0.0, 0.0]);
+        // Forward-right-down: level and still, the accelerometer reads -1 g
+        // on down (as `state_packet` gives a level hover).
+        assert!((p[6] + 9.80665).abs() < 1e-4 && p[4].abs() < 1e-6 && p[5].abs() < 1e-6, "{:?}", &p[4..7]);
+        // Rolled 90 degrees right: gravity along the body's right.
+        let rolled = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+        let p = standing_still([1.0; 18], 2.0, rolled);
+        assert!((p[5].abs() - 9.80665).abs() < 1e-3 && p[6].abs() < 1e-3, "{:?}", &p[4..7]);
     }
 
     #[test]

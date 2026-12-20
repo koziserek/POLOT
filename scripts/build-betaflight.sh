@@ -10,7 +10,8 @@
 # re-runs itself inside `nix shell`.
 set -euo pipefail
 
-REV=e1187fde5e6404eada0e0538666d2ab79f600f56
+# Betaflight 2026.12.2, the release the hardware-in-the-loop build is on too.
+REV=f2dcc029b93038e3bb7db1f6add578cea8463cbb
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # Where the sources and what is built from them go: third_party/ here, or
 # the folder POLOT_THIRD_PARTY names (the flake builds into the user's data
@@ -55,7 +56,7 @@ make TARGET=SITL -j"$JOBS" EXTRA_FLAGS="-fPIC -DSITL_INPROCESS" >"$OUT/build-inp
 # a shared library ourselves. Only the bfsim* API is exported; everything else
 # stays private so it can never clash with symbols in the host process.
 tr ' ' '\n' <obj/main/betaflight_SITL.elf.args | grep '\.o$' >"$OUT/objects.txt"
-printf '{ global: bfsimInit; bfsimStep; bfsimShutdown; local: *; };\n' >"$OUT/exports.map"
+printf '{ global: bfsimInit; bfsimStep; bfsimShutdown; bfsimSetEscs; bfsimSetBattery; bfsimConfigure; local: *; };\n' >"$OUT/exports.map"
 gcc -shared -fPIC -O2 -ffunction-sections -fdata-sections \
     -o "$OUT/libbetaflight_inprocess.so" @"$OUT/objects.txt" \
     -lm -lpthread -lrt \
