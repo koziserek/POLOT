@@ -18,7 +18,7 @@
       # The flight model and its bridge to Godot.
       library = pkgs.rustPlatform.buildRustPackage {
         pname = "polot-godot";
-        version = "0.8.0";
+        version = "0.9.0";
         src = lib.fileset.toSource {
           root = ./.;
           # With the files outside crates/ that the code takes in whole
@@ -45,7 +45,7 @@
       # written beside them later (the store is read-only).
       game = pkgs.stdenv.mkDerivation {
         pname = "polot";
-        version = "0.8.0";
+        version = "0.9.0";
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [ ./godot ./LICENSE ];
