@@ -5,10 +5,12 @@
 # taking its motor outputs, which it never sends to its motor pins. Such a
 # build is for the sim only: it cannot fly a real craft.
 #
-#   scripts/build-betaflight-hitl.sh BOARD     e.g. FLYWOOF405S_AIO
+#   scripts/build-betaflight-hitl.sh BOARD...   e.g. FLYWOOF405S_AIO
 #
 # BOARD is the board's name as Betaflight's `version` command gives it
-# (`board_name`). Writes third_party/build/betaflight_hitl_<BOARD>.hex;
+# (`board_name`); several are built one after another, and one that does
+# not build (too big for its flash, say) is reported and passed over.
+# Writes third_party/build/betaflight_hitl_<BOARD>.hex;
 # flash it with scripts/fc-image.sh flash (back the board up first:
 # scripts/fc-image.sh backup), then paste your settings back in (the
 # backup's diff_all.txt). STM32F4 boards are what it has been tried on.
@@ -20,7 +22,7 @@
 set -euo pipefail
 
 TAG=2026.12.2
-BOARD=${1:?"usage: $0 BOARD (the board_name Betaflight's version command gives)"}
+[ $# -gt 0 ] || { echo "usage: $0 BOARD... (the board_name Betaflight's version command gives)"; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
 SRC=$THIRD/betaflight-fc
@@ -51,9 +53,19 @@ ls tools/arm-gnu-toolchain-* >/dev/null 2>&1 || make arm_sdk_install >/dev/null
 # Make does not track compiler flags: from scratch, so that nothing built
 # without USE_HITL is linked in.
 find obj -mindepth 2 -maxdepth 2 -type d -path 'obj/main/*' -exec rm -rf {} + 2>/dev/null || true
-echo "== Building Betaflight $TAG for $BOARD with hardware in the loop"
-make -j"$JOBS" CONFIG="$BOARD" EXTRA_FLAGS=-DUSE_HITL >"$OUT/build-hitl.log" 2>&1 \
-    || { tail -30 "$OUT/build-hitl.log"; exit 1; }
-hex=$(ls -t obj/betaflight_"$TAG"_*_"$BOARD".hex | head -n 1)
-cp "$hex" "$OUT/betaflight_hitl_$BOARD.hex"
-echo "Built $OUT/betaflight_hitl_$BOARD.hex"
+failed=""
+for BOARD in "$@"; do
+    echo "== Building Betaflight $TAG for $BOARD with hardware in the loop"
+    if make -j"$JOBS" CONFIG="$BOARD" EXTRA_FLAGS=-DUSE_HITL >"$OUT/build-hitl-$BOARD.log" 2>&1; then
+        hex=$(ls -t obj/betaflight_"$TAG"_*_"$BOARD".hex | head -n 1)
+        cp "$hex" "$OUT/betaflight_hitl_$BOARD.hex"
+        echo "Built $OUT/betaflight_hitl_$BOARD.hex"
+    else
+        tail -5 "$OUT/build-hitl-$BOARD.log"
+        failed="$failed $BOARD"
+    fi
+done
+if [ -n "$failed" ]; then
+    echo "Not built:$failed"
+    exit 1
+fi

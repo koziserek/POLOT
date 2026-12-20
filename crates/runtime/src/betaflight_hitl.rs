@@ -472,13 +472,13 @@ fn identify(port: &Port) -> io::Result<Setup> {
                 if !reply.ok {
                     return Err(io::Error::new(
                         ErrorKind::Unsupported,
-                        "the flight controller runs Betaflight without hardware in the loop: flash it with a build of patches/betaflight-hitl.patch",
+                        "the flight controller runs Betaflight without hardware in the loop: flash it with betaflight_hitl_<your board>.hex from POLOT's release page (or one built from patches/betaflight-hitl.patch)",
                     ));
                 }
                 return parse_setup(reply.payload).ok_or_else(|| {
                     io::Error::new(
                         ErrorKind::Unsupported,
-                        "the flight controller's hardware-in-the-loop build is older than the sim's: build and flash it again (scripts/build-betaflight-hitl.sh)",
+                        "the flight controller's hardware-in-the-loop firmware is older than the sim's: flash it with this release's betaflight_hitl_<your board>.hex",
                     )
                 });
             }

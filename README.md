@@ -1435,22 +1435,41 @@ DMA or pin is set up for them and no DShot command or ESC passthrough
 reaches them, so it is for the sim only and cannot fly a real craft. Take
 the board off a craft all the same, or at least take the propellers off.
 
+**Ready-made firmware** comes with each release, for some fifty common
+STM32F405 flight controllers (SpeedyBee, Matek, Flywoo, BetaFPV, GEPRC,
+HGLRC, iFlight, Foxeer, T-Motor, SkyStars, HAKRC, JHEMCU, Aocoda, Axisflying):
+`betaflight_hitl_<BOARD>.hex` on the
+[release page](https://github.com/koziserek/POLOT/releases/latest), where the
+release notes list them. `<BOARD>` is your board's name as Betaflight gives
+it: in Configurator's CLI tab, `version` says `board_name ...` (as
+`FLYWOOF405S_AIO`). On Windows (or anywhere, without a source checkout):
+
+1. In Betaflight Configurator, CLI tab: `diff all`, and save what it
+   prints (your settings).
+2. Firmware Flasher tab: Load Firmware [Local], choose the `.hex`, tick
+   Full chip erase, Flash Firmware.
+3. CLI tab again: paste your settings back and `save` (some may need
+   changing, see below).
+4. Close Configurator (the sim needs the port), plug the board in, and
+   choose "Betaflight on your flight controller" in the sim. It finds the
+   board among the COM ports itself (or name it: `POLOT_HITL_PORT=COM5`).
+
+To go back to ordinary Betaflight, flash it again with Configurator as for
+any update. A board not in the list, or another Betaflight version, needs
+the firmware built from source, on Linux (or WSL); there the scripts also
+back the board up byte for byte and put it back exactly:
+
 ```sh
 scripts/fc-image.sh backup                        # the board's firmware and settings, byte for byte
-scripts/build-betaflight-hitl.sh FLYWOOF405S_AIO  # your board's board_name (Betaflight's `version`)
+scripts/build-betaflight-hitl.sh FLYWOOF405S_AIO  # your board's board_name (several may be named)
 scripts/fc-image.sh flash third_party/build/betaflight_hitl_FLYWOOF405S_AIO.hex
 ```
 
-On Windows, flash the `.hex` with Betaflight Configurator (Firmware
-Flasher, Load Firmware [Local], with Full chip erase), after saving your
-settings with `diff all` in its CLI tab; the sim finds the board among the
-COM ports itself (or name it: `POLOT_HITL_PORT=COM5`). The firmware is
-built on Linux (or WSL) with the script above. On Windows the sim's loop
-runs at time-critical priority under the multimedia scheduler, with the
-system timer at 1 ms.
+On Windows the sim's loop runs at time-critical priority under the
+multimedia scheduler, with the system timer at 1 ms.
 
-Flashing erases the settings: paste the backup's `diff_all.txt` back into
-Betaflight's command line, and set up arming on your radio's arm switch
+Flashing erases the settings: paste them (or the backup's `diff_all.txt`)
+back into Betaflight's command line, and set up arming on your radio's arm switch
 (`aux`, or the Modes tab in Configurator) and DShot with bidirectional
 telemetry, as for a real craft. `scripts/fc-image.sh restore
 fc-backups/<the backup>` puts back the board exactly as it was.
@@ -1467,7 +1486,12 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   and never bridges a hardware-in-the-loop build.
 - Without the sim the board is ordinary Betaflight, and Configurator works
   on it as usual; it will not arm (`NOGYRO`) until the sim talks to it.
-- STM32F4 boards are what it has been tried on. For the answer to come
+- STM32F405 boards are what it has been tried on (one, the Flywoo
+  F405S AIO; the others are built for, not tried). F411 boards should work
+  too if built (`scripts/build-betaflight-hitl.sh`) and if it fits their
+  smaller flash; F7 and H7 boards work, but their USB is not yet made to
+  answer at once, so the motors lag more. Gyro alignment and the like do
+  not matter: the board's own sensors are not used. For the answer to come
   back within the millisecond the patch makes the F4's USB send an answer
   at once (it waited for the next frame, and only every 16th frame at
   that), and the board look at its USB port 4000 times a second.
