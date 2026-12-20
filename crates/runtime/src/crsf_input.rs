@@ -62,10 +62,16 @@ pub fn spawn(hub: &Arc<InputHub>) {
                 } else {
                     Some(PathBuf::from(&choice))
                 };
-                // Not a board the sim flies (hardware in the loop).
-                if let Some(path) = found.filter(|p| !crate::betaflight_hitl::is_taken(p)) {
-                    if let Some(port) = Port::open(&path, Duration::from_millis(200)) {
-                        read(port, &path, &hub);
+                if let Some(path) = found {
+                    // Held while the port is open: hardware in the loop waits
+                    // for it before taking the board over.
+                    let lock = crate::serial::board_lock(&path);
+                    let _held = lock.lock().unwrap();
+                    // Not a board the sim flies (hardware in the loop).
+                    if !crate::betaflight_hitl::is_taken(&path) {
+                        if let Some(port) = Port::open(&path, Duration::from_millis(200)) {
+                            read(port, &path, &hub);
+                        }
                     }
                 }
                 crate::reader_nap(Duration::from_secs(1));

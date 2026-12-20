@@ -294,6 +294,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
         }
         let paused = shared.paused.load(Ordering::Relaxed);
         if paused {
+            sim.hold_fc();
             // Keep the beat, so the loop picks up on time when released.
             let mut snapshot = shared.snapshot.lock().unwrap();
             snapshot.paused = true;

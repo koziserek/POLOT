@@ -1378,7 +1378,7 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
 | Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
 | Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics. Deterministic. | none |
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP. | 1 ms |
-| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux so far. | about 1.4 ms (USB) |
+| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux and Windows. | 1 ms |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
 | PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors and the helicopter. | 1 ms, loop at 250 Hz |
@@ -1410,23 +1410,44 @@ Betaflight needs about six seconds after starting before it will arm.
 start screen. Betaflight runs on your own board, plugged in by USB, on its
 own processor and clock as in a real craft; your radio talks to the
 receiver on the board, so the sticks never pass through the computer. Each
-millisecond the sim sends the board what the craft's gyro and
-accelerometer read and how fast each motor turns; the board uses these in
-place of its own sensors and its ESCs' RPM telemetry (so the RPM filter
-works), and answers with its motor outputs, which the sim flies. About
-1.4 ms pass from the sensors to the motors, USB's frames being a
-millisecond each way.
+millisecond the sim sends the board the craft's true rates and forces, how
+fast each motor turns, its battery's voltage and current, and how its
+sensors shake and hiss. The board makes its own gyro and accelerometer
+readings from these at its own rates (8 kHz for the gyro), the motors'
+vibration in them at their true frequencies, so its RPM filter and
+notches meet what they would in a real craft; it reads the sim's motor
+speeds as its ESCs' RPM telemetry and the sim's battery on its meters (sag,
+warnings and cell count), and answers with its motor outputs, which the
+sim flies. The answer comes back in about 0.6 ms, so the motors always lag
+the sensors by one step, 1 ms (the flight readout's settings lines, O,
+say so).
+
+When the sim pauses, the board stays armed but sees a craft standing
+still, and keeps its PID's I-term at nothing, so the flight goes on when
+the sim does (it will not arm while paused). If the sim stops talking to
+it for a tenth of a second, it disarms. On starting, the sim checks how the board is set up: it wants
+DShot, as many motors as the craft has, and `yaw_motors_reversed` off, and
+says if bidirectional DShot is off (the RPM filter then has nothing).
 
 It needs Betaflight built for your board with `patches/betaflight-hitl.patch`
-(on Betaflight 2026.12.2). Such a build **never drives its motors**: it is
-for the sim only, and cannot fly a real craft. Take the board off a craft,
-or at least take the propellers off.
+(on Betaflight 2026.12.2). Such a build **has no motor outputs**: no timer,
+DMA or pin is set up for them and no DShot command or ESC passthrough
+reaches them, so it is for the sim only and cannot fly a real craft. Take
+the board off a craft all the same, or at least take the propellers off.
 
 ```sh
 scripts/fc-image.sh backup                        # the board's firmware and settings, byte for byte
 scripts/build-betaflight-hitl.sh FLYWOOF405S_AIO  # your board's board_name (Betaflight's `version`)
 scripts/fc-image.sh flash third_party/build/betaflight_hitl_FLYWOOF405S_AIO.hex
 ```
+
+On Windows, flash the `.hex` with Betaflight Configurator (Firmware
+Flasher, Load Firmware [Local], with Full chip erase), after saving your
+settings with `diff all` in its CLI tab; the sim finds the board among the
+COM ports itself (or name it: `POLOT_HITL_PORT=COM5`). The firmware is
+built on Linux (or WSL) with the script above. On Windows the sim's loop
+runs at time-critical priority under the multimedia scheduler, with the
+system timer at 1 ms.
 
 Flashing erases the settings: paste the backup's `diff_all.txt` back into
 Betaflight's command line, and set up arming on your radio's arm switch
@@ -1446,8 +1467,10 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   and never bridges a hardware-in-the-loop build.
 - Without the sim the board is ordinary Betaflight, and Configurator works
   on it as usual; it will not arm (`NOGYRO`) until the sim talks to it.
-- STM32F4 boards are what it has been tried on (the patch also makes the
-  F4's USB send every millisecond rather than every 16th).
+- STM32F4 boards are what it has been tried on. For the answer to come
+  back within the millisecond the patch makes the F4's USB send an answer
+  at once (it waited for the next frame, and only every 16th frame at
+  that), and the board look at its USB port 4000 times a second.
 
 ### Rotorflight (the helicopter)
 

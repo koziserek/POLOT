@@ -1346,6 +1346,10 @@ func _fc_arm_state(fc: Dictionary) -> String:
 		state = "LOWER THROTTLE TO ARM"
 	else:
 		state = "DISARMED"
+		if why != "":
+			# Why it will not arm, or what disarmed it (a pause disarms a
+			# flight controller in the loop).
+			state += ": " + why
 	if String(fc["mode"]) != "":
 		state += "  |  %s %s" % [who, fc["mode"]]
 	return state
@@ -1391,8 +1395,12 @@ func _update_hud() -> void:
 	if device.is_empty():
 		device = "keyboard"
 	var fc := drone.get_flight_controller()
+	var age := drone.get_fc_answer_age_ms()
+	if age.x > 0.0:
+		# Hardware in the loop: how far the motors lag the sensors.
+		fc += " (motors %.1f ms behind the sensors, at worst %.1f)" % [age.x, age.y]
 	# From one step in a hundred it can be felt.
-	if drone.get_fc_missed_fraction() >= 0.01:
+	elif drone.get_fc_missed_fraction() >= 0.01:
 		fc += " (%d%% steps unanswered)" % roundi(drone.get_fc_missed_fraction() * 100.0)
 	if not fc_error.is_empty():
 		fc += "  [%s]" % fc_error

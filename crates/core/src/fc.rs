@@ -4,13 +4,19 @@ use crate::control::{mix, Controls, FlightMode, RateController, Rates};
 use crate::dynamics::State;
 use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER};
 use crate::gps::GpsReading;
-use crate::sensors::Reading;
+use crate::sensors::{Reading, SensorNoise};
 
 /// Everything a flight controller gets to see on one step.
 pub struct FcInput<'a> {
     pub controls: &'a Controls,
     /// What the gyro and accelerometer report this step (noisy).
     pub imu: Reading,
+    /// How noisy and shaken they are (`imu` is the result), and the rotor
+    /// speed at which a rotor shakes them by the nominal amount
+    /// (`Disturbances::vibration_reference`), for a controller that makes
+    /// its own sensor readings at its own rate.
+    pub noise: SensorNoise,
+    pub vibration_reference: f32,
     /// True state of the airframe, for whatever the IMU doesn't cover
     /// (attitude, altitude, velocity).
     pub state: &'a State,
@@ -52,6 +58,12 @@ pub struct FcLinkStats {
     /// Steps for which the controller sent no fresh motor outputs, so the
     /// previous ones were reused.
     pub missed: u32,
+    /// For a controller that says so: how old the sensor readings its
+    /// answers were made from were when they were flown, summed over the
+    /// answers, and the oldest, us.
+    pub answer_age_total_us: u64,
+    pub answers: u32,
+    pub answer_age_max_us: u32,
 }
 
 /// What a flight controller says of itself: whether it has armed, which
@@ -120,6 +132,9 @@ pub trait FlightController: Send {
     fn takes_orders_from_elsewhere(&self) -> bool {
         true
     }
+    /// Called instead of `step` while the sim is paused, at its rate: a
+    /// controller with a life of its own can tell it so.
+    fn hold(&mut self) {}
     /// Its own idea of whether it is armed, its mode and its latest warning.
     /// One that does not say leaves the pilot's arm switch to stand for it.
     fn status(&self) -> FcStatus {
@@ -345,6 +360,8 @@ mod tests {
             fc.step(&FcInput {
                 controls: &controls,
                 imu: Reading::default(),
+                noise: crate::sensors::SensorNoise::default(),
+                vibration_reference: 3400.0,
                 state: &state,
                 on_ground: true,
                 airspeed: 0.0,

@@ -123,7 +123,38 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod imp {
+    use windows_sys::Win32::Media::timeBeginPeriod;
+    use windows_sys::Win32::System::Threading::{
+        AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    };
+
+    pub fn make_process_responsive(_pid: u32) -> bool {
+        false
+    }
+
+    /// The system timer at its finest (1 ms, for the whole process: the
+    /// sleeps of the loop end on time), the thread registered with the
+    /// multimedia class scheduler as a game's, and at time-critical
+    /// priority. No privilege needed.
+    pub fn make_responsive() -> super::Scheduling {
+        let task: Vec<u16> = "Games".encode_utf16().chain(Some(0)).collect();
+        let mut index = 0u32;
+        // SAFETY: plain Win32 calls with valid arguments; failures fall
+        // through to the default.
+        unsafe {
+            timeBeginPeriod(1);
+            AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index);
+            if SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0 {
+                return super::Scheduling::RealTime;
+            }
+        }
+        super::Scheduling::Default
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod imp {
     pub fn make_process_responsive(_pid: u32) -> bool {
         false

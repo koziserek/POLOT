@@ -2,28 +2,39 @@
 //! pilot's own board, plugged in by USB, in a hardware-in-the-loop build
 //! (`patches/betaflight-hitl.patch`, `fc/hitl.h` in the Betaflight tree).
 //!
-//! Each sim step sends the board what the craft's gyro and accelerometer
-//! read and how fast its motors turn (MSP2_POLOT_HITL); the board puts these
-//! in place of its own sensors and its motors' DShot telemetry and answers
-//! with its motor outputs, which it never sends to its motor pins. Its own
-//! gyro still paces its loop: the firmware runs on its own clock, on its
-//! own processor, as in a real craft. The sticks go from the radio to the
-//! receiver on the board and never through the sim; so does the arm switch.
+//! Each sim step sends the board the craft's true body rates and forces,
+//! how fast its motors turn, its battery, and how its sensors shake and
+//! hiss (MSP2_POLOT_HITL); the board makes its gyro and accelerometer
+//! readings from these at its own sample rates (the motors' vibration
+//! through it, so that its RPM filter and notches see what they would on a
+//! craft), puts them and the motor speeds and battery in place of its own,
+//! and answers with its motor outputs (it has no real ones). Its own gyro
+//! still paces its loop: the firmware runs on its own clock, on its own
+//! processor, as in a real craft. The sticks go from the radio to the
+//! receiver on the board and never through the sim; so does the arm
+//! switch.
 //!
-//! An answer comes back about 1.4 ms after its request (USB full speed
-//! moves data once a millisecond each way); a step flies on the newest
-//! answer that has arrived. Every answer also says whether the board has
-//! armed, its flight mode and its receiver's channels: the sticks go to the
-//! sim's input as the radio's, to be shown, and whether the board is armed
-//! as the arm switch. (A board built before the mode and channels came with
-//! the answer is asked for them over MSP, MSP_STATUS_EX ten times a second
-//! and MSP_RC a hundred: requests between the frames, which delayed the
-//! answers.)
+//! The board answers each frame in about 0.9 ms (USB full speed moves data
+//! in millisecond frames). A step flies on the answer to the step before's
+//! frame, waiting for it if it has not come, up to half a step
+//! (`WAIT_FOR_ANSWER`): the motors then always lag the sensors by one step,
+//! as with the Betaflight SITL, rather than by one or two by turns. Every
+//! answer also
+//! says whether the board has armed, why not, its flight mode and its
+//! receiver's channels: the sticks go to the sim's input as the radio's, to
+//! be shown, and whether the board is armed as the arm switch. The board
+//! echoes each frame's time, so the link statistics say how old the sensor
+//! readings were whose motor outputs were flown.
+//!
+//! While the sim is paused it keeps sending, saying it holds: the board
+//! stays armed but sees a craft standing still and keeps its PID's I-term
+//! at nothing, so that the flight goes on when the sim does; it cannot be
+//! armed meanwhile. It disarms when the sim falls silent for 100 ms.
 //!
 //! The board is the first Betaflight board under `/dev/serial/by-id`, or
-//! the port `POLOT_HITL_PORT` names. While the sim flies it, the radio
-//! receiver bridge (`crsf_input`) leaves it alone, and it never bridges a
-//! board it has found to be a hardware-in-the-loop build.
+//! the port `POLOT_HITL_PORT` names, opened for this alone. While the sim
+//! flies it, the radio receiver bridge (`crsf_input`) leaves it alone, and
+//! it never bridges a board it has found to be a hardware-in-the-loop build.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -31,20 +42,23 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{FcInput, FcLinkStats, FcStatus, FlightController, Outputs, PerRotor, MAX_ROTORS};
+use polot_core::{
+    FcInput, FcLinkStats, FcStatus, FlightController, Outputs, PerRotor, SensorNoise, ACCEL_SHAKE_COS,
+    ACCEL_SHAKE_SIN, GYRO_SHAKE_COS, GYRO_SHAKE_SIN, MAX_ROTORS,
+};
 
-use crate::betaflight::{arming_disabled_message, parse_status_ex};
+use crate::betaflight::arming_disabled_message;
 use crate::input::InputHub;
-use crate::serial::{betaflight_boards, Port};
+use crate::serial::{betaflight_boards, board_lock, Port};
 
 /// MSP2_POLOT_HITL and the version of its frames.
 const CMD_HITL: u16 = 0x30F0;
 const VERSION: u8 = 1;
-const MSP_STATUS_EX: u8 = 150;
-const MSP_RC: u8 = 105;
-/// Steps between asks for the flight mode, and for the sticks.
-const STATUS_EVERY: u64 = 100;
-const STICKS_EVERY: u64 = 10;
+/// The request's flags: the sim holds (paused).
+const HOLD: u8 = 1;
+/// The answer's flags.
+const ARMED: u8 = 1;
+const REFUSED: u8 = 4;
 /// The sim's input device while the sticks come from the board.
 pub const DEVICE: &str = "Radio, through the flight controller (hardware in the loop)";
 /// With no answer for this long the board is taken to have gone quiet, and
@@ -54,13 +68,31 @@ const QUIET: Duration = Duration::from_millis(100);
 const DSHOT_MIN: f32 = 48.0;
 const DSHOT_MAX: f32 = 2047.0;
 const STANDARD_GRAVITY: f32 = 9.80665;
+/// A rate of change of the body rates beyond this (rad/s/s; some 57,000
+/// deg/s/s) is a knock, a reset or a landing, not flight: the board is told
+/// none, rather than carry a jump on for a millisecond.
+const MAX_RATE_CHANGE: f32 = 1000.0;
+/// How long a step waits for the answer to the step before's frame when it
+/// has not come. Half a step: the rest is left for the step's own work.
+const WAIT_FOR_ANSWER: Duration = Duration::from_micros(500);
+/// Bytes waiting to go out beyond which the board is taken to be stuck and
+/// they are dropped (its MSP finds its feet again at the next frame).
+const MAX_PENDING: usize = 1024;
 
 /// Boards the sim is flying now, and boards found to be hardware-in-the-loop
 /// builds: the receiver bridge leaves both alone.
 static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static KNOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// The serial ports a flight controller may be on (on Linux, those of
+/// Betaflight boards; on Windows, those of STM32 virtual COM ports first,
+/// then any).
+pub fn board_ports() -> Vec<String> {
+    betaflight_boards().iter().map(|p| p.display().to_string()).collect()
+}
+
 /// Whether the receiver bridge should leave this board alone.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn is_taken(path: &Path) -> bool {
     let has = |list: &Mutex<Vec<PathBuf>>| list.lock().unwrap().iter().any(|p| p == path);
     has(&TAKEN) || has(&KNOWN)
@@ -74,72 +106,146 @@ pub(crate) fn mark_known(path: &Path) {
     }
 }
 
+/// How the board is set up, as it says when asked (`fc/hitl.h`, version 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Setup {
+    pub dshot: bool,
+    pub motors: u8,
+    pub dshot_telemetry: bool,
+    pub gyro_hz: u16,
+    pub pid_hz: u16,
+    pub poles: u8,
+    pub reversed: bool,
+}
+
+pub(crate) fn parse_setup(p: &[u8]) -> Option<Setup> {
+    if *p.first()? != VERSION || p.len() < 10 {
+        return None;
+    }
+    Some(Setup {
+        dshot: p[1] != 0,
+        motors: p[2],
+        dshot_telemetry: p[3] != 0,
+        gyro_hz: u16::from_le_bytes([p[4], p[5]]),
+        pid_hz: u16::from_le_bytes([p[6], p[7]]),
+        poles: p[8],
+        reversed: p[9] != 0,
+    })
+}
+
+/// Whether the board can fly this craft: an error to show if not, and a
+/// warning to keep showing if it can but something is missing.
+pub(crate) fn check_setup(setup: &Setup, rotors: usize) -> Result<Option<String>, String> {
+    if !setup.dshot {
+        return Err("set the flight controller's motor protocol to DShot (DSHOT300 or DSHOT600): the sim reads its outputs as DShot".into());
+    }
+    if setup.motors as usize != rotors {
+        return Err(format!(
+            "the flight controller mixes for {} motors and this craft has {rotors}: pick a quad, or set its mixer to match",
+            setup.motors
+        ));
+    }
+    if setup.reversed {
+        return Err("the flight controller has yaw_motors_reversed on, and the sim's propellers turn the usual way: set it OFF".into());
+    }
+    if !setup.dshot_telemetry {
+        return Ok(Some("bidirectional DShot is off: the RPM filter has no motor speeds (set dshot_bidir = ON)".into()));
+    }
+    Ok(None)
+}
+
 pub struct BetaflightHitl {
     port: Port,
     path: PathBuf,
     incoming: Vec<u8>,
+    /// Bytes the port has not taken yet: a frame is never left half-sent.
+    outgoing: Vec<u8>,
+    rotors: usize,
     /// Last motor signals received, 0..1.
     motors: PerRotor,
-    /// Our clock for the frames (the board echoes it), us.
-    time_us: f64,
-    steps: u64,
-    /// The body rates of the step before, for their rate of change.
-    last_rates: Vec3,
+    /// Our clock for the frames (the board echoes it, and keeps its own
+    /// offset from it), us.
+    time_us: u64,
+    /// The body rates of the step before, for their rate of change; none
+    /// after a reset.
+    last_rates: Option<Vec3>,
+    last_request: Vec<u8>,
+    /// The time of the frame whose answer has not come yet.
+    awaiting: Option<u32>,
     last_answer: Instant,
     armed: bool,
     disabled: u32,
     mode: String,
-    /// Whether the answers carry the flight mode and the channels.
-    full_answers: bool,
+    refused: bool,
+    /// When the sim last held (paused).
+    held_at: Option<Instant>,
     gone: bool,
+    warning: Option<String>,
     link: FcLinkStats,
     /// Where the sticks the board reports go.
     hub: Option<Arc<InputHub>>,
 }
 
 impl BetaflightHitl {
-    /// The board on `port`, or found; the sticks it reports go to `hub`.
-    pub fn launch(port: Option<PathBuf>, hub: Option<Arc<InputHub>>) -> io::Result<Self> {
-        let path = port
-            .or_else(|| std::env::var_os("POLOT_HITL_PORT").map(PathBuf::from))
-            .or_else(|| betaflight_boards().into_iter().next())
-            .ok_or_else(|| {
-                io::Error::new(ErrorKind::NotFound, "no Betaflight flight controller is plugged in")
-            })?;
-        // Before opening it: the receiver bridge lets go of it, and keeps off.
-        TAKEN.lock().unwrap().push(path.clone());
-        let fc = Self::open(&path).map(|mut fc| {
-            fc.hub = hub;
-            fc
-        });
-        if fc.is_err() {
-            TAKEN.lock().unwrap().retain(|p| p != &path);
+    /// The board on `port`, or found, to fly a craft of `rotors` motors;
+    /// the sticks it reports go to `hub`.
+    pub fn launch(port: Option<PathBuf>, hub: Option<Arc<InputHub>>, rotors: usize) -> io::Result<Self> {
+        let named = port.or_else(|| std::env::var_os("POLOT_HITL_PORT").map(PathBuf::from));
+        // Named, or the first that answers as a hardware-in-the-loop build
+        // (on Windows the list may hold serial ports of other things).
+        let candidates = named.map_or_else(betaflight_boards, |p| vec![p]);
+        let mut last = io::Error::new(ErrorKind::NotFound, "no Betaflight flight controller is plugged in");
+        for path in candidates {
+            // The receiver bridge keeps off it from now, and lets go of it
+            // if it has it: then the lock is free.
+            TAKEN.lock().unwrap().push(path.clone());
+            match Self::open(&path, rotors) {
+                Ok(mut fc) => {
+                    fc.hub = hub;
+                    return Ok(fc);
+                }
+                Err(e) => {
+                    TAKEN.lock().unwrap().retain(|p| p != &path);
+                    // A board's own complaint outranks a port that is not one.
+                    if e.kind() != ErrorKind::TimedOut || last.kind() == ErrorKind::NotFound {
+                        last = e;
+                    }
+                }
+            }
         }
-        fc
+        Err(last)
     }
 
-    fn open(path: &Path) -> io::Result<Self> {
-        // Time for the receiver bridge to see the board is taken and close it.
-        std::thread::sleep(Duration::from_millis(300));
-        let port = Port::open(path, Duration::ZERO).ok_or_else(|| {
-            io::Error::new(ErrorKind::PermissionDenied, format!("cannot open {}", path.display()))
-        })?;
-        identify(&port)?;
+    fn open(path: &Path, rotors: usize) -> io::Result<Self> {
+        let port = {
+            let lock = board_lock(path);
+            let _held = lock.lock().unwrap();
+            Port::open_exclusive(path).ok_or_else(|| {
+                io::Error::new(ErrorKind::PermissionDenied, format!("cannot open {} (in use?)", path.display()))
+            })?
+        };
+        let setup = identify(&port)?;
         mark_known(path);
+        let warning = check_setup(&setup, rotors).map_err(|why| io::Error::new(ErrorKind::Unsupported, why))?;
         Ok(Self {
             port,
             path: path.to_owned(),
             incoming: Vec::new(),
+            outgoing: Vec::new(),
+            rotors,
             motors: [0.0; MAX_ROTORS],
-            time_us: 0.0,
-            steps: 0,
-            last_rates: Vec3::ZERO,
+            time_us: 0,
+            last_rates: None,
+            last_request: Vec::new(),
+            awaiting: None,
             last_answer: Instant::now(),
             armed: false,
             disabled: 0,
             mode: String::new(),
-            full_answers: false,
+            refused: false,
+            held_at: None,
             gone: false,
+            warning,
             link: FcLinkStats::default(),
             hub: None,
         })
@@ -162,35 +268,32 @@ impl BetaflightHitl {
         let mut at = 0;
         while let Some((reply, end)) = next_reply(&self.incoming[at..]) {
             at += end;
-            match reply {
-                Reply { v2: true, ok: true, cmd: CMD_HITL, payload } => {
-                    if let Some(answer) = parse_answer(payload) {
-                        for (m, &v) in self.motors.iter_mut().zip(&answer.motors) {
-                            *m = motor_signal(v);
-                        }
-                        self.armed = answer.armed;
-                        self.disabled = answer.disabled;
-                        fresh = true;
-                        if let Some(mode) = answer.mode {
-                            self.full_answers = true;
-                            self.mode = mode.into();
-                        }
-                        if let Some(sticks) = answer.sticks {
-                            self.take_sticks(sticks);
-                        }
+            if let Reply { v2: true, ok: true, cmd: CMD_HITL, payload } = reply {
+                if let Some(answer) = parse_answer(payload) {
+                    for (m, &v) in self.motors.iter_mut().zip(&answer.motors) {
+                        *m = motor_signal(v);
                     }
-                }
-                Reply { v2: false, ok: true, cmd, payload } if cmd == MSP_STATUS_EX as u16 => {
-                    if let Some(s) = parse_status_ex(payload) {
-                        self.mode = s.mode;
+                    self.armed = answer.armed;
+                    self.disabled = answer.disabled;
+                    self.refused = answer.refused;
+                    if let Some(mode) = answer.mode {
+                        self.mode = mode.into();
                     }
-                }
-                Reply { v2: false, ok: true, cmd, payload } if cmd == MSP_RC as u16 => {
-                    if let Some(s) = sticks(payload) {
-                        self.take_sticks(s);
+                    if let Some(sticks) = answer.sticks {
+                        self.take_sticks(sticks);
                     }
+                    if self.awaiting == Some(answer.time_us) {
+                        self.awaiting = None;
+                    }
+                    // How old the readings these outputs were made from are.
+                    let age = (self.time_us as u32).wrapping_sub(answer.time_us);
+                    if age < 1_000_000 {
+                        self.link.answers += 1;
+                        self.link.answer_age_total_us += age as u64;
+                        self.link.answer_age_max_us = self.link.answer_age_max_us.max(age);
+                    }
+                    fresh = true;
                 }
-                _ => {}
             }
         }
         self.incoming.drain(..at);
@@ -200,9 +303,22 @@ impl BetaflightHitl {
         }
         fresh
     }
-}
 
-impl BetaflightHitl {
+    /// Send a frame whole, after whatever of the last ones the port has not
+    /// taken yet; never waiting.
+    fn send(&mut self, frame: &[u8]) {
+        if self.outgoing.len() > MAX_PENDING {
+            self.outgoing.clear();
+        }
+        self.outgoing.extend_from_slice(frame);
+        match self.port.write_some(&self.outgoing) {
+            Some(n) => {
+                self.outgoing.drain(..n);
+            }
+            None => self.gone = true,
+        }
+    }
+
     /// The board's sticks (throttle, roll, pitch, yaw) as the sim's input.
     fn take_sticks(&self, [throttle, roll, pitch, yaw]: [f32; 4]) {
         let Some(hub) = &self.hub else { return };
@@ -216,10 +332,19 @@ impl BetaflightHitl {
 
 impl FlightController for BetaflightHitl {
     fn step(&mut self, input: &FcInput) -> Outputs {
-        self.steps += 1;
-        self.time_us += input.dt as f64 * 1e6;
+        self.time_us += (input.dt as f64 * 1e6).round() as u64;
         self.link.steps += 1;
-        if self.receive() {
+        let mut fresh = self.receive();
+        // The answer to the step before's frame, if it is on its way.
+        let until = Instant::now() + WAIT_FOR_ANSWER;
+        while self.awaiting.is_some() && !self.gone {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || !self.port.wait_readable(left) {
+                break;
+            }
+            fresh |= self.receive();
+        }
+        if fresh {
             self.last_answer = Instant::now();
         } else {
             self.link.missed += 1;
@@ -228,30 +353,60 @@ impl FlightController for BetaflightHitl {
             self.motors = [0.0; MAX_ROTORS];
         }
 
+        // The true rates and forces: the board shakes them itself.
         let rates = input.state.angular_velocity;
-        let change = if input.dt > 0.0 { (rates - self.last_rates) / input.dt } else { Vec3::ZERO };
-        self.last_rates = rates;
-        let rpm: Vec<f32> = input.state.rotor_speed[..4]
+        let change = match self.last_rates {
+            Some(last) if input.dt > 0.0 => {
+                let change = (rates - last) / input.dt;
+                if change.length() > MAX_RATE_CHANGE {
+                    Vec3::ZERO
+                } else {
+                    change
+                }
+            }
+            _ => Vec3::ZERO,
+        };
+        self.last_rates = Some(rates);
+        let rpm: Vec<f32> = input.state.rotor_speed[..self.rotors.min(MAX_ROTORS)]
             .iter()
             .map(|w| w * 60.0 / std::f32::consts::TAU)
             .collect();
-        let request = request(self.time_us as u32, input.imu.gyro, change, input.imu.accel, &rpm);
-        let mut ok = self.port.write(&msp2_frame(CMD_HITL, &request));
-        if self.full_answers {
-            // Everything comes with the answers.
-        } else if self.steps.is_multiple_of(STATUS_EVERY) {
-            ok &= self.port.write(&crate::rotorflight::msp_request(MSP_STATUS_EX, &[]));
-        } else if self.hub.is_some() && self.steps.is_multiple_of(STICKS_EVERY) {
-            ok &= self.port.write(&crate::rotorflight::msp_request(MSP_RC, &[]));
-        }
-        self.gone |= !ok;
+        let request = request(&Request {
+            time_us: self.time_us as u32,
+            hold: false,
+            gyro: rates,
+            change,
+            accel: input.state.accel_body,
+            rpm: &rpm,
+            battery: Some((input.state.battery_voltage, input.state.battery_current)),
+            shaking: Some((input.noise, input.vibration_reference, input.dt)),
+        });
+        self.send(&msp2_frame(CMD_HITL, &request));
+        self.last_request = request;
+        self.awaiting = Some(self.time_us as u32);
 
         self.motors.into()
     }
 
+    /// Paused: the same frame again, saying so; the board holds.
+    fn hold(&mut self) {
+        if self.last_request.len() < 2 {
+            return;
+        }
+        self.held_at = Some(Instant::now());
+        let mut held = self.last_request.clone();
+        held[1] |= HOLD;
+        self.send(&msp2_frame(CMD_HITL, &held));
+        if self.receive() {
+            self.last_answer = Instant::now();
+        }
+    }
+
     fn reset(&mut self) {
         // The board's state survives a respawn, as it would if you carried
-        // the craft back to the start. It is disarmed from the radio.
+        // the craft back to the start (it is disarmed from the radio); the
+        // jump in the rates is not passed on as a rate of change.
+        self.last_rates = None;
     }
 
     /// Flown from the radio, through the board: the sim never sees the
@@ -273,10 +428,19 @@ impl FlightController for BetaflightHitl {
             "the flight controller is gone (unplugged?)".to_owned()
         } else if self.last_answer.elapsed() > QUIET {
             "the flight controller does not answer".to_owned()
+        } else if self.refused {
+            "the flight controller refuses the sim's frames (another version?)".to_owned()
         } else if self.armed {
             String::new()
+        } else if self.held_at.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+            "paused: the flight controller will not arm until the sim goes on".to_owned()
         } else {
-            arming_disabled_message(self.disabled)
+            let why = arming_disabled_message(self.disabled);
+            match &self.warning {
+                Some(w) if why.is_empty() => w.clone(),
+                Some(w) => format!("{why}; {w}"),
+                None => why,
+            }
         };
         FcStatus { armed: Some(self.armed && !self.gone), mode: self.mode.clone(), message, waypoint: None }
     }
@@ -294,9 +458,9 @@ impl Drop for BetaflightHitl {
     }
 }
 
-/// Whether the board answers as a hardware-in-the-loop build. A request of
-/// version 0 is answered with the version alone and changes nothing.
-fn identify(port: &Port) -> io::Result<()> {
+/// Whether the board answers as a hardware-in-the-loop build of this
+/// version, and how it is set up. A request of version 0 changes nothing.
+fn identify(port: &Port) -> io::Result<Setup> {
     let mut heard = Vec::new();
     for _ in 0..3 {
         port.write(&probe());
@@ -311,16 +475,12 @@ fn identify(port: &Port) -> io::Result<()> {
                         "the flight controller runs Betaflight without hardware in the loop: flash it with a build of patches/betaflight-hitl.patch",
                     ));
                 }
-                if reply.payload.first() == Some(&VERSION) {
-                    return Ok(());
-                }
-                return Err(io::Error::new(
-                    ErrorKind::Unsupported,
-                    format!(
-                        "the flight controller's hardware in the loop is version {:?}, the sim's {VERSION}: flash it with this version's build",
-                        reply.payload.first()
-                    ),
-                ));
+                return parse_setup(reply.payload).ok_or_else(|| {
+                    io::Error::new(
+                        ErrorKind::Unsupported,
+                        "the flight controller's hardware-in-the-loop build is older than the sim's: build and flash it again (scripts/build-betaflight-hitl.sh)",
+                    )
+                });
             }
         }
         heard.extend_from_slice(&got);
@@ -337,13 +497,14 @@ fn identify(port: &Port) -> io::Result<()> {
     ))
 }
 
-/// A request that a hardware-in-the-loop build answers with its version
-/// alone, changing nothing; any other Betaflight with an error.
+/// A request that a hardware-in-the-loop build answers with its version and
+/// setup, changing nothing; any other Betaflight with an error.
 pub(crate) fn probe() -> Vec<u8> {
     msp2_frame(CMD_HITL, &[0])
 }
 
 /// Whether `data` holds a hardware-in-the-loop build's answer to [`probe`].
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn answers_as_hitl(data: &[u8]) -> bool {
     let mut at = 0;
     while let Some((reply, end)) = next_reply(&data[at..]) {
@@ -355,26 +516,65 @@ pub(crate) fn answers_as_hitl(data: &[u8]) -> bool {
     false
 }
 
-/// The request's payload (see `fc/hitl.h`): the gyro and its rate of change
-/// in Betaflight's body axes (X forward, Y left, Z up; roll right, pitch
-/// nose down and yaw nose left positive), deg/s and deg/s/s, the
-/// accelerometer along them in g (+1 on Z level), each motor's rpm.
-pub(crate) fn request(time_us: u32, gyro: Vec3, change: Vec3, accel: Vec3, rpm: &[f32]) -> Vec<u8> {
-    let mut p = Vec::with_capacity(48 + 4 * rpm.len());
+/// What a frame to the board carries, in the sim's terms.
+pub(crate) struct Request<'a> {
+    pub time_us: u32,
+    pub hold: bool,
+    /// True body rates, rad/s, their rate of change, rad/s/s, and specific
+    /// force, m/s², in the sim's body axes.
+    pub gyro: Vec3,
+    pub change: Vec3,
+    pub accel: Vec3,
+    pub rpm: &'a [f32],
+    /// Battery voltage, V, and current, A.
+    pub battery: Option<(f32, f32)>,
+    /// How the sensors shake and hiss, the rotor speed (rad/s) at which a
+    /// rotor shakes them by the nominal amount, and the step at which the
+    /// noise is given per sample, s.
+    pub shaking: Option<(SensorNoise, f32, f32)>,
+}
+
+/// The request's payload (see `fc/hitl.h`), in Betaflight's body axes (X
+/// forward, Y left, Z up; roll right, pitch nose down and yaw nose left
+/// positive), deg/s and g.
+pub(crate) fn request(r: &Request) -> Vec<u8> {
+    let mut p = Vec::with_capacity(160);
+    let put = |p: &mut Vec<u8>, v: f32| p.extend_from_slice(&v.to_le_bytes());
     p.push(VERSION);
-    p.push(0);
-    p.extend_from_slice(&time_us.to_le_bytes());
-    for v in [rates_to_betaflight(gyro), rates_to_betaflight(change)] {
+    p.push(if r.hold { HOLD } else { 0 });
+    p.extend_from_slice(&r.time_us.to_le_bytes());
+    for v in [rates_to_betaflight(r.gyro), rates_to_betaflight(r.change)] {
         for c in v.to_array() {
-            p.extend_from_slice(&c.to_degrees().to_le_bytes());
+            put(&mut p, c.to_degrees());
         }
     }
-    for c in axes_to_betaflight(accel).to_array() {
-        p.extend_from_slice(&(c / STANDARD_GRAVITY).to_le_bytes());
+    for c in axes_to_betaflight(r.accel).to_array() {
+        put(&mut p, c / STANDARD_GRAVITY);
     }
-    p.push(rpm.len() as u8);
-    for r in rpm {
-        p.extend_from_slice(&r.to_le_bytes());
+    p.push(r.rpm.len() as u8);
+    for &rpm in r.rpm {
+        put(&mut p, rpm);
+    }
+    let (voltage, current) = r.battery.unwrap_or((0.0, 0.0));
+    put(&mut p, voltage);
+    put(&mut p, current);
+    if let Some((noise, reference, dt)) = r.shaking {
+        put(&mut p, reference * 60.0 / std::f32::consts::TAU);
+        // Coefficients of the cosine and sine sums, per Betaflight axis.
+        let coefficients = |cos: Vec3, sin: Vec3, scale: f32, p: &mut Vec<u8>| {
+            let (cos, sin) = (axes_to_betaflight(cos) * scale, axes_to_betaflight(sin) * scale);
+            for axis in 0..3 {
+                p.extend_from_slice(&cos[axis].to_le_bytes());
+                p.extend_from_slice(&sin[axis].to_le_bytes());
+            }
+        };
+        coefficients(GYRO_SHAKE_COS, GYRO_SHAKE_SIN, noise.gyro_vibration.to_degrees(), &mut p);
+        coefficients(ACCEL_SHAKE_COS, ACCEL_SHAKE_SIN, noise.accel_vibration / STANDARD_GRAVITY, &mut p);
+        // Per sample at the sim's rate, as a density: the same hiss per
+        // hertz at the board's rates.
+        let per_root_hz = (2.0 * dt).sqrt();
+        put(&mut p, noise.gyro_noise.to_degrees() * per_root_hz);
+        put(&mut p, noise.accel_noise / STANDARD_GRAVITY * per_root_hz);
     }
     p
 }
@@ -395,12 +595,16 @@ fn rates_to_betaflight(w: Vec3) -> Vec3 {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Answer {
     pub armed: bool,
+    /// It refused the request it answers (short, or not finite).
+    pub refused: bool,
+    /// The time of the request it answers, us.
+    pub time_us: u32,
     pub disabled: u32,
     /// The mixer's outputs as the motor protocol takes them.
     pub motors: Vec<f32>,
-    /// Its flight mode, from a build that sends it.
+    /// Its flight mode.
     pub mode: Option<&'static str>,
-    /// Its receiver's sticks (throttle, roll, pitch, yaw), likewise.
+    /// Its receiver's sticks (throttle, roll, pitch, yaw).
     pub sticks: Option<[f32; 4]>,
 }
 
@@ -409,12 +613,12 @@ pub(crate) fn parse_answer(p: &[u8]) -> Option<Answer> {
         return None;
     }
     let flags = *p.get(1)?;
+    let time_us = u32::from_le_bytes(p.get(2..6)?.try_into().ok()?);
     let disabled = u32::from_le_bytes(p.get(10..14)?.try_into().ok()?);
     let count = *p.get(14)? as usize;
     let motors = (0..count)
         .map(|i| p.get(15 + 4 * i..19 + 4 * i).map(|b| f32::from_le_bytes(b.try_into().unwrap())))
         .collect::<Option<Vec<f32>>>()?;
-    // Then, from builds that send them, the flight mode and the channels.
     let after = 15 + 4 * count;
     let mode = p.get(after).map(|&m| match m {
         m if m & 1 != 0 => "ANGLE",
@@ -422,7 +626,15 @@ pub(crate) fn parse_answer(p: &[u8]) -> Option<Answer> {
         _ => "ACRO",
     });
     let sticks = p.get(after + 1).and_then(|&c| sticks(p.get(after + 2..after + 2 + 2 * c as usize)?));
-    Some(Answer { armed: flags & 1 != 0, disabled, motors, mode, sticks })
+    Some(Answer {
+        armed: flags & ARMED != 0,
+        refused: flags & REFUSED != 0,
+        time_us,
+        disabled,
+        motors,
+        mode,
+        sticks,
+    })
 }
 
 /// An MSP_RC reply's sticks as the sim takes them: throttle 0..1, roll,
@@ -546,16 +758,59 @@ mod tests {
         assert!(rates_to_betaflight(Vec3::new(0.0, 1.0, 0.0)).z > 0.0);
     }
 
+    fn level(hold: bool, shaking: Option<(SensorNoise, f32, f32)>) -> Vec<u8> {
+        request(&Request {
+            time_us: 1234,
+            hold,
+            gyro: Vec3::new(0.0, 0.0, -1.0),
+            change: Vec3::ZERO,
+            accel: Vec3::new(0.0, STANDARD_GRAVITY, 0.0),
+            rpm: &[100.0; 4],
+            battery: Some((16.8, 2.5)),
+            shaking,
+        })
+    }
+
     #[test]
     fn a_request_is_laid_out_as_the_board_reads_it() {
-        let p = request(1234, Vec3::new(0.0, 0.0, -1.0), Vec3::ZERO, Vec3::new(0.0, STANDARD_GRAVITY, 0.0), &[100.0; 4]);
-        assert_eq!(p.len(), 2 + 4 + 9 * 4 + 1 + 4 * 4);
+        let p = level(false, None);
+        assert_eq!(p.len(), 2 + 4 + 9 * 4 + 1 + 4 * 4 + 2 * 4);
         assert_eq!(&p[..2], &[VERSION, 0]);
         assert_eq!(u32::from_le_bytes(p[2..6].try_into().unwrap()), 1234);
         let f = |i: usize| f32::from_le_bytes(p[6 + 4 * i..10 + 4 * i].try_into().unwrap());
         assert!((f(0) - 57.29578).abs() < 1e-3, "roll right in deg/s");
         assert_eq!(f(8), 1.0, "1 g up");
         assert_eq!(p[42], 4);
+        // After the motor count (byte 42) and the four rpm.
+        let at = |byte: usize| f32::from_le_bytes(p[byte..byte + 4].try_into().unwrap());
+        assert_eq!((at(59), at(63)), (16.8, 2.5), "battery");
+        assert_eq!(level(true, None)[1], HOLD);
+    }
+
+    #[test]
+    fn the_shaking_goes_over_in_betaflights_axes() {
+        let noise = SensorNoise::default();
+        let p = level(false, Some((noise, 3400.0, 0.001)));
+        assert_eq!(p.len(), 2 + 4 + 9 * 4 + 1 + 4 * 4 + 2 * 4 + 15 * 4);
+        // After the battery.
+        let f = |i: usize| f32::from_le_bytes(p[67 + 4 * i..71 + 4 * i].try_into().unwrap());
+        assert!((f(0) - 3400.0 * 60.0 / std::f32::consts::TAU).abs() < 0.1, "reference in rpm");
+        // The sim's gyro shakes along +Z (backwards) with the cosine sum:
+        // Betaflight's X (forward) gets minus that.
+        let gyro = |i: usize| f(1 + i);
+        assert!((gyro(0) + noise.gyro_vibration.to_degrees()).abs() < 1e-4);
+        // White noise: 0.3 deg/s a sample at 1 kHz is 0.3 * sqrt(2 ms) per
+        // root hertz.
+        assert!((f(13) - 0.3 * 0.002f32.sqrt()).abs() < 1e-6);
+        // The same shaking as the sim's own sensors, for the same rotors.
+        let mut d = polot_core::sensors::Disturbances::default();
+        let mut state = polot_core::State::default();
+        state.rotor_speed = [3400.0; MAX_ROTORS];
+        let quiet = SensorNoise { gyro_noise: 0.0, accel_noise: 0.0, ..noise };
+        let r = d.sample(&state, &quiet, 0.0);
+        let strength = MAX_ROTORS as f32; // every rotor at angle 0: cosines 1
+        let expected = axes_to_betaflight(r.gyro).x.to_degrees();
+        assert!((expected - gyro(0) * strength).abs() < 1e-3, "{expected} vs {}", gyro(0) * strength);
     }
 
     #[test]
@@ -570,18 +825,26 @@ mod tests {
         }
         let mut stream = b"\xc8\x0c garbage $".to_vec();
         stream.extend(reply_v2(CMD_HITL, &payload));
-        stream.extend(crate::rotorflight::msp_request(MSP_STATUS_EX, &[1, 2]).iter().map(|&b| if b == b'<' { b'>' } else { b }));
+        stream.extend(crate::rotorflight::msp_request(150, &[1, 2]).iter().map(|&b| if b == b'<' { b'>' } else { b }));
         let (reply, end) = next_reply(&stream).unwrap();
         assert!(reply.v2 && reply.ok && reply.cmd == CMD_HITL);
         let answer = parse_answer(reply.payload).unwrap();
         assert_eq!(
             answer,
-            Answer { armed: true, disabled: 4, motors: vec![0.0, 48.0, 1047.5, 2047.0], mode: None, sticks: None }
+            Answer {
+                armed: true,
+                refused: false,
+                time_us: 7,
+                disabled: 4,
+                motors: vec![0.0, 48.0, 1047.5, 2047.0],
+                mode: None,
+                sticks: None
+            }
         );
         let signals: Vec<f32> = answer.motors.iter().map(|&m| motor_signal(m)).collect();
         assert_eq!(signals, vec![0.0, 0.0, 0.5, 1.0]);
         let (reply, _) = next_reply(&stream[end..]).unwrap();
-        assert_eq!((reply.v2, reply.cmd, reply.payload), (false, MSP_STATUS_EX as u16, &[1u8, 2][..]));
+        assert_eq!((reply.v2, reply.cmd, reply.payload), (false, 150, &[1u8, 2][..]));
         // Half a frame: not yet.
         assert!(next_reply(&stream[..end - 3]).is_none() || next_reply(&stream[..end - 3]).unwrap().0.cmd != CMD_HITL);
     }
@@ -610,6 +873,20 @@ mod tests {
         let p: Vec<u8> = [2000u16, 1250, 1500, 1000, 2000].iter().flat_map(|v| v.to_le_bytes()).collect();
         assert_eq!(sticks(&p), Some([0.0, 1.0, -0.5, 0.0]));
         assert_eq!(sticks(&p[..6]), None);
+    }
+
+    #[test]
+    fn the_board_says_how_it_is_set_up_and_the_sim_checks_it() {
+        let p = [VERSION, 1, 4, 1, 0x40, 0x1f, 0xd0, 0x07, 14, 0];
+        let setup = parse_setup(&p).unwrap();
+        assert_eq!((setup.gyro_hz, setup.pid_hz, setup.poles), (8000, 2000, 14));
+        assert_eq!(check_setup(&setup, 4), Ok(None));
+        assert!(check_setup(&setup, 6).is_err());
+        assert!(check_setup(&Setup { dshot: false, ..setup }, 4).is_err());
+        assert!(check_setup(&Setup { reversed: true, ..setup }, 4).is_err());
+        assert!(check_setup(&Setup { dshot_telemetry: false, ..setup }, 4).unwrap().is_some());
+        // An older build answers with its version alone.
+        assert_eq!(parse_setup(&[VERSION]), None);
     }
 
     #[test]

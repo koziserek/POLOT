@@ -2,10 +2,26 @@
 //! receiver bridged through it (`crsf_input`) and for hardware in the loop
 //! (`betaflight_hitl`). Linux only for now.
 
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::fd::RawFd;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// One lock for each board, held by whoever has its port open (the
+/// receiver bridge while it reads, hardware in the loop while it opens it),
+/// so that a board changes hands only once the last holder has let go.
+pub(crate) fn board_lock(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
+    LOCKS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .entry(path.to_owned())
+        .or_default()
+        .clone()
+}
 
 /// The flight controllers running Betaflight that are plugged in, in a
 /// steady order.
@@ -35,12 +51,28 @@ impl Port {
     /// Opened with reads that give up after `wait` (to a tenth of a
     /// second; nothing: they never wait).
     pub(crate) fn open(path: &Path, wait: Duration) -> Option<Port> {
+        Self::open_with(path, wait, false)
+    }
+
+    /// Opened for a loop that must never be held up: reads and writes
+    /// never wait (a write the port cannot take yet takes what it can), and
+    /// no one else can open it meanwhile.
+    pub(crate) fn open_exclusive(path: &Path) -> Option<Port> {
+        Self::open_with(path, Duration::ZERO, true)
+    }
+
+    fn open_with(path: &Path, wait: Duration, exclusive: bool) -> Option<Port> {
         let c_path = CString::new(path.to_str()?).ok()?;
         // SAFETY: plain syscalls with a valid path and a fully initialised
         // termios; every failure is checked.
         unsafe {
-            let fd = libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+            let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC | if exclusive { libc::O_NONBLOCK } else { 0 };
+            let fd = libc::open(c_path.as_ptr(), flags);
             if fd < 0 {
+                return None;
+            }
+            if exclusive && libc::ioctl(fd, libc::TIOCEXCL) != 0 {
+                libc::close(fd);
                 return None;
             }
             let mut tio: libc::termios = std::mem::zeroed();
@@ -52,7 +84,10 @@ impl Port {
             tio.c_cflag |= libc::CLOCAL | libc::CREAD;
             tio.c_cc[libc::VMIN] = 0;
             tio.c_cc[libc::VTIME] = (wait.as_millis() / 100).min(255) as u8;
-            libc::tcsetattr(fd, libc::TCSANOW, &tio);
+            if libc::tcsetattr(fd, libc::TCSANOW, &tio) != 0 {
+                libc::close(fd);
+                return None;
+            }
             libc::tcflush(fd, libc::TCIOFLUSH);
             Some(Port { fd })
         }
@@ -75,8 +110,32 @@ impl Port {
 
     /// False if the port is gone.
     pub(crate) fn write(&self, bytes: &[u8]) -> bool {
+        self.write_some(bytes).is_some()
+    }
+
+    /// How many of `bytes` the port took (on a port that never waits,
+    /// perhaps fewer than all, or none); `None` if it is gone.
+    pub(crate) fn write_some(&self, bytes: &[u8]) -> Option<usize> {
         // SAFETY: `bytes` is valid for `bytes.len()` bytes.
-        unsafe { libc::write(self.fd, bytes.as_ptr().cast(), bytes.len()) >= 0 }
+        let n = unsafe { libc::write(self.fd, bytes.as_ptr().cast(), bytes.len()) };
+        if n < 0 {
+            let again = matches!(
+                std::io::Error::last_os_error().kind(),
+                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+            );
+            return again.then_some(0);
+        }
+        Some(n as usize)
+    }
+
+    /// Whether something comes to be read within `limit` (to the
+    /// microsecond: `ppoll`, where a port's own read timeout is rounded to
+    /// tenths of a second).
+    pub(crate) fn wait_readable(&self, limit: Duration) -> bool {
+        let mut fd = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+        let timeout = libc::timespec { tv_sec: limit.as_secs() as _, tv_nsec: limit.subsec_nanos() as _ };
+        // SAFETY: one valid pollfd and a valid timeout, no signal mask.
+        unsafe { libc::ppoll(&mut fd, 1, &timeout, std::ptr::null()) > 0 }
     }
 
     /// Everything that arrives within `wait`.

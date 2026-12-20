@@ -839,6 +839,21 @@ impl Drone {
         self.start_or_fall_back(fc)
     }
 
+    /// Whether a flight controller may be plugged in for hardware in the
+    /// loop: a serial port it could be on (whether it is one, and has a
+    /// hardware-in-the-loop build, is found out on starting it).
+    #[func]
+    fn flight_controller_port_present() -> bool {
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            !polot_runtime::betaflight_hitl::board_ports().is_empty()
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            false
+        }
+    }
+
     /// Fly with Betaflight on the pilot's own flight controller, plugged in
     /// by USB, in a hardware-in-the-loop build (`patches/betaflight-hitl.patch`):
     /// the sim sends it the craft's sensors and flies its motor outputs; the
@@ -850,15 +865,15 @@ impl Drone {
             return why;
         }
         self.runtime = None;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
-            let fc = polot_runtime::BetaflightHitl::launch(None, Some(self.hub.clone()));
+            let fc = polot_runtime::BetaflightHitl::launch(None, Some(self.hub.clone()), self.params.rotors());
             self.start_or_fall_back(fc)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             self.start(None);
-            GString::from("Betaflight on a flight controller (hardware in the loop) works on Linux only so far")
+            GString::from("Betaflight on a flight controller (hardware in the loop) works on Linux and Windows only")
         }
     }
 
@@ -1453,6 +1468,19 @@ impl Drone {
         self.last
             .and_then(|s| s.stats.fc_link)
             .map_or(0.0, |l| l.missed as f32 / l.steps.max(1) as f32)
+    }
+
+    /// For a flight controller that says: how old, on average and at most
+    /// over the last second, the sensor readings were whose motor outputs
+    /// were flown, ms. Zero otherwise.
+    #[func]
+    fn get_fc_answer_age_ms(&self) -> Vector2 {
+        self.last.and_then(|s| s.stats.fc_link).filter(|l| l.answers > 0).map_or(Vector2::ZERO, |l| {
+            Vector2::new(
+                l.answer_age_total_us as f32 / l.answers as f32 / 1000.0,
+                l.answer_age_max_us as f32 / 1000.0,
+            )
+        })
     }
 
     /// Fraction of sim steps in the last second that started more than

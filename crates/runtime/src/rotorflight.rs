@@ -823,6 +823,8 @@ mod tests {
         FcInput {
             controls,
             imu: Reading { gyro: Vec3::new(0.1, 0.2, 0.3), accel: Vec3::new(0.5, 9.8, -1.5) },
+            noise: polot_core::SensorNoise::default(),
+            vibration_reference: 3400.0,
             state,
             on_ground: false,
             airspeed: 0.0,

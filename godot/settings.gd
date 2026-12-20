@@ -104,12 +104,9 @@ static func controller_available(id: String) -> bool:
 		"rotorflight-sitl":
 			return FileAccess.file_exists(rotorflight_binary())
 		"betaflight-hitl":
-			# A Betaflight board plugged in (whether its build has hardware in
-			# the loop is found out on starting it).
-			for f in DirAccess.get_files_at("/dev/serial/by-id"):
-				if "betaflight" in f.to_lower():
-					return true
-			return false
+			# A flight controller plugged in (whether its build has hardware
+			# in the loop is found out on starting it).
+			return Drone.flight_controller_port_present()
 	return true
 static var map := "res://maps/valley.tscn"
 static var time := "default"

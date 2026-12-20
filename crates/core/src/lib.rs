@@ -32,7 +32,7 @@ pub use params::{
     MAX_SURFACES, RUDDER,
 };
 pub use rangefinder::{Range, Rangefinder};
-pub use sensors::{Reading, SensorNoise};
+pub use sensors::{Reading, SensorNoise, ACCEL_SHAKE_COS, ACCEL_SHAKE_SIN, GYRO_SHAKE_COS, GYRO_SHAKE_SIN};
 pub use sim::Sim;
 pub use world::{Hit, Seen, World};
 

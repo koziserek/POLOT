@@ -88,6 +88,15 @@ impl Rng {
 }
 
 /// Generates sensor readings and wake turbulence for one quad.
+/// Which way the rotors' vibration shakes the gyro (rad/s per rad/s of
+/// `SensorNoise::gyro_vibration`) and the accelerometer, body axes: from
+/// the sum over the rotors of each one's strength times the cosine of its
+/// turning, and from the sum with the sine.
+pub const GYRO_SHAKE_COS: Vec3 = Vec3::new(0.0, 0.3, 1.0);
+pub const GYRO_SHAKE_SIN: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+pub const ACCEL_SHAKE_COS: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+pub const ACCEL_SHAKE_SIN: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
 #[derive(Clone, Debug)]
 pub struct Disturbances {
     rng: Rng,
@@ -127,22 +136,29 @@ impl Disturbances {
     }
 
     /// Advance by one step; returns what the sensors read for `state`.
+    /// Rotor speed (rad/s) at which one rotor shakes the craft by the
+    /// nominal vibration amplitude; the shaking grows with speed squared.
+    pub fn vibration_reference(&self) -> f32 {
+        self.vibration_reference
+    }
+
     pub fn sample(&mut self, state: &State, noise: &SensorNoise, dt: f32) -> Reading {
         // An out-of-balance rotor shakes the frame once per turn, in the
         // plane of the disc, harder the faster it spins.
-        let mut shake = Vec3::ZERO;
+        let (mut cos, mut sin) = (0.0, 0.0);
         for (angle, w) in self.rotor_angle.iter_mut().zip(state.rotor_speed) {
             *angle = (*angle + w * dt) % std::f32::consts::TAU;
             let strength = (w / self.vibration_reference).powi(2);
-            shake += strength * Vec3::new(angle.cos(), 0.0, angle.sin());
+            cos += strength * angle.cos();
+            sin += strength * angle.sin();
         }
         Reading {
             // Sideways shaking of the arms rocks the frame about the same axes.
             gyro: state.angular_velocity
-                + noise.gyro_vibration * Vec3::new(shake.z, 0.3 * shake.x, shake.x)
+                + noise.gyro_vibration * (cos * GYRO_SHAKE_COS + sin * GYRO_SHAKE_SIN)
                 + noise.gyro_noise * self.rng.normal3(),
             accel: state.accel_body
-                + noise.accel_vibration * shake
+                + noise.accel_vibration * (cos * ACCEL_SHAKE_COS + sin * ACCEL_SHAKE_SIN)
                 + noise.accel_noise * self.rng.normal3(),
         }
     }

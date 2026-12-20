@@ -238,6 +238,11 @@ impl Sim {
         self.launching = (elapsed + dt < 0.4).then_some((elapsed + dt, yaw));
     }
 
+    /// While paused: the flight controller is told so, in place of a step.
+    pub fn hold_fc(&mut self) {
+        self.fc.hold();
+    }
+
     /// Run exactly one fixed step of flight controller + physics.
     pub fn step(&mut self, controls: &Controls) {
         let dt = self.dt;
@@ -257,6 +262,8 @@ impl Sim {
         let Outputs { mut motors, surfaces } = self.fc.step(&FcInput {
             controls: if turtle { &held } else { controls },
             imu,
+            noise: self.sensor_noise,
+            vibration_reference: self.disturbances.vibration_reference(),
             state: &self.state,
             on_ground: self.on_ground,
             airspeed: -through_air.z,

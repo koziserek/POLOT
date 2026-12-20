@@ -1,3 +1,36 @@
+diff --git a/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c b/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c
+index cbcd6aa..97df2ed 100644
+--- a/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c
++++ b/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c
+@@ -719,6 +719,28 @@ uint8_t  usbd_cdc_SOF (void *pdev)
+   * @param  pdev: instance
+   * @retval None
+   */
++#ifdef USE_HITL
++/**
++  * @brief  usbd_cdc_SendNow
++  *         Start sending what is waiting now, rather than on the next start
++  *         of frame: POLOT's hardware in the loop waits for each answer.
++  *         From thread context: the USB interrupt, which sends too, is held
++  *         off meanwhile.
++  */
++void usbd_cdc_SendNow(void *pdev)
++{
++#ifdef USE_USB_OTG_HS
++  NVIC_DisableIRQ(OTG_HS_IRQn);
++  Handle_USBAsynchXfer(pdev);
++  NVIC_EnableIRQ(OTG_HS_IRQn);
++#else
++  NVIC_DisableIRQ(OTG_FS_IRQn);
++  Handle_USBAsynchXfer(pdev);
++  NVIC_EnableIRQ(OTG_FS_IRQn);
++#endif
++}
++#endif
++
+ static void Handle_USBAsynchXfer (void *pdev)
+ {
+     uint16_t USB_Tx_length;
 diff --git a/mk/source.mk b/mk/source.mk
 index 93f65e5..1434761 100644
 --- a/mk/source.mk
@@ -25,7 +58,7 @@ index 26299d7..46ecd57 100644
      if (currentSystemConfig()->configResetReason != CONFIG_RESET_NONE) {
          cliPrint("# config reset:");
 diff --git a/src/main/drivers/dshot.c b/src/main/drivers/dshot.c
-index 63635ee..b28b8d7 100644
+index 63635ee..c360a61 100644
 --- a/src/main/drivers/dshot.c
 +++ b/src/main/drivers/dshot.c
 @@ -45,6 +45,7 @@
@@ -42,7 +75,7 @@ index 63635ee..b28b8d7 100644
  
 +#ifdef USE_HITL
 +    // The simulated motors' speeds, every time.
-+    const bool simulated = hitlActive();
++    const bool simulated = hitlHeard();
 +#else
 +    const bool simulated = false;
 +#endif
@@ -72,7 +105,7 @@ index 63635ee..b28b8d7 100644
          if (value != DSHOT_TELEMETRY_INVALID) {
              dshotUpdateTelemetryData(k, type, value);
 diff --git a/src/main/drivers/motor.c b/src/main/drivers/motor.c
-index 85a8c37..03b7672 100644
+index 85a8c37..81ced8d 100644
 --- a/src/main/drivers/motor.c
 +++ b/src/main/drivers/motor.c
 @@ -38,6 +38,7 @@
@@ -96,8 +129,35 @@ index 85a8c37..03b7672 100644
  #ifdef USE_PWM_OUTPUT
      if (motorDevice.enabled) {
  #ifdef USE_DSHOT_BITBANG
+@@ -314,6 +321,18 @@ void motorDevInit(unsigned motorCount)
+ 
+     bool success = false;
+     motorDevice.count = motorCount;
++#ifdef USE_HITL
++    // Virtual: no timer, DMA or pin is ever set up for the motors.
++#if defined(USE_PWM_OUTPUT) || defined(USE_DSHOT)
++    UNUSED(motorDevConfig);
++#endif
++#if defined(USE_PWM_OUTPUT)
++    UNUSED(idlePulse);
++#endif
++    if (isMotorProtocolEnabled()) {
++        success = hitlMotorDevInit(&motorDevice, motorCount);
++    }
++#else
+     if (isMotorProtocolEnabled()) {
+         do {
+ #if ENABLE_DRONECAN_ESC
+@@ -339,6 +358,7 @@ void motorDevInit(unsigned motorCount)
+ #endif
+         } while(0);
+     }
++#endif // USE_HITL
+ 
+     // if the VTable has been populated, the device is initialized.
+     if (success) {
 diff --git a/src/main/fc/core.c b/src/main/fc/core.c
-index 56c7210..502fdbf 100644
+index 56c7210..3b7da2c 100644
 --- a/src/main/fc/core.c
 +++ b/src/main/fc/core.c
 @@ -53,6 +53,7 @@
@@ -113,7 +173,7 @@ index 56c7210..502fdbf 100644
  static bool accNeedsCalibration(void)
  {
 +#ifdef USE_HITL
-+    if (hitlActive()) {
++    if (hitlHeard()) {
 +        // The simulated accelerometer needs none.
 +        return false;
 +    }
@@ -121,28 +181,54 @@ index 56c7210..502fdbf 100644
      if (sensors(SENSOR_ACC)) {
  
          // Check to see if the ACC has already been calibrated
-@@ -508,6 +515,15 @@ if (crashFlipModeActive) {
+@@ -356,6 +363,12 @@ static bool accNeedsCalibration(void)
+ 
+ void updateArmingStatus(void)
+ {
++#ifdef USE_HITL
++    // The simulator gone quiet: the board would fly on its own gyro.
++    if (ARMING_FLAG(ARMED) && !hitlHeard()) {
++        disarm(DISARM_REASON_FAILSAFE);
++    }
++#endif
+ 
+     if (ARMING_FLAG(ARMED)) {
+         LED0_ON;
+@@ -508,6 +521,15 @@ if (crashFlipModeActive) {
          }
  #endif
  
 +#ifdef USE_HITL
-+        // Nothing to fly without the simulator's sensors.
-+        if (hitlActive()) {
-+            unsetArmingDisabled(ARMING_DISABLED_NO_GYRO);
-+        } else {
++        // Nothing to fly without the simulator's sensors, or while it holds.
++        if (!hitlActive()) {
 +            setArmingDisabled(ARMING_DISABLED_NO_GYRO);
++        } else {
++            unsetArmingDisabled(ARMING_DISABLED_NO_GYRO);
 +        }
 +#endif
 +
  #ifdef USE_DSHOT_BITBANG
          if (isDshotBitbangActive(&motorConfig()->dev) && dshotBitbangGetStatus() != DSHOT_BITBANG_STATUS_OK) {
              setArmingDisabled(ARMING_DISABLED_DSHOT_BITBANG);
+@@ -1595,6 +1617,12 @@ FAST_CODE void taskFiltering(timeUs_t currentTimeUs)
+ // Function for loop trigger
+ FAST_CODE void taskMainPidLoop(timeUs_t currentTimeUs)
+ {
++#ifdef USE_HITL
++    // The simulator paused: nothing is to build up meanwhile.
++    if (hitlHeld()) {
++        pidResetIterm();
++    }
++#endif
+ 
+ #if ENABLE_SIMULATOR_GYROPID_SYNC
+     if (lockMainPID() != 0) return;
 diff --git a/src/main/fc/hitl.c b/src/main/fc/hitl.c
 new file mode 100644
-index 0000000..ffdac12
+index 0000000..f6d4a01
 --- /dev/null
 +++ b/src/main/fc/hitl.c
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,480 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -173,11 +259,13 @@ index 0000000..ffdac12
 +#ifdef USE_HITL
 +
 +#include "common/maths.h"
++#include "drivers/motor.h"
 +#include "drivers/time.h"
 +#include "fc/runtime_config.h"
 +#include "flight/mixer.h"
 +#include "pg/motor.h"
 +#include "rx/rx.h"
++#include "sensors/gyro.h"
 +
 +#ifdef USE_DSHOT
 +#include "drivers/dshot.h"
@@ -186,52 +274,162 @@ index 0000000..ffdac12
 +#include "fc/hitl.h"
 +
 +#define HITL_STALE_US        100000
-+#define HITL_EXTRAPOLATE_US  3000
++// How far the gyro is carried on past its frame's time.
++#define HITL_EXTRAPOLATE_US  1500
++// A board-to-simulator clock offset this much above the one kept is taken
++// for a new start (the simulator paused, or restarted), not for lateness.
++#define HITL_RESYNC_US       50000
++// The kept offset creeps up by 1 us every this many frames (64 us a second
++// at 1 kHz): the board's clock may run faster than the simulator's.
++#define HITL_OFFSET_CREEP    16
 +
-+// Written by the MSP task, read by the gyro, accelerometer and PID tasks:
-+// one scheduler, no preemption between them.
++// Written by the MSP task, read by the gyro, accelerometer, battery and
++// PID tasks: one scheduler, no preemption between them.
 +static struct {
 +    timeUs_t receivedUs;  // board time of the latest frame; 0 before one
 +    uint32_t simTimeUs;
++    bool hold;
 +    float gyro[3];
 +    float gyroRate[3];
 +    float acc[3];
 +    float rpm[HITL_MAX_MOTORS];
 +    uint8_t rpmCount;
++    bool battery;
++    float voltage;
++    float current;
++    // Vibration and noise, when sent: the board shakes the true values.
++    bool shaking;
++    float referenceRpm;
++    float gyroVibration[6];
++    float accVibration[6];
++    float gyroNoise;
++    float accNoise;
 +} in;
++
++// Board time minus simulator time, us: the least seen lately (the frames
++// that came quickest), so that the gyro is carried on from when its frame
++// was made rather than from when it happened to arrive.
++static int32_t offsetUs;
++static bool offsetKnown;
++static unsigned framesSinceCreep;
 +
 +static float motorOut[HITL_MAX_MOTORS];
 +static uint8_t motorOutCount;
 +
-+bool hitlActive(void)
++// The motors' turning (radians) for the vibration, and its latest cosine
++// and sine sums, each motor weighed by its speed squared.
++static float motorAngle[HITL_MAX_MOTORS];
++static float shakeCos;
++static float shakeSin;
++static timeUs_t lastGyroUs;
++static timeUs_t lastAccUs;
++static uint32_t noiseState = 0x9E3779B9;
++
++static bool fresh(void)
 +{
 +    return in.receivedUs != 0 && cmpTimeUs(micros(), in.receivedUs) < HITL_STALE_US;
 +}
 +
++bool hitlHeard(void)
++{
++    return fresh();
++}
++
++bool hitlHeld(void)
++{
++    return fresh() && in.hold;
++}
++
++bool hitlActive(void)
++{
++    return fresh() && !in.hold;
++}
++
++// Normal, mean 0 and variance 1 (near enough: four uniforms).
++static float gaussian(void)
++{
++    float sum = 0;
++    for (int i = 0; i < 4; i++) {
++        noiseState ^= noiseState << 13;
++        noiseState ^= noiseState >> 17;
++        noiseState ^= noiseState << 5;
++        sum += (noiseState >> 8) * (1.0f / 16777216.0f);
++    }
++    return (sum - 2.0f) * 1.7320508f;
++}
++
++// Seconds since `*last`, which becomes now; at most 10 ms.
++static float sinceLast(timeUs_t *last, timeUs_t now)
++{
++    const float dt = *last ? constrainf(cmpTimeUs(now, *last), 0, 10000) * 1e-6f : 0;
++    *last = now;
++    return dt;
++}
++
 +bool hitlGyro(float rates[3])
 +{
-+    if (!hitlActive()) {
++    if (!fresh()) {
 +        return false;
 +    }
-+    const float dt = constrainf(cmpTimeUs(micros(), in.receivedUs), 0, HITL_EXTRAPOLATE_US) * 1e-6f;
++    if (in.hold) {
++        // The craft stands still.
++        rates[0] = rates[1] = rates[2] = 0;
++        return true;
++    }
++    const timeUs_t now = micros();
++    // From the frame's own time, by the kept offset.
++    const int32_t sinceFrame = (int32_t)(now - (in.simTimeUs + (uint32_t)offsetUs));
++    const float dt = constrainf(sinceFrame, 0, HITL_EXTRAPOLATE_US) * 1e-6f;
 +    for (int axis = 0; axis < 3; axis++) {
 +        rates[axis] = in.gyro[axis] + in.gyroRate[axis] * dt;
++    }
++    const float step = sinceLast(&lastGyroUs, now);
++    if (in.shaking && step > 0) {
++        shakeCos = 0;
++        shakeSin = 0;
++        for (unsigned m = 0; m < in.rpmCount; m++) {
++            float angle = motorAngle[m] + in.rpm[m] * (2 * M_PIf / 60.0f) * step;
++            while (angle > M_PIf) {
++                angle -= 2 * M_PIf;
++            }
++            motorAngle[m] = angle;
++            const float strength = sq(in.rpm[m] / in.referenceRpm);
++            shakeCos += strength * cos_approx(angle);
++            shakeSin += strength * sin_approx(angle);
++        }
++        // White noise of the density sent, at this sample rate.
++        const float sigma = in.gyroNoise * sqrtf(0.5f / step);
++        for (int axis = 0; axis < 3; axis++) {
++            rates[axis] += in.gyroVibration[2 * axis] * shakeCos + in.gyroVibration[2 * axis + 1] * shakeSin
++                + sigma * gaussian();
++        }
 +    }
 +    return true;
 +}
 +
 +bool hitlAcc(float acc[3])
 +{
-+    if (!hitlActive()) {
++    if (!fresh()) {
 +        return false;
 +    }
 +    memcpy(acc, in.acc, sizeof(in.acc));
++    if (in.hold) {
++        return true;
++    }
++    const float step = sinceLast(&lastAccUs, micros());
++    if (in.shaking && step > 0) {
++        const float sigma = in.accNoise * sqrtf(0.5f / step);
++        for (int axis = 0; axis < 3; axis++) {
++            acc[axis] += in.accVibration[2 * axis] * shakeCos + in.accVibration[2 * axis + 1] * shakeSin
++                + sigma * gaussian();
++        }
++    }
 +    return true;
 +}
 +
 +bool hitlErpm(unsigned motor, uint32_t *erpm)
 +{
-+    if (!hitlActive() || motor >= in.rpmCount) {
++    if (!fresh() || motor >= in.rpmCount) {
 +        return false;
 +    }
 +#ifdef USE_DSHOT
@@ -245,16 +443,131 @@ index 0000000..ffdac12
 +#endif
 +}
 +
++bool hitlBattery(float *voltage, float *current)
++{
++    if (!fresh() || !in.battery) {
++        return false;
++    }
++    *voltage = in.voltage;
++    *current = in.current;
++    return true;
++}
++
 +void hitlMotorsWritten(const float *values, unsigned count)
 +{
 +    motorOutCount = MIN(count, HITL_MAX_MOTORS);
 +    memcpy(motorOut, values, motorOutCount * sizeof(float));
 +}
 +
++// The virtual motor device: the mixer's outputs go to the simulator, and
++// nothing anywhere reaches a motor pin.
++static void motorPostInitHitl(void)
++{
++}
++
++static bool motorEnableHitl(void)
++{
++    return true;
++}
++
++static void motorDisableHitl(void)
++{
++}
++
++static bool motorIsEnabledHitl(unsigned index)
++{
++    UNUSED(index);
++    return true;
++}
++
++static bool motorDecodeTelemetryHitl(void)
++{
++    return true;
++}
++
++static void motorWriteHitl(uint8_t index, float value)
++{
++    if (index < HITL_MAX_MOTORS) {
++        motorOut[index] = value;
++    }
++}
++
++static void motorWriteIntHitl(uint8_t index, uint16_t value)
++{
++    // DShot commands (beeper, spin direction, ...): there is no ESC.
++    UNUSED(index);
++    UNUSED(value);
++}
++
++static void motorUpdateCompleteHitl(void)
++{
++}
++
++static void motorShutdownHitl(void)
++{
++}
++
++static void motorRequestTelemetryHitl(unsigned index)
++{
++    UNUSED(index);
++}
++
++static float motorConvertFromExternalHitl(uint16_t value)
++{
++#ifdef USE_DSHOT
++    return dshotConvertFromExternal(value);
++#else
++    return value;
++#endif
++}
++
++static uint16_t motorConvertToExternalHitl(float value)
++{
++#ifdef USE_DSHOT
++    return dshotConvertToExternal(value);
++#else
++    return lrintf(value);
++#endif
++}
++
++static const motorVTable_t motorHitlVTable = {
++    .postInit = motorPostInitHitl,
++    .enable = motorEnableHitl,
++    .disable = motorDisableHitl,
++    .isMotorEnabled = motorIsEnabledHitl,
++    .decodeTelemetry = motorDecodeTelemetryHitl,
++    .write = motorWriteHitl,
++    .writeInt = motorWriteIntHitl,
++    .updateComplete = motorUpdateCompleteHitl,
++    .convertExternalToMotor = motorConvertFromExternalHitl,
++    .convertMotorToExternal = motorConvertToExternalHitl,
++    .shutdown = motorShutdownHitl,
++    .requestTelemetry = motorRequestTelemetryHitl,
++    .isMotorIdle = NULL,
++    .getMotorIO = NULL,
++    .releaseMotorIO = NULL,
++    .reinstateMotorIO = NULL,
++};
++
++bool hitlMotorDevInit(motorDevice_t *device, unsigned motorCount)
++{
++    device->vTable = &motorHitlVTable;
++    device->count = motorCount;
++#ifdef USE_DSHOT
++    // What the DShot drivers would have set: the telemetry is the
++    // simulator's.
++    dshotMotorCount = motorCount;
++#ifdef USE_DSHOT_TELEMETRY
++    useDshotTelemetry = motorConfig()->dev.useDshotTelemetry;
++#endif
++#endif
++    return true;
++}
++
 +static float readFloat(sbuf_t *src)
 +{
 +    float f;
-+    sbufReadData(src, &f, sizeof(f));  // zero past the end
++    sbufReadData(src, &f, sizeof(f));
 +    return f;
 +}
 +
@@ -263,42 +576,115 @@ index 0000000..ffdac12
 +    sbufWriteData(dst, &f, sizeof(f));
 +}
 +
++static bool readFloats(sbuf_t *src, float *out, int count)
++{
++    bool finite = true;
++    for (int i = 0; i < count; i++) {
++        out[i] = readFloat(src);
++        finite &= isfinite(out[i]);
++    }
++    return finite;
++}
++
++// How the board is set up, for the simulator to check (version 0).
++static void writeSetup(sbuf_t *dst)
++{
++#ifdef USE_DSHOT
++    sbufWriteU8(dst, isMotorProtocolDshot());
++#else
++    sbufWriteU8(dst, 0);
++#endif
++    sbufWriteU8(dst, getMotorCount());
++    sbufWriteU8(dst, motorConfig()->dev.useDshotTelemetry);
++    sbufWriteU16(dst, gyro.sampleLooptime ? 1000000 / gyro.sampleLooptime : 0);
++    sbufWriteU16(dst, gyro.targetLooptime ? 1000000 / gyro.targetLooptime : 0);
++    sbufWriteU8(dst, motorConfig()->motorPoleCount);
++    sbufWriteU8(dst, mixerConfig()->yaw_motors_reversed);
++}
++
++// The request, into `frame`; false if it is short or not finite.
++static bool readRequest(sbuf_t *src, typeof(in) *frame)
++{
++    if (sbufBytesRemaining(src) < 1 + 4 + 9 * 4 + 1) {
++        return false;
++    }
++    frame->hold = sbufReadU8(src) & HITL_REQUEST_HOLD;
++    frame->simTimeUs = sbufReadU32(src);
++    bool ok = readFloats(src, frame->gyro, 3);
++    ok &= readFloats(src, frame->gyroRate, 3);
++    ok &= readFloats(src, frame->acc, 3);
++    const unsigned count = sbufReadU8(src);
++    if (count > HITL_MAX_MOTORS || sbufBytesRemaining(src) < (int)(4 * count)) {
++        return false;
++    }
++    frame->rpmCount = count;
++    ok &= readFloats(src, frame->rpm, count);
++    frame->battery = sbufBytesRemaining(src) >= 2 * 4;
++    if (frame->battery) {
++        float battery[2];
++        ok &= readFloats(src, battery, 2);
++        frame->voltage = battery[0];
++        frame->current = battery[1];
++    }
++    frame->shaking = sbufBytesRemaining(src) >= (1 + 6 + 6 + 2) * 4;
++    if (frame->shaking) {
++        ok &= readFloats(src, &frame->referenceRpm, 1);
++        ok &= readFloats(src, frame->gyroVibration, 6);
++        ok &= readFloats(src, frame->accVibration, 6);
++        ok &= readFloats(src, &frame->gyroNoise, 1);
++        ok &= readFloats(src, &frame->accNoise, 1);
++        frame->shaking = frame->referenceRpm > 0;
++    }
++    return ok;
++}
++
++// The offset of the board's clock from the simulator's, from a frame made
++// at `simTimeUs` and taken in at `now`.
++static void keepOffset(uint32_t simTimeUs, timeUs_t now)
++{
++    const int32_t sample = (int32_t)(now - simTimeUs);
++    if (!offsetKnown || sample < offsetUs || sample - offsetUs > HITL_RESYNC_US) {
++        offsetUs = sample;
++        offsetKnown = true;
++        framesSinceCreep = 0;
++    } else if (++framesSinceCreep >= HITL_OFFSET_CREEP) {
++        offsetUs++;
++        framesSinceCreep = 0;
++    }
++}
++
 +void hitlProcessMsp(sbuf_t *src, sbuf_t *dst)
 +{
 +    const uint8_t version = sbufReadU8(src);
 +    sbufWriteU8(dst, HITL_VERSION);
++    if (version == 0) {
++        writeSetup(dst);
++        return;
++    }
 +    if (version != HITL_VERSION) {
 +        return;
 +    }
-+    sbufReadU8(src);  // flags
-+    const uint32_t simTimeUs = sbufReadU32(src);
-+    for (int axis = 0; axis < 3; axis++) {
-+        in.gyro[axis] = readFloat(src);
-+    }
-+    for (int axis = 0; axis < 3; axis++) {
-+        in.gyroRate[axis] = readFloat(src);
-+    }
-+    for (int axis = 0; axis < 3; axis++) {
-+        in.acc[axis] = readFloat(src);
-+    }
-+    const unsigned count = sbufReadU8(src);
-+    in.rpmCount = MIN(count, HITL_MAX_MOTORS);
-+    for (unsigned i = 0; i < count; i++) {
-+        const float rpm = readFloat(src);
-+        if (i < HITL_MAX_MOTORS) {
-+            in.rpm[i] = rpm;
-+        }
-+    }
-+    in.simTimeUs = simTimeUs;
 +    const timeUs_t now = micros();
-+    in.receivedUs = now ? now : 1;
++    static typeof(in) frame;
++    const bool taken = readRequest(src, &frame);
++    if (taken) {
++        frame.receivedUs = now ? now : 1;
++        in = frame;
++        keepOffset(in.simTimeUs, now);
++    }
 +
-+    uint8_t flags = HITL_FLAG_ACTIVE;
++    uint8_t flags = 0;
 +    if (ARMING_FLAG(ARMED)) {
 +        flags |= HITL_FLAG_ARMED;
 +    }
++    if (hitlHeard()) {
++        flags |= HITL_FLAG_ACTIVE;
++    }
++    if (!taken) {
++        flags |= HITL_FLAG_REFUSED;
++    }
 +    sbufWriteU8(dst, flags);
-+    sbufWriteU32(dst, simTimeUs);
++    sbufWriteU32(dst, frame.simTimeUs);
 +    sbufWriteU32(dst, now);
 +    sbufWriteU32(dst, getArmingDisableFlags());
 +    sbufWriteU8(dst, motorOutCount);
@@ -325,10 +711,10 @@ index 0000000..ffdac12
 +#endif // USE_HITL
 diff --git a/src/main/fc/hitl.h b/src/main/fc/hitl.h
 new file mode 100644
-index 0000000..b788310
+index 0000000..1b8cbe5
 --- /dev/null
 +++ b/src/main/fc/hitl.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,134 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -353,30 +739,52 @@ index 0000000..b788310
 + * Hardware in the loop (POLOT): the flight controller flies a simulated
 + * craft. A simulator on the USB port sends, about once a millisecond, what
 + * the craft's gyro and accelerometer would read and how fast its motors
-+ * turn (MSP2_POLOT_HITL); the board puts these in place of its own sensors
-+ * and DShot telemetry, runs everything else as it always does (its own
-+ * gyro's interrupts still pace the loop), and answers with its motor
-+ * outputs, which are never sent to the motor pins.
++ * turn (MSP2_POLOT_HITL); the board puts these in place of its own sensors,
++ * DShot telemetry and battery meters, runs everything else as it always
++ * does (its own gyro's interrupts still pace the loop), and answers with
++ * its motor outputs.
 + *
-+ * Built only with USE_HITL. Such a build never drives its motors, so it is
-+ * of no use on a craft meant to fly. Until a simulator is heard (and when
-+ * none has been for 100 ms) the board reads its own sensors and arming is
-+ * disabled (NOGYRO).
++ * Built only with USE_HITL. Such a build has no motor outputs at all (a
++ * virtual motor device: no timer, DMA or pin is set up for them, and no
++ * DShot command or ESC passthrough reaches them), so it cannot fly a real
++ * craft. Until a simulator is heard (and when none has been for 100 ms)
++ * the board reads its own sensors and arming is disabled (NOGYRO); if that
++ * happens while armed, the board disarms. While the simulator holds
++ * (paused) the board stays armed but cannot be armed, sees a craft that
++ * stands still (no rates, the last accelerometer reading), and its PID's
++ * I-term is held at nothing, so that the flight goes on when it does.
 + *
-+ * Frames are little-endian. The request, version 1:
++ * Frames are little-endian. Fields may be added at the end of either
++ * frame; a reader takes what it knows and leaves the rest. The request,
++ * version 1:
 + *   u8  version (1)
-+ *   u8  flags (none yet: 0)
-+ *   u32 simulator time, us (echoed)
-+ *   f32 gyro[3], deg/s: about Betaflight's body axes, X forward, Y left,
-+ *       Z up (roll right, pitch nose down and yaw nose left positive)
-+ *   f32 gyro rate of change[3], deg/s/s: extrapolates the gyro until the
-+ *       next frame, by the board's own clock (up to 3 ms)
++ *   u8  flags: bit 0 hold (the simulator is paused: nothing moves; the
++ *       board stays as it is, armed or not, and will not arm)
++ *   u32 simulator time, us, wrapping (echoed; the board also keeps its
++ *       own clock's offset from it)
++ *   f32 gyro[3], deg/s: the craft's true rates about Betaflight's body
++ *       axes, X forward, Y left, Z up (roll right, pitch nose down and yaw
++ *       nose left positive)
++ *   f32 gyro rate of change[3], deg/s/s: carries the gyro on between
++ *       frames, from the frame's simulator time (up to 1.5 ms)
 + *   f32 acc[3], g: specific force along the same axes (+1 on Z when level)
 + *   u8  motor count n
 + *   f32 rpm[n]: each motor's mechanical speed, as its DShot telemetry
++ * then, optional:
++ *   f32 battery voltage, V, and current, A (the board's meters read these)
++ *   f32 vibration reference speed, rpm: a motor turning this fast shakes
++ *       the craft by the coefficients below, in proportion to its speed
++ *       squared
++ *   f32 gyro vibration[6], deg/s: X from the cosine and the sine of the
++ *       motors' turning, then Y, then Z
++ *   f32 acc vibration[6], g: likewise
++ *   f32 gyro noise, deg/s per root Hz, and acc noise, g per root Hz
++ *       (white, added by the board at its own sample rates; with these the
++ *       simulator sends its true rates and forces, the board shaking them)
 + * The reply:
 + *   u8  version (1)
-+ *   u8  flags: bit 0 armed, bit 1 the simulator's data in use
++ *   u8  flags: bit 0 armed, bit 1 the simulator's data in use, bit 2 the
++ *       request was refused (short, or not finite: nothing taken from it)
 + *   u32 the request's simulator time
 + *   u32 board time, us
 + *   u32 arming disable flags
@@ -387,8 +795,16 @@ index 0000000..b788310
 + *   u8  channel count c (up to 8)
 + *   u16 channel[c], us: the receiver's, as MSP_RC gives them (roll, pitch,
 + *       yaw, throttle, then the AUX channels)
-+ * Fields may be added at the end; a reader takes what it knows.
-+ * A request of another version is answered by the version alone.
++ * A request of another version is answered by the version alone, but for
++ * version 0, which changes nothing and is answered by the version and how
++ * the board is set up:
++ *   u8  1 if the motor protocol is DShot
++ *   u8  motor count
++ *   u8  1 if DShot telemetry (bidirectional DShot) is on
++ *   u16 gyro sample rate, Hz
++ *   u16 PID loop rate, Hz
++ *   u8  motor poles
++ *   u8  1 if the motors turn the other way round (yaw_motors_reversed)
 + */
 +
 +#pragma once
@@ -397,6 +813,7 @@ index 0000000..b788310
 +#include <stdint.h>
 +
 +#include "common/streambuf.h"
++#include "drivers/motor_types.h"
 +
 +#define HITL_VERSION 1
 +#define HITL_MAX_MOTORS 8U
@@ -405,22 +822,52 @@ index 0000000..b788310
 +#define HITL_MODE_ANGLE   (1 << 0)
 +#define HITL_MODE_HORIZON (1 << 1)
 +
-+#define HITL_FLAG_ARMED  (1 << 0)
-+#define HITL_FLAG_ACTIVE (1 << 1)
++#define HITL_REQUEST_HOLD (1 << 0)
 +
-+// Whether a simulator has been heard within the last 100 ms.
++#define HITL_FLAG_ARMED   (1 << 0)
++#define HITL_FLAG_ACTIVE  (1 << 1)
++#define HITL_FLAG_REFUSED (1 << 2)
++
++// Whether a simulator has been heard within the last 100 ms (holding or not).
++bool hitlHeard(void);
++// Whether one is heard and holding (paused).
++bool hitlHeld(void);
++// Whether one is heard and not holding: flying.
 +bool hitlActive(void);
-+// The simulator's gyro now (deg/s), if active.
++// The simulated gyro now (deg/s), if heard: nothing while it holds.
 +bool hitlGyro(float rates[3]);
-+// The simulator's accelerometer (g), if active.
++// The simulated accelerometer now (g), if heard.
 +bool hitlAcc(float acc[3]);
 +// The simulator's speed of a motor as DShot telemetry gives it (eRPM / 100),
-+// if active and it sent one for that motor.
++// if heard and it sent one for that motor.
 +bool hitlErpm(unsigned motor, uint32_t *erpm);
++// The simulated battery (V, A), if active and sent.
++bool hitlBattery(float *voltage, float *current);
 +// The mixer's outputs, as they would have gone to the motors.
 +void hitlMotorsWritten(const float *values, unsigned count);
++// The motor device of a hardware-in-the-loop build: virtual.
++bool hitlMotorDevInit(motorDevice_t *device, unsigned motorCount);
 +// MSP2_POLOT_HITL.
 +void hitlProcessMsp(sbuf_t *src, sbuf_t *dst);
+diff --git a/src/main/fc/tasks.c b/src/main/fc/tasks.c
+index 51107e3..d8674be 100644
+--- a/src/main/fc/tasks.c
++++ b/src/main/fc/tasks.c
+@@ -577,7 +577,14 @@ void tasksInit(void)
+     setTaskEnabled(TASK_MAIN, true);
+ 
+     setTaskEnabled(TASK_SERIAL, true);
++#ifdef USE_HITL
++    // Hardware in the loop: the simulator's frame is taken up within a
++    // quarter of a millisecond, its answer then catching the host's next
++    // poll of the USB port more often (serial_update_rate_hz goes to 2000).
++    rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(4000));
++#else
+     rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(serialConfig()->serial_update_rate_hz));
++#endif
+ 
+     const bool useBatteryVoltage = batteryConfig()->voltageMeterSource != VOLTAGE_METER_NONE;
+     setTaskEnabled(TASK_BATTERY_VOLTAGE, useBatteryVoltage);
 diff --git a/src/main/io/serial.c b/src/main/io/serial.c
 index f5e4bfe..918c422 100644
 --- a/src/main/io/serial.c
@@ -439,7 +886,7 @@ index f5e4bfe..918c422 100644
  
  baudRate_e lookupBaudRateIndex(uint32_t baudRate)
 diff --git a/src/main/msp/msp.c b/src/main/msp/msp.c
-index ec64dd9..d777686 100644
+index ec64dd9..f0a2032 100644
 --- a/src/main/msp/msp.c
 +++ b/src/main/msp/msp.c
 @@ -78,6 +78,7 @@
@@ -450,7 +897,22 @@ index ec64dd9..d777686 100644
  #include "fc/dispatch.h"
  #include "fc/rc.h"
  #include "fc/rc_adjustments.h"
-@@ -2521,6 +2522,11 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
+@@ -304,6 +305,14 @@ RAM_CODE static void mspFcSetPassthroughCommand(sbuf_t *dst, sbuf_t *src, mspPos
+         mspPassthroughMode = sbufReadU8(src);
+         mspPassthroughArgument = sbufReadU8(src);
+     }
++#ifdef USE_HITL
++    // No ESCs to talk to: a hardware-in-the-loop build never reaches its
++    // motor pins.
++    if (mspPassthroughMode == MSP_PASSTHROUGH_ESC_4WAY) {
++        sbufWriteU8(dst, 0);
++        return;
++    }
++#endif
+ 
+     switch (mspPassthroughMode) {
+ #ifdef USE_SERIAL_PASSTHROUGH
+@@ -2521,6 +2530,11 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
  {
  
      switch (cmdMSP) {
@@ -476,10 +938,18 @@ index 3e05994..8935790 100644
  // MSP2_CLI_COMMAND response flags (byte following the u16 total-length header)
  #define MSP2_CLI_COMMAND_FLAG_TRUNCATED     (1 << 0) // output exceeded the pageable buffer
 diff --git a/src/main/msp/msp_serial.c b/src/main/msp/msp_serial.c
-index 3f68d82..b2220cd 100644
+index 3f68d82..e5a4fd0 100644
 --- a/src/main/msp/msp_serial.c
 +++ b/src/main/msp/msp_serial.c
-@@ -614,6 +614,13 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
+@@ -40,6 +40,7 @@
+ #include "msp/msp.h"
+ 
+ #include "msp_serial.h"
++#include "fc/hitl.h"
+ 
+ #include "pg/msp.h"
+ 
+@@ -614,6 +615,13 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
              continue;
          }
  
@@ -493,7 +963,19 @@ index 3f68d82..b2220cd 100644
          // whilst port is idle, poll incoming until portState changes or no more bytes
          while (mspPort->portState == PORT_IDLE && serialRxBytesWaiting(mspPort->port)) {
              mspPort->lastActivityMs = millis();
-@@ -663,6 +670,12 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
+@@ -626,6 +634,11 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
+                 mspPort->portState = PORT_MSP_PACKET;
+                 mspPort->packetState = MSP_HEADER_START;
+             } else if ((evaluateNonMspData == MSP_EVALUATE_NON_MSP_DATA)
++#ifdef USE_HITL
++                       // A frame cut short by the simulator's side must not
++                       // be read as the CLI's '#' or the reboot character.
++                       && !hitlHeard()
++#endif
+                        && !mspPortIsPeripheral(mspPort->port->identifier)) {
+                 // evaluate the non-MSP data
+                 if (PLATFORM_SUPPORTS_SOFTWARE_BOOTLOADER && c == serialConfig()->reboot_character) {
+@@ -663,6 +676,12 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
          default:
              break;
          }
@@ -535,6 +1017,56 @@ index 2208c56..1f337c4 100644
      postProcessAccelerometer();
  
  #ifdef USE_CRSF_ACCGYRO_TELEMETRY
+diff --git a/src/main/sensors/battery.c b/src/main/sensors/battery.c
+index 76ea196..18987f5 100644
+--- a/src/main/sensors/battery.c
++++ b/src/main/sensors/battery.c
+@@ -54,6 +54,7 @@
+ #endif
+ 
+ #include "sensors/battery.h"
++#include "fc/hitl.h"
+ 
+ /**
+  * terminology: meter vs sensors
+@@ -172,6 +173,19 @@ void batteryUpdateVoltage(timeUs_t currentTimeUs)
+             break;
+     }
+ 
++#ifdef USE_HITL
++    // The simulated battery, whatever the meter source.
++    float simVoltage, simCurrent;
++    if (hitlBattery(&simVoltage, &simCurrent)) {
++        const uint16_t centivolts = lrintf(constrainf(simVoltage, 0, 655) * 100);
++        voltageMeter.unfiltered = centivolts;
++        voltageMeter.displayFiltered = centivolts;
++#if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
++        voltageMeter.sagFiltered = centivolts;
++#endif
++    }
++#endif
++
+     voltageStableUpdate(&voltageMeter);
+ 
+     DEBUG_SET(DEBUG_BATTERY, 0, voltageMeter.unfiltered);                 //!< Battery Voltage Unfiltered [unit:0.01V]
+@@ -557,6 +571,17 @@ void batteryUpdateCurrentMeter(timeUs_t currentTimeUs)
+             currentMeterReset(&currentMeter);
+             break;
+     }
++#ifdef USE_HITL
++    float simVoltage, simCurrent;
++    if (hitlBattery(&simVoltage, &simCurrent)) {
++        static float mAhDrawn;
++        const int32_t centiamps = lrintf(constrainf(simCurrent, 0, 2000) * 100);
++        currentMeter.amperage = centiamps;
++        currentMeter.amperageLatest = centiamps;
++        mAhDrawn += constrainf(simCurrent, 0, 2000) * 1000.0f * MAX(lastUpdateAt, 0) / 3.6e9f;
++        currentMeter.mAhDrawn = lrintf(mAhDrawn);
++    }
++#endif
+ }
+ 
+ uint8_t calculateBatteryPercentageRemaining(void)
 diff --git a/src/main/sensors/gyro.c b/src/main/sensors/gyro.c
 index 251650d..d2f0bc3 100644
 --- a/src/main/sensors/gyro.c
@@ -565,6 +1097,30 @@ index 251650d..d2f0bc3 100644
      if (gyro.downsampleFilterEnabled) {
          // using gyro lowpass 2 filter for downsampling
          gyro.sampleSum[X] = gyro.lowpass2FilterApplyFn((filter_t *)&gyro.lowpass2Filter[X], gyro.gyroADC[X]);
+diff --git a/src/platform/STM32/serial_usb_vcp.c b/src/platform/STM32/serial_usb_vcp.c
+index 5cb0faa..86ee5ec 100644
+--- a/src/platform/STM32/serial_usb_vcp.c
++++ b/src/platform/STM32/serial_usb_vcp.c
+@@ -207,11 +207,19 @@ static uint32_t usbTxBytesFree(const serialPort_t *instance)
+     return CDC_Send_FreeBytes();
+ }
+ 
++#if defined(USE_HITL) && defined(STM32F4)
++void usbd_cdc_SendNow(void *pdev);
++#endif
++
+ static void usbVcpEndWrite(serialPort_t *instance)
+ {
+     vcpPort_t *port = container_of(instance, vcpPort_t, port);
+     port->buffering = false;
+     usbVcpFlush(port);
++#if defined(USE_HITL) && defined(STM32F4)
++    // A whole reply is in: off at once, not at the next frame.
++    usbd_cdc_SendNow(&USB_OTG_dev);
++#endif
+ }
+ 
+ static const struct serialPortVTable usbVTable[] = {
 diff --git a/src/platform/STM32/vcpf4/usbd_conf.h b/src/platform/STM32/vcpf4/usbd_conf.h
 index e98b5d9..08068eb 100644
 --- a/src/platform/STM32/vcpf4/usbd_conf.h

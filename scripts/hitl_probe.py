@@ -64,13 +64,18 @@ def frames(buf):
             buf = buf[1:]
 
 
+FULL = False
+
+
 def request(t_us, roll, rpm):
     gyro = (roll, 0.0, 0.0)
     rate = (0.0, 0.0, 0.0)
     acc = (0.0, 0.0, 1.0)
     return msp2(CMD, struct.pack("<BBI", VERSION, 0, t_us & 0xFFFFFFFF)
                 + struct.pack("<9f", *gyro, *rate, *acc)
-                + struct.pack("<B4f", 4, *([rpm] * 4)))
+                + struct.pack("<B4f", 4, *([rpm] * 4))
+                # Battery; then vibration and noise, all none.
+                + (struct.pack("<2f", 16.8, 0.0) + struct.pack("<15f", *([0.0] * 15)) if FULL else b""))
 
 
 def main():
@@ -80,11 +85,24 @@ def main():
     ap.add_argument("--roll", type=float, default=0.0)
     ap.add_argument("--rpm", type=float, default=0.0)
     ap.add_argument("--hz", type=float, default=1000.0, help="frames a second")
+    ap.add_argument("--full", action="store_true", help="the sim's full frame: battery, vibration and noise too")
     ap.add_argument("--watch", action="store_true", help="print the flags and motors 4 times a second")
     a = ap.parse_args()
+    global FULL
+    FULL = a.full
 
     port = serial.Serial(a.port, 115200, timeout=0)
     port.reset_input_buffer()
+    # How the board is set up (version 0 changes nothing).
+    port.write(msp2(CMD, bytes([0])))
+    time.sleep(0.3)
+    got, _ = frames(port.read(4096))
+    for cmd, kind, p in got:
+        if cmd == CMD and kind == b">" and len(p) >= 10:
+            dshot, motors, bidir, gyro_hz, pid_hz, poles, reversed_ = struct.unpack("<BBBHHBB", p[1:10])
+            print("board: %s, %d motors, bidirectional DShot %s, gyro %d Hz, PID %d Hz, %d poles%s" % (
+                "DShot" if dshot else "not DShot", motors, "on" if bidir else "OFF", gyro_hz, pid_hz, poles,
+                ", motors reversed" if reversed_ else ""))
     start = time.perf_counter()
     sent = {}
     lags = []
@@ -140,8 +158,9 @@ def main():
     print("sent %d, answered %d (%.0f%%), errors %d" % (n, len(lags), 100.0 * len(lags) / n, errors))
     print("reply after: median %.2f ms, 99%% %.2f ms, worst %.2f ms" % (
         lags[len(lags) // 2] * 1e3, lags[int(len(lags) * 0.99)] * 1e3, lags[-1] * 1e3))
-    print("flags: %s%s" % ("armed " if flags & 1 else "disarmed ",
-                           "simulated" if flags & 2 else "own sensors"))
+    print("flags: %s%s%s" % ("armed " if flags & 1 else "disarmed ",
+                             "simulated" if flags & 2 else "own sensors",
+                             ", frames refused" if flags & 4 else ""))
     print("arming disabled by: %s" % (" ".join(
         name for bit, name in enumerate(ARMING) if arming & (1 << bit)) or "nothing"))
     print("motors: %s" % " ".join("%.0f" % m for m in motors))

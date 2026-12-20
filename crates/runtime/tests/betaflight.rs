@@ -216,6 +216,8 @@ fn step(fc: &mut dyn FlightController, state: &State, controls: &Controls) -> Pe
     fc.step(&FcInput {
         controls,
         imu,
+        noise: polot_core::SensorNoise::default(),
+        vibration_reference: 3400.0,
         state,
         on_ground: false,
         level: false,
