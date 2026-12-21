@@ -73,6 +73,9 @@ pub(crate) const DEFAULT_CLI: &[&str] = &[
     // whether it has armed while the configurator has the first (`serial`,
     // which did this up to 4.5, is going: ports are set by function now).
     "set msp_2_uart = UART2",
+    // The sim's GPS (Betaflight's virtual one, fed in the state packet, see
+    // `NavFeed`): altitude and position hold, GPS rescue, the home arrow.
+    "feature GPS",
 ];
 
 pub struct BetaflightConfig {
@@ -99,6 +102,8 @@ pub struct BetaflightSitl {
     last_state: Option<[f64; 18]>,
     last_rc: Option<[u16; 16]>,
     last_rotation: Quat,
+    /// The GPS and the barometer.
+    nav: NavFeed,
 }
 
 impl BetaflightSitl {
@@ -155,6 +160,7 @@ impl BetaflightSitl {
             last_state: None,
             last_rc: None,
             last_rotation: Quat::IDENTITY,
+            nav: NavFeed::default(),
         })
     }
 
@@ -197,6 +203,8 @@ impl BetaflightSitl {
         for (m, chunk) in self.motors.iter_mut().zip(packet[..16].chunks_exact(4)) {
             *m = f32::from_le_bytes(chunk.try_into().unwrap()).clamp(0.0, 1.0);
         }
+        // It answers each state packet it takes.
+        self.nav.heard();
         true
     }
 
@@ -225,7 +233,9 @@ impl FlightController for BetaflightSitl {
         if self.steps.is_multiple_of(RC_EVERY_N_STEPS) {
             self.send_rc(rc_channels(input));
         }
-        self.send_state(state_packet(input, self.time));
+        let mut state = state_packet(input, self.time);
+        self.nav.fill(&mut state, input);
+        self.send_state(state);
         self.last_rotation = input.state.rotation;
 
         self.motors.into()
@@ -344,12 +354,96 @@ pub(crate) fn state_packet(input: &FcInput, time: f64) -> [f64; 18] {
         -s.velocity.z as f64,
         s.velocity.y as f64,
         // Longitude and latitude: out of range tells the virtual GPS it has
-        // no fix. Then altitude, which also drives the barometer.
+        // no fix (`NavFeed` puts a place on the globe here). Then altitude,
+        // which also drives the barometer.
         999.0,
         999.0,
         s.position.y as f64,
         101_325.0,
     ]
+}
+
+/// How unsteady the barometer reads, metres of height: as PX4's
+/// (`px4::BARO_NOISE_M`), a real one is never still.
+pub(crate) const BARO_NOISE_M: f64 = 0.06;
+
+/// The GPS and the barometer, for Betaflight's virtual ones (the SITL's and
+/// the in-process library's): lays them into a state packet.
+///
+/// - **Position:** the GPS's report (`FcInput::gps`, ideal or realistic) as
+///   longitude, latitude, with no fix out of range so that Betaflight's GPS
+///   goes stale as a real one would.
+/// - **Velocity:** the GPS's, east, north, up.
+/// - **Altitude:** above sea level (`frames::HOME_ALTITUDE` at the map's
+///   origin), the barometer's: the true height with its noise. Betaflight
+///   makes the pressure from it, and the GPS's altitude is the same.
+///
+/// The firmware's default build (the "Gazebo bridge" one) mirrors the GPS's
+/// position about the first one it is ever sent, which Gazebo needs and we
+/// don't: so until the firmware has answered a few (`heard`), so surely
+/// has taken one (it answers the first, and any after half a second's
+/// silence, without taking it), the packets are sent at home (the map's origin), and the rest
+/// mirrored about it, which Betaflight mirrors back. Whichever feed came
+/// first, home is where it mirrors about, also in a library that stays
+/// loaded from one flight to the next.
+#[derive(Clone, Debug)]
+pub(crate) struct NavFeed {
+    /// Answers heard, up to `NavFeed::HOME_UNTIL`.
+    answers: u8,
+    noise: u64,
+}
+
+impl Default for NavFeed {
+    fn default() -> Self {
+        Self { answers: 0, noise: 0x9e37_79b9_7f4a_7c15 }
+    }
+}
+
+impl NavFeed {
+    const HOME_UNTIL: u8 = 3;
+
+    pub(crate) fn fill(&mut self, packet: &mut [f64; 18], input: &FcInput) {
+        use crate::frames::{geodetic, pressure_at, HOME_LATITUDE, HOME_LONGITUDE};
+        let gps = &input.gps;
+        let (latitude, longitude) = if self.answers < Self::HOME_UNTIL {
+            (HOME_LATITUDE, HOME_LONGITUDE)
+        } else if gps.fix == polot_core::GpsFix::None {
+            (999.0, 999.0)
+        } else {
+            let (lat, lon, _) = geodetic(gps.position);
+            (2.0 * HOME_LATITUDE - lat, 2.0 * HOME_LONGITUDE - lon)
+        };
+        let altitude = self.barometer(input);
+        packet[11] = gps.velocity.x as f64;
+        packet[12] = -gps.velocity.z as f64;
+        packet[13] = gps.velocity.y as f64;
+        packet[14] = longitude;
+        packet[15] = latitude;
+        packet[16] = altitude;
+        packet[17] = pressure_at(altitude);
+    }
+
+    /// The barometer's height above sea level, m: the true one, unsteady.
+    pub(crate) fn barometer(&mut self, input: &FcInput) -> f64 {
+        crate::frames::geodetic(input.state.position).2 + BARO_NOISE_M * self.jitter()
+    }
+
+    /// The firmware has answered a packet.
+    pub(crate) fn heard(&mut self) {
+        self.answers = self.answers.saturating_add(1);
+    }
+
+    /// Unit-variance noise, roughly normal (a sum of four uniforms).
+    fn jitter(&mut self) -> f64 {
+        let mut sum = 0.0;
+        for _ in 0..4 {
+            self.noise ^= self.noise << 13;
+            self.noise ^= self.noise >> 7;
+            self.noise ^= self.noise << 17;
+            sum += (self.noise >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+        }
+        sum * 1.732
+    }
 }
 
 /// Whether our settings are still to be laid over the saved config: on

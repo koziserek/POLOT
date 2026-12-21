@@ -22,7 +22,7 @@ extends Node3D
 ## shines through; costs frame rate), V = next
 ## view (on board, chase, from the ground), P = pause, Shift+M = prop sound on / off,
 ## - / = = props quieter / louder, M = music on / off, N = next radio station,
-## comma / full stop = previous / next song, [ / ] = music quieter / louder
+## < / > = previous / next song, full stop = mark the moment in the flight log, [ / ] = music quieter / louder
 ## (see `radio.gd`), F1 or ? = what every key does, alone on the screen,
 ## Esc = quit. On screen: U = flight readout, I = race readout and the pointer
 ## to the next gate, O = settings and system lines; each key shows or hides.
@@ -120,6 +120,10 @@ var sticks_view: Control
 var race: Node
 ## The racing line for the course and the drone flown (F3, racing_line.gd).
 var racing_line: Node3D
+## Where every flight from the start screen is written down (full stop
+## marks a moment; `_flight_log_stem`, polot_runtime's flight_log).
+const FLIGHTS_DIR := "user://flights"
+
 ## The flight director on the glass cockpit display (F8, flight_director.gd).
 var director: RefCounted = preload("res://flight_director.gd").new()
 var director_on := false
@@ -351,6 +355,9 @@ func _ready() -> void:
 	drone.set_battery_capacity_mah(battery_mah)
 	if not drone.set_gps(gps):
 		push_warning("No GPS '%s': the ideal one (there are %s)" % [gps, ", ".join(Settings.GPS_KINDS.keys())])
+	# Every flight from the start screen written down (full stop marks a moment).
+	if Settings.from_menu:
+		drone.start_flight_log(_flight_log_stem(map_path, airframe))
 	add_child(drone)
 	_apply_prop_volume(Radio.prop_volume)
 	Radio.prop_volume_changed.connect(_apply_prop_volume)
@@ -722,6 +729,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_use_fc(next)
 			KEY_F3:
 				racing_line.toggle()
+			KEY_PERIOD:
+				# Shifted, > is the next song (radio.gd).
+				if not event.shift_pressed:
+					_mark_moment()
 			KEY_F6:
 				_toggle_link_realism()
 			KEY_F7:
@@ -842,6 +853,7 @@ const HELP := [
 		["C", "helicopter: throttle hold, the motor stopped but still armed (autorotation)"],
 		["F2", "next flight controller"],
 		["F3", "racing line: the fastest line round the course for this drone"],
+		[".", "mark this moment in the flight log (every flight from the start screen is written down, as a CSV file in the flights folder)"],
 		["F6", "radio link realism: the video link fades with distance and walls, or is ideal"],
 		["F7", "GPS realism: the realistic receiver (wanders, lost under cover) or the ideal one"],
 		["F8", "flight director on the glass cockpit display: bank, pitch and speed to fly"],
@@ -886,7 +898,7 @@ const HELP := [
 	["Radio", [
 		["M", "music on / off"],
 		["N", "next station"],
-		[", / .", "previous / next song"],
+		["< / >", "previous / next song"],
 		["[ / ]", "music quieter / louder"],
 	]],
 ]
@@ -1238,6 +1250,26 @@ func _toggle_link_realism() -> void:
 		Radio.say("radio link realism off: the video link is ideal, full bitrate however far")
 	else:
 		Radio.say("radio link realism on: distance and walls fade the video link")
+
+
+## Where this flight's log goes, without ".csv": the flights folder in
+## the user's data (`FLIGHTS_DIR`), by date, map and drone.
+func _flight_log_stem(map_file: String, airframe_name: String) -> String:
+	var when := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
+	var name := "%s_%s_%s" % [when, map_file.get_file().get_basename(), airframe_name]
+	return ProjectSettings.globalize_path(FLIGHTS_DIR).path_join(name.validate_filename())
+
+
+## Full stop: mark this moment in the flight log. The first mark says where the
+## log is.
+func _mark_moment() -> void:
+	var number: int = drone.mark_moment()
+	if number == 0:
+		Radio.say("not writing this flight down (only flights from the start screen are)")
+	elif number == 1:
+		Radio.say("mark 1, in " + drone.get_flight_log_path())
+	else:
+		Radio.say("mark %d" % number)
 
 
 ## F7: the ideal GPS or the realistic one, without starting the flight or

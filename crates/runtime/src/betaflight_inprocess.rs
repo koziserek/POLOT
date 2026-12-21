@@ -24,7 +24,7 @@ use polot_core::{
 };
 use libloading::Library;
 
-use crate::betaflight::{needs_provision, provision, rc_channels, state_packet, MspWatch, DEFAULT_CLI};
+use crate::betaflight::{needs_provision, provision, rc_channels, state_packet, MspWatch, NavFeed, DEFAULT_CLI};
 
 const BFSIM_OK: c_int = 0;
 const BFSIM_REBOOT: c_int = 1;
@@ -208,6 +208,8 @@ pub struct BetaflightInProcess {
     msp: MspWatch,
     /// Makes the gyro and accelerometer samples between the sim's steps.
     sampler: SubSampler,
+    /// The GPS and the barometer.
+    nav: NavFeed,
 }
 
 impl BetaflightInProcess {
@@ -243,6 +245,7 @@ impl BetaflightInProcess {
                 steps: 0,
                 msp: MspWatch::spawn(),
                 sampler: SubSampler::default(),
+                nav: NavFeed::default(),
             }),
             Err(e) => {
                 IN_USE.store(false, Ordering::SeqCst);
@@ -260,7 +263,8 @@ impl FlightController for BetaflightInProcess {
         self.time += input.dt as f64;
         self.steps += 1;
 
-        let state = state_packet(input, self.time);
+        let mut state = state_packet(input, self.time);
+        self.nav.fill(&mut state, input);
         let rc = rc_channels(input);
         let rc_ptr = if self.steps.is_multiple_of(RC_EVERY_N_STEPS) {
             rc.as_ptr()
@@ -303,6 +307,8 @@ impl FlightController for BetaflightInProcess {
             // SAFETY: as above.
             None => unsafe { (firmware.step)(state.as_ptr(), rc_ptr, step_us, motors.as_mut_ptr()) },
         };
+        // It has taken the packet, at home if it was the first.
+        self.nav.heard();
         if status == BFSIM_OK {
             let mut out = [0.0; MAX_ROTORS];
             for (out, m) in out.iter_mut().zip(motors) {

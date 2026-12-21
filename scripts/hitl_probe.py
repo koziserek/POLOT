@@ -1,13 +1,15 @@
 """Stand in for the simulator against a hardware-in-the-loop board.
 
-    python3 hitl_probe.py PORT [SECONDS] [--roll DEG_S] [--rpm RPM] [--hz N] [--watch]
+    python3 hitl_probe.py PORT [SECONDS] [--roll DEG_S] [--rpm RPM] [--hz N] [--watch] [--nav]
 
 Sends Betaflight's MSP2_POLOT_HITL (fc/hitl.h in the patched firmware)
 --hz times a second (1000): a craft sitting level (gyro zero, accelerometer
 +1 g up, four motors at --rpm), rolling at --roll once the board is armed. Then reports what came back:
 how many replies and how late (from the frame sent to its reply), the
-board's flags and arming-disable reasons, and its motor outputs. Needs
-pyserial.
+board's flags and arming-disable reasons, and its motor outputs. With
+--nav, the barometer and GPS too: the craft 300 m north and 100 m east of
+the sim's home, climbing 20 m over the second half; Betaflight's GPS fix
+and its altitude are asked for halfway and at the end. Needs pyserial.
 """
 
 import argparse
@@ -65,9 +67,30 @@ def frames(buf):
 
 
 FULL = False
+NAV = False
+
+# The sim's home (crates/runtime/src/frames.rs) and the craft's place.
+HOME_LAT, HOME_LON, HOME_ALT = 47.397742, 8.545594, 488.0
+NORTH, EAST = 300.0, 100.0
 
 
-def request(t_us, roll, rpm):
+def pressure_at(altitude):
+    return 101325.0 * (1.0 - 2.25577e-5 * altitude) ** 5.25588
+
+
+def nav(climb, with_gps):
+    """The barometer, and now and then the GPS, as the sim sends them."""
+    import math
+    out = struct.pack("<f", pressure_at(HOME_ALT + climb))
+    if with_gps:
+        lat = HOME_LAT + math.degrees(NORTH / 6378137.0)
+        lon = HOME_LON + math.degrees(EAST / (6378137.0 * math.cos(math.radians(HOME_LAT))))
+        out += struct.pack("<iii3hHHBBHH", round(lat * 1e7), round(lon * 1e7), round((HOME_ALT + climb) * 100),
+                           0, 0, 0, 0, 0, 3, 9, 120, 250)
+    return out
+
+
+def request(t_us, roll, rpm, climb=0.0, with_gps=False):
     gyro = (roll, 0.0, 0.0)
     rate = (0.0, 0.0, 0.0)
     acc = (0.0, 0.0, 1.0)
@@ -75,7 +98,8 @@ def request(t_us, roll, rpm):
                 + struct.pack("<9f", *gyro, *rate, *acc)
                 + struct.pack("<B4f", 4, *([rpm] * 4))
                 # Battery; then vibration and noise, all none.
-                + (struct.pack("<2f", 16.8, 0.0) + struct.pack("<15f", *([0.0] * 15)) if FULL else b""))
+                + (struct.pack("<2f", 16.8, 0.0) + struct.pack("<15f", *([0.0] * 15)) if FULL or NAV else b"")
+                + (nav(climb, with_gps) if NAV else b""))
 
 
 def main():
@@ -87,9 +111,11 @@ def main():
     ap.add_argument("--hz", type=float, default=1000.0, help="frames a second")
     ap.add_argument("--full", action="store_true", help="the sim's full frame: battery, vibration and noise too")
     ap.add_argument("--watch", action="store_true", help="print the flags and motors 4 times a second")
+    ap.add_argument("--nav", action="store_true", help="the barometer and GPS too, and ask Betaflight what it makes of them")
     a = ap.parse_args()
-    global FULL
+    global FULL, NAV
     FULL = a.full
+    NAV = a.nav
 
     port = serial.Serial(a.port, 115200, timeout=0)
     port.reset_input_buffer()
@@ -112,7 +138,13 @@ def main():
     n = 0
     shown = start
     rc = ()
+    v1 = {}  # MSP v1 replies by command
+    asked_half = False
+    altitudes = []
     while time.perf_counter() - start < a.seconds:
+        if a.nav and not asked_half and time.perf_counter() - start >= a.seconds / 2 - 0.2:
+            asked_half = True
+            port.write(b"$M<" + bytes([0, 109, 109]))  # MSP_ALTITUDE
         if a.watch and last is not None and time.perf_counter() - shown >= 0.25:
             shown = time.perf_counter()
             port.write(b"$M<" + bytes([0, 105, 105]))  # MSP_RC, answered below
@@ -127,7 +159,9 @@ def main():
         # Level until armed (a craft turning while its accelerometer says it
         # sits still reads as tilted, and arming is refused); --roll after.
         armed = last is not None and last[1] & 1
-        port.write(request(t_us, a.roll if armed else 0.0, a.rpm))
+        elapsed = now - start
+        climb = max(0.0, elapsed - a.seconds / 2) / (a.seconds / 2) * 20.0
+        port.write(request(t_us, a.roll if armed else 0.0, a.rpm, climb, n % 50 == 0))
         sent[t_us & 0xFFFFFFFF] = now
         n += 1
         # Until the next frame is due, take in replies as they come (by the
@@ -135,9 +169,14 @@ def main():
         while True:
             buf += port.read(4096)
             j = buf.find(b"$M>")
-            if j >= 0 and len(buf) >= j + 6 and buf[j + 4] == 105 and len(buf) >= j + 6 + buf[j + 3]:
-                size = buf[j + 3]
-                rc = struct.unpack("<%dH" % (size // 2), buf[j + 5:j + 5 + size])
+            if j >= 0 and len(buf) >= j + 6 and len(buf) >= j + 6 + buf[j + 3]:
+                size, cmd = buf[j + 3], buf[j + 4]
+                payload = buf[j + 5:j + 5 + size]
+                if cmd == 105:
+                    rc = struct.unpack("<%dH" % (size // 2), payload)
+                elif cmd == 109:
+                    altitudes.append(struct.unpack("<i", payload[:4])[0] / 100.0)
+                v1[cmd] = payload
                 buf = buf[:j] + buf[j + 6 + size:]
             got, buf = frames(buf)
             for cmd, kind, p in got:
@@ -151,6 +190,24 @@ def main():
                 last = (version, flags, board_us, arming, motors)
             if time.perf_counter() - now >= 1.0 / a.hz:
                 break
+    if a.nav:
+        # Ask what Betaflight made of them, while still feeding the frames.
+        port.write(b"$M<" + bytes([0, 106, 106]) + b"$M<" + bytes([0, 109, 109]))
+        until = time.perf_counter() + 0.5
+        while time.perf_counter() < until:
+            port.write(request(int((time.perf_counter() - start) * 1e6), 0.0, a.rpm, 20.0, False))
+            buf += port.read(4096)
+            while True:
+                j = buf.find(b"$M>")
+                if j < 0 or len(buf) < j + 6 or len(buf) < j + 6 + buf[j + 3]:
+                    break
+                size, cmd = buf[j + 3], buf[j + 4]
+                v1[cmd] = buf[j + 5:j + 5 + size]
+                if cmd == 109:
+                    altitudes.append(struct.unpack("<i", v1[cmd][:4])[0] / 100.0)
+                buf = buf[:j] + buf[j + 6 + size:]
+            _, buf = frames(buf)
+            time.sleep(0.001)
     if last is None:
         sys.exit("no reply in %d frames (%d errors): a HITL build?" % (n, errors))
     version, flags, board_us, arming, motors = last
@@ -164,6 +221,19 @@ def main():
     print("arming disabled by: %s" % (" ".join(
         name for bit, name in enumerate(ARMING) if arming & (1 << bit)) or "nothing"))
     print("motors: %s" % " ".join("%.0f" % m for m in motors))
+    if a.nav:
+        import math
+        g = v1.get(106)
+        if g and len(g) >= 10:
+            fix, sats, lat, lon = struct.unpack("<BBii", g[:10])
+            north = math.radians(lat * 1e-7 - HOME_LAT) * 6378137.0
+            east = math.radians(lon * 1e-7 - HOME_LON) * 6378137.0 * math.cos(math.radians(HOME_LAT))
+            print("GPS: fix %d, %d satellites, %.1f m north and %.1f m east of home (sent %.0f and %.0f)" % (
+                fix, sats, north, east, NORTH, EAST))
+        else:
+            print("GPS: no answer")
+        print("altitude: %s (20 m climbed between the two)" % (
+            " then ".join("%.2f m" % h for h in altitudes) or "no answer"))
 
 
 if __name__ == "__main__":

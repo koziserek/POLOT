@@ -32,7 +32,7 @@ index cbcd6aa..97df2ed 100644
  {
      uint16_t USB_Tx_length;
 diff --git a/mk/source.mk b/mk/source.mk
-index 93f65e5..1434761 100644
+index 93f65e5..493fc34 100644
 --- a/mk/source.mk
 +++ b/mk/source.mk
 @@ -162,6 +162,7 @@ COMMON_SRC = \
@@ -43,6 +43,14 @@ index 93f65e5..1434761 100644
              fc/gps_lap_timer.c \
              fc/rc.c \
              fc/rc_adjustments.c \
+@@ -364,6 +365,7 @@ COMMON_SRC += \
+             drivers/compass/compass_mpu925x_ak8963.c \
+             drivers/compass/compass_qmc5883.c \
+             drivers/compass/compass_virtual.c \
++            io/gps_virtual.c \
+             drivers/max7456.c \
+             drivers/vtx_rtc6705.c \
+             drivers/vtx_rtc6705_soft_spi.c
 diff --git a/src/main/cli/cli.c b/src/main/cli/cli.c
 index 26299d7..46ecd57 100644
 --- a/src/main/cli/cli.c
@@ -225,10 +233,10 @@ index 56c7210..3b7da2c 100644
      if (lockMainPID() != 0) return;
 diff --git a/src/main/fc/hitl.c b/src/main/fc/hitl.c
 new file mode 100644
-index 0000000..a479b6f
+index 0000000..23f3e3f
 --- /dev/null
 +++ b/src/main/fc/hitl.c
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,543 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -274,6 +282,13 @@ index 0000000..a479b6f
 +
 +#include "fc/hitl.h"
 +
++#ifdef USE_VIRTUAL_BARO
++#include "drivers/barometer/barometer_virtual.h"
++#endif
++#ifdef USE_VIRTUAL_GPS
++#include "io/gps_virtual.h"
++#endif
++
 +#define HITL_STALE_US        100000
 +// How far the gyro is carried on past its frame's time.
 +#define HITL_EXTRAPOLATE_US  1500
@@ -305,6 +320,15 @@ index 0000000..a479b6f
 +    float accVibration[6];
 +    float gyroNoise;
 +    float accNoise;
++    // The barometer and the GPS, when sent (applied as they come).
++    bool pressureSent;
++    float pressure;
++    bool gpsSent;
++    int32_t gpsLat, gpsLon, gpsAltCm;
++    int16_t gpsVel[3];
++    uint16_t gpsSpeed, gpsCourse;
++    uint8_t gpsFix, gpsSats;
++    uint16_t gpsHAcc, gpsVAcc;
 +} in;
 +
 +// Board time minus simulator time, us: the least seen lately (the frames
@@ -631,7 +655,49 @@ index 0000000..a479b6f
 +        ok &= readFloats(src, &frame->accNoise, 1);
 +        frame->shaking = frame->referenceRpm > 0;
 +    }
++    frame->pressureSent = sbufBytesRemaining(src) >= 4;
++    if (frame->pressureSent) {
++        ok &= readFloats(src, &frame->pressure, 1);
++    }
++    frame->gpsSent = sbufBytesRemaining(src) >= HITL_GPS_BYTES;
++    if (frame->gpsSent) {
++        frame->gpsLat = (int32_t)sbufReadU32(src);
++        frame->gpsLon = (int32_t)sbufReadU32(src);
++        frame->gpsAltCm = (int32_t)sbufReadU32(src);
++        for (int i = 0; i < 3; i++) {
++            frame->gpsVel[i] = (int16_t)sbufReadU16(src);
++        }
++        frame->gpsSpeed = sbufReadU16(src);
++        frame->gpsCourse = sbufReadU16(src);
++        frame->gpsFix = sbufReadU8(src);
++        frame->gpsSats = sbufReadU8(src);
++        frame->gpsHAcc = sbufReadU16(src);
++        frame->gpsVAcc = sbufReadU16(src);
++    }
 +    return ok;
++}
++
++// The barometer and the GPS of a frame taken, into Betaflight's virtual
++// ones. A GPS with no fix is not passed on, and goes stale as one that has
++// lost its satellites would.
++static void takeNavigation(const typeof(in) *frame)
++{
++#ifdef USE_VIRTUAL_BARO
++    if (frame->pressureSent && frame->pressure > 0) {
++        virtualBaroSet(lrintf(frame->pressure), 2500);
++    }
++#endif
++#ifdef USE_VIRTUAL_GPS
++    if (frame->gpsSent && frame->gpsFix >= 2) {
++        const float n = frame->gpsVel[0] * 0.01f, e = frame->gpsVel[1] * 0.01f, d = frame->gpsVel[2] * 0.01f;
++        setVirtualGPS(frame->gpsLat * 1e-7, frame->gpsLon * 1e-7, frame->gpsAltCm * 0.01,
++            frame->gpsSpeed * 0.01, sqrtf(n * n + e * e + d * d), frame->gpsCourse * 0.1, n, e, d);
++        setVirtualGPSAccuracy(frame->gpsSats, frame->gpsHAcc * 10U, frame->gpsVAcc * 10U);
++    }
++#endif
++#if !defined(USE_VIRTUAL_BARO) && !defined(USE_VIRTUAL_GPS)
++    UNUSED(frame);
++#endif
 +}
 +
 +// The offset of the board's clock from the simulator's, from a frame made
@@ -667,6 +733,7 @@ index 0000000..a479b6f
 +        frame.receivedUs = now ? now : 1;
 +        in = frame;
 +        keepOffset(in.simTimeUs, now);
++        takeNavigation(&frame);
 +    }
 +
 +    uint8_t flags = 0;
@@ -715,10 +782,10 @@ index 0000000..a479b6f
 +#endif // USE_HITL
 diff --git a/src/main/fc/hitl.h b/src/main/fc/hitl.h
 new file mode 100644
-index 0000000..1539197
+index 0000000..9442257
 --- /dev/null
 +++ b/src/main/fc/hitl.h
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,154 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -785,7 +852,19 @@ index 0000000..1539197
 + *   f32 acc vibration[6], g: likewise
 + *   f32 gyro noise, deg/s per root Hz, and acc noise, g per root Hz
 + *       (white, added by the board at its own sample rates; with these the
-+ *       simulator sends its true rates and forces, the board shaking them)
++ *       simulator sends its true rates and forces, the board shaking them;
++ *       a reference speed of 0 if the simulator shakes them itself, for
++ *       the fields after these)
++ *   f32 air pressure, Pa: the barometer (the board's own is not read)
++ *   the GPS, now and then (each report, or 10 to 20 times a second):
++ *     i32 latitude, i32 longitude, degrees * 1e7
++ *     i32 altitude above sea level, cm
++ *     i16 velocity north, east, down, cm/s
++ *     u16 ground speed, cm/s, and u16 course, degrees * 10
++ *     u8  fix: 0 none (not passed on: Betaflight's GPS goes stale), 2 2D,
++ *         3 3D
++ *     u8  satellites in use
++ *     u16 accuracy across and up, cm
 + * The reply (version 2 packs the motors and channels; version 1 sent the
 + * motors as floats and 8 channels of 16 bits):
 + *   u8  version (2)
@@ -826,6 +905,7 @@ index 0000000..1539197
 +
 +#define HITL_VERSION 2
 +#define HITL_MAX_MOTORS 8U
++#define HITL_GPS_BYTES 28
 +#define HITL_CHANNELS 16U
 +#define HITL_FULL_CHANNELS 4U
 +
@@ -879,6 +959,49 @@ index 51107e3..d8674be 100644
  
      const bool useBatteryVoltage = batteryConfig()->voltageMeterSource != VOLTAGE_METER_NONE;
      setTaskEnabled(TASK_BATTERY_VOLTAGE, useBatteryVoltage);
+diff --git a/src/main/io/gps.c b/src/main/io/gps.c
+index b69a78b..3aeb913 100644
+--- a/src/main/io/gps.c
++++ b/src/main/io/gps.c
+@@ -419,6 +419,10 @@ uint8_t gnssGetMinSats(void)
+ 
+ void gpsInit(void)
+ {
++#ifdef USE_HITL
++    // The simulator's GPS (fc/hitl.c), whatever the saved settings say.
++    gpsConfigMutable()->provider = GPS_VIRTUAL;
++#endif
+     gpsDataIntervalSeconds = 0.1f;
+     gpsData.userBaudRateIndex = 0;
+     gpsData.timeouts = 0;
+diff --git a/src/main/io/gps_virtual.c b/src/main/io/gps_virtual.c
+index ef0fd81..fae8446 100644
+--- a/src/main/io/gps_virtual.c
++++ b/src/main/io/gps_virtual.c
+@@ -58,6 +58,13 @@ void setVirtualGPS(double latitude, double longitude, double altiutude, double s
+     __atomic_store_n(&updateCount, next, __ATOMIC_RELEASE);
+ }
+ 
++void setVirtualGPSAccuracy(uint8_t numSat, uint32_t hAccMm, uint32_t vAccMm)
++{
++    gpsVirtualData.numSat = numSat;
++    gpsVirtualData.acc.hAcc = hAccMm;
++    gpsVirtualData.acc.vAcc = vAccMm;
++}
++
+ void getVirtualGPS(gpsSolutionData_t *gpsSolData)
+ {
+     *gpsSolData = gpsVirtualData;
+diff --git a/src/main/io/gps_virtual.h b/src/main/io/gps_virtual.h
+index 6ece7cf..3b30c26 100644
+--- a/src/main/io/gps_virtual.h
++++ b/src/main/io/gps_virtual.h
+@@ -25,3 +25,5 @@
+ void setVirtualGPS(double latitude, double longitude, double altiutude, double velocity, double velocity3D, double course, double velNorth, double velEast, double velDown);
+ void getVirtualGPS(gpsSolutionData_t *gpsSolData);
+ uint32_t getVirtualGPSUpdateCount(void);
++// How good the last fix is: satellites used, and accuracy across and up, mm.
++void setVirtualGPSAccuracy(uint8_t numSat, uint32_t hAccMm, uint32_t vAccMm);
 diff --git a/src/main/io/serial.c b/src/main/io/serial.c
 index f5e4bfe..918c422 100644
 --- a/src/main/io/serial.c
@@ -1028,6 +1151,19 @@ index 2208c56..1f337c4 100644
      postProcessAccelerometer();
  
  #ifdef USE_CRSF_ACCGYRO_TELEMETRY
+diff --git a/src/main/sensors/barometer.c b/src/main/sensors/barometer.c
+index 5a739c0..0ab81f7 100644
+--- a/src/main/sensors/barometer.c
++++ b/src/main/sensors/barometer.c
+@@ -225,6 +225,8 @@ static bool baroDetect(baroDev_t *baroDev, baroSensor_e baroHardwareToUse)
+     default:
+         return false;
+     }
++#else
++    UNUSED(dev);
+ #endif // USE_VIRTUAL_BARO
+ 
+     switch (baroHardware) {
 diff --git a/src/main/sensors/battery.c b/src/main/sensors/battery.c
 index 76ea196..18987f5 100644
 --- a/src/main/sensors/battery.c
@@ -1108,6 +1244,30 @@ index 251650d..d2f0bc3 100644
      if (gyro.downsampleFilterEnabled) {
          // using gyro lowpass 2 filter for downsampling
          gyro.sampleSum[X] = gyro.lowpass2FilterApplyFn((filter_t *)&gyro.lowpass2Filter[X], gyro.gyroADC[X]);
+diff --git a/src/main/target/common_pre.h b/src/main/target/common_pre.h
+index b4e057f..b12e5ba 100644
+--- a/src/main/target/common_pre.h
++++ b/src/main/target/common_pre.h
+@@ -113,6 +113,19 @@
+ #define USE_DSHOT
+ #endif
+ 
++#ifdef USE_HITL
++// Hardware in the loop (fc/hitl.c): the simulator's barometer and GPS, in
++// place of any the board has.
++#ifndef USE_BARO
++#define USE_BARO
++#endif
++#define USE_VIRTUAL_BARO
++#ifndef USE_GPS
++#define USE_GPS
++#endif
++#define USE_VIRTUAL_GPS
++#endif
++
+ #ifdef USE_DSHOT
+ #define USE_DSHOT_BITBANG
+ #define USE_DSHOT_TELEMETRY
 diff --git a/src/platform/STM32/serial_usb_vcp.c b/src/platform/STM32/serial_usb_vcp.c
 index 5cb0faa..86ee5ec 100644
 --- a/src/platform/STM32/serial_usb_vcp.c

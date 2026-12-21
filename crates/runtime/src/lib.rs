@@ -11,6 +11,7 @@ pub mod betaflight;
 #[cfg(any(target_os = "linux", windows))]
 pub mod betaflight_hitl;
 pub mod betaflight_inprocess;
+pub mod flight_log;
 pub mod frames;
 pub mod host_input;
 pub mod input;

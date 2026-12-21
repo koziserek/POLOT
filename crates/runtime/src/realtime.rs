@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use polot_core::glam::Vec3;
 use polot_core::{Controls, FcLinkStats, FcStatus, FlowReading, GpsReading, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
 
+use crate::flight_log::{FlightLog, Row, STEPS_PER_ROW};
 use crate::input::{InputHub, PilotInput};
 use crate::sched::{make_responsive, Scheduling};
 
@@ -97,6 +98,10 @@ struct Shared {
     /// What the flight controller last said of itself, refreshed every
     /// `FC_STATUS_EVERY` steps.
     fc_status: Mutex<FcStatus>,
+    /// The flight log being written, if any (`Runtime::record_to`).
+    log: Mutex<Option<FlightLog>>,
+    /// Marks asked for so far (`Runtime::mark`).
+    marks: std::sync::atomic::AtomicU32,
 }
 
 /// How often, in steps, the flight controller is asked how it is.
@@ -107,6 +112,7 @@ pub struct Runtime {
     shared: Arc<Shared>,
     hub: Arc<InputHub>,
     fc_name: String,
+    rotors: usize,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -145,7 +151,10 @@ impl Runtime {
                 gps: sim.gps.reading(),
             }),
             fc_status: Mutex::new(sim.fc.status()),
+            log: Mutex::new(None),
+            marks: std::sync::atomic::AtomicU32::new(0),
         });
+        let rotors = sim.params.rotors();
         let thread = {
             let (shared, hub) = (shared.clone(), hub.clone());
             thread::Builder::new()
@@ -157,8 +166,38 @@ impl Runtime {
             shared,
             hub,
             fc_name,
+            rotors,
             thread: Some(thread),
         }
+    }
+
+    /// Write this flight down, from its first arming, to a CSV file at
+    /// `path` (see `flight_log`); any log being written is closed first.
+    pub fn record_to(&self, path: std::path::PathBuf) {
+        let old = self.shared.log.lock().unwrap().take();
+        drop(old);
+        let log = FlightLog::new(path, self.rotors);
+        *self.shared.log.lock().unwrap() = Some(log);
+    }
+
+    /// Close the flight log, if one is being written; where it went.
+    pub fn stop_recording(&self) -> Option<std::path::PathBuf> {
+        let log = self.shared.log.lock().unwrap().take();
+        log.map(|log| log.path().to_owned())
+    }
+
+    /// Where the flight log is being written, if it is.
+    pub fn recording(&self) -> Option<std::path::PathBuf> {
+        self.shared.log.lock().unwrap().as_ref().map(|log| log.path().to_owned())
+    }
+
+    /// Mark this moment in the flight log: its number (from 1), or 0 if
+    /// nothing is being written.
+    pub fn mark(&self) -> u32 {
+        if self.shared.log.lock().unwrap().is_none() {
+            return 0;
+        }
+        self.shared.marks.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn hub(&self) -> &Arc<InputHub> {
@@ -268,6 +307,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
     let mut armed = false;
     let mut height = HEIGHT_REACH;
     let mut steps = 0u32;
+    let mut logged_marks = 0u32;
     let mut stats = LoopStats::default();
     let mut window = Window::new();
     let mut deadline = Instant::now() + period;
@@ -362,6 +402,27 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
                 .world
                 .clearance_below(sim.state.position, HEIGHT_REACH)
                 .unwrap_or(HEIGHT_REACH);
+        }
+        // The flight log: a row every `STEPS_PER_ROW` steps, and one at
+        // once for a mark.
+        let marks = shared.marks.load(Ordering::Relaxed);
+        if steps.is_multiple_of(STEPS_PER_ROW) || marks != logged_marks {
+            if let Some(log) = shared.log.lock().unwrap().as_mut() {
+                let mark = if marks != logged_marks { marks } else { 0 };
+                logged_marks = marks;
+                log.push(Row {
+                    time: sim.time,
+                    armed,
+                    mode: sim.mode,
+                    input,
+                    state: sim.state,
+                    motors: sim.motor_commands,
+                    height,
+                    on_ground: sim.on_ground,
+                    gps: sim.gps.reading(),
+                    mark,
+                });
+            }
         }
         *shared.snapshot.lock().unwrap() = Snapshot {
             state: sim.state,

@@ -102,6 +102,11 @@ struct Drone {
     manual_clock: bool,
     wind: Vec3,
     battery: polot_core::BatteryMode,
+    /// The flight log's path without its ".csv" (`start_flight_log`), and
+    /// the part being written: a flight started afresh (another flight
+    /// controller, say) after one written goes on in "-2", "-3"...
+    log_stem: Option<String>,
+    log_part: u32,
     /// Which GPS the flight controller gets.
     gps: GpsMode,
     /// A racing line being worked out on a thread of its own, and then the
@@ -156,6 +161,8 @@ impl INode3D for Drone {
             manual_clock: false,
             wind: Vec3::ZERO,
             battery: polot_core::BatteryMode::default(),
+            log_stem: None,
+            log_part: 1,
             gps: GpsMode::Ideal,
             racing_line: None,
             plan_jobs: Vec::new(),
@@ -294,7 +301,26 @@ impl Drone {
         runtime.set_manual_clock(self.manual_clock);
         runtime.set_wind(self.wind);
         runtime.set_battery(self.battery);
+        if let Some(path) = self.next_log_path() {
+            runtime.record_to(path);
+        }
         self.runtime = Some(runtime);
+    }
+
+    /// Where the flight log goes: the part after any already written.
+    fn next_log_path(&mut self) -> Option<std::path::PathBuf> {
+        let stem = self.log_stem.as_ref()?;
+        loop {
+            let path = if self.log_part <= 1 {
+                std::path::PathBuf::from(format!("{stem}.csv"))
+            } else {
+                std::path::PathBuf::from(format!("{stem}-{}.csv", self.log_part))
+            };
+            if !path.exists() {
+                return Some(path);
+            }
+            self.log_part += 1;
+        }
     }
 }
 
@@ -1199,6 +1225,47 @@ impl Drone {
         if let Some(runtime) = &self.runtime {
             runtime.set_battery(self.battery);
         }
+    }
+
+    /// Write the flights down (`polot_runtime::flight_log`): to `stem`
+    /// + ".csv", from the first arming; a flight started afresh after that
+    /// (another flight controller) goes on in `stem` + "-2.csv" and so on.
+    #[func]
+    fn start_flight_log(&mut self, stem: GString) {
+        self.log_stem = Some(stem.to_string());
+        self.log_part = 1;
+        if let Some(path) = self.next_log_path() {
+            if let Some(runtime) = &self.runtime {
+                runtime.record_to(path);
+            }
+        }
+    }
+
+    /// Stop writing the flights down, and close the file.
+    #[func]
+    fn stop_flight_log(&mut self) {
+        self.log_stem = None;
+        if let Some(runtime) = &self.runtime {
+            runtime.stop_recording();
+        }
+    }
+
+    /// The file the flight is being written to ("" if none); it exists
+    /// once the craft has armed.
+    #[func]
+    fn get_flight_log_path(&self) -> GString {
+        self.runtime
+            .as_ref()
+            .and_then(|r| r.recording())
+            .map(|p| GString::from(p.to_string_lossy().as_ref()))
+            .unwrap_or_default()
+    }
+
+    /// Mark this moment in the flight log: the mark's number, from 1, or 0
+    /// if the flight is not being written.
+    #[func]
+    fn mark_moment(&self) -> i64 {
+        self.runtime.as_ref().map_or(0, |r| r.mark() as i64)
     }
 
     /// Steady wind: the velocity of the air in world coordinates, m/s.

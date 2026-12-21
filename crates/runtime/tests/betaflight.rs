@@ -198,6 +198,65 @@ fn msp_attitude() -> (f32, f32) {
     (field(0), field(2))
 }
 
+/// Ask the firmware over MSP (v1, no payload) and return the reply's payload.
+fn msp(command: u8) -> Vec<u8> {
+    let mut tcp = TcpStream::connect("127.0.0.1:5761").expect("connect MSP");
+    tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    tcp.write_all(&[b'$', b'M', b'<', 0, command, command]).unwrap();
+    let mut head = [0u8; 5];
+    tcp.read_exact(&mut head).expect("MSP reply");
+    assert_eq!((&head[..3], head[4]), (&b"$M>"[..], command));
+    let mut payload = vec![0u8; head[3] as usize + 1];
+    tcp.read_exact(&mut payload).unwrap();
+    payload.pop();
+    payload
+}
+
+/// Step the firmware in real time for `seconds`, then ask it over MSP while
+/// still stepping (the in-process one only answers while stepped).
+fn hold_and_ask(fc: &mut dyn FlightController, state: &State, seconds: f32, command: u8) -> Vec<u8> {
+    let mut next = Instant::now();
+    for _ in 0..(seconds * 1000.0) as u32 {
+        step(fc, state, &Controls::default());
+        next += Duration::from_millis(1);
+        sleep(next.saturating_duration_since(Instant::now()));
+    }
+    let asker = std::thread::spawn(move || msp(command));
+    while !asker.is_finished() {
+        step(fc, state, &Controls::default());
+        sleep(Duration::from_millis(1));
+    }
+    asker.join().unwrap()
+}
+
+/// The sim's GPS and barometer reach Betaflight's virtual ones: a 3D fix at
+/// the place of the map the craft is at, and the barometer's height
+/// following the craft's.
+fn gps_and_barometer_arrive(mut fc: Box<dyn FlightController>) {
+    const MSP_RAW_GPS: u8 = 106;
+    const MSP_ALTITUDE: u8 = 109;
+    let mut state = held_at(Quat::IDENTITY);
+    state.position = Vec3::new(120.0, 10.0, -250.0);
+    let gps = hold_and_ask(fc.as_mut(), &state, 4.0, MSP_RAW_GPS);
+    let (fix, sats) = (gps[0], gps[1]);
+    let lat = i32::from_le_bytes(gps[2..6].try_into().unwrap()) as f64 * 1e-7;
+    let lon = i32::from_le_bytes(gps[6..10].try_into().unwrap()) as f64 * 1e-7;
+    let (want_lat, want_lon, _) = polot_runtime::frames::geodetic(state.position);
+    // Metres apart, north and east.
+    let north = (lat - want_lat).to_radians() * 6_378_137.0;
+    let east = (lon - want_lon).to_radians() * 6_378_137.0 * want_lat.to_radians().cos();
+    println!("{}: GPS fix {fix}, {sats} satellites, {north:.2} m north and {east:.2} m east of the craft", fc.name());
+    assert!(fix > 0 && sats >= 5, "no GPS fix");
+    assert!(north.abs() < 1.0 && east.abs() < 1.0, "GPS in the wrong place");
+
+    let altitude = |reply: Vec<u8>| i32::from_le_bytes(reply[0..4].try_into().unwrap()) as f32 / 100.0;
+    let low = altitude(hold_and_ask(fc.as_mut(), &state, 1.0, MSP_ALTITUDE));
+    state.position.y += 20.0;
+    let high = altitude(hold_and_ask(fc.as_mut(), &state, 6.0, MSP_ALTITUDE));
+    println!("{}: altitude {low:.2} m, then 20 m higher {high:.2} m", fc.name());
+    assert!((high - low - 20.0).abs() < 2.0, "the barometer did not follow");
+}
+
 fn held_at(rotation: Quat) -> State {
     State {
         position: Vec3::new(0.0, 10.0, 0.0),
@@ -381,4 +440,20 @@ fn in_process_is_deterministic() {
         "never flew"
     );
     assert!(first == second, "two identical runs diverged");
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn sitl_gets_gps_and_barometer() {
+    let _one = exclusive();
+    let dir = Workdir::new("sitl-gps");
+    gps_and_barometer_arrive(sitl(&dir));
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn in_process_gets_gps_and_barometer() {
+    let _one = exclusive();
+    let dir = Workdir::new("inproc-gps");
+    gps_and_barometer_arrive(in_process(&dir));
 }

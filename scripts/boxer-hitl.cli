@@ -6,9 +6,12 @@
 # flashing, or:
 #   python3 scripts/fc_cli.py <port> - $(grep -v '^#' scripts/boxer-hitl.cli)
 # (with each line as one argument). The sim does the rest of the switches
-# itself (reset, readout, camera).
+# itself (reset, readout, camera). `feature GPS` takes the sim's GPS (the
+# board reads the sim's barometer and GPS, not its own), for altitude and
+# position hold, GPS rescue and the home arrow.
 aux 0 0 4 1700 2100 0 0
 aux 1 1 1 1300 1700 0 0
 aux 2 2 1 1700 2100 0 0
 aux 3 35 0 1700 2100 0 0
+feature GPS
 save

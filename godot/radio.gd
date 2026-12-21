@@ -9,7 +9,7 @@ extends Node
 ## the order of their names, one after another, and starts again after the
 ## last. MP3, Ogg Vorbis and WAV files are played.
 ##
-## M = music on / off, N = next station, comma and full stop = previous and
+## M = music on / off, N = next station, < and > = previous and
 ## next song, [ and ] = music quieter and louder. Switching stations picks
 ## each one up at the song it was left at. What was playing and how loud is
 ## remembered for next time.
@@ -79,17 +79,22 @@ func _process(_delta: float) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	if key == null or not key.pressed or key.echo or key.shift_pressed or key.ctrl_pressed or key.alt_pressed:
+	if key == null or not key.pressed or key.echo or key.ctrl_pressed or key.alt_pressed:
+		return
+	# < and > (shift with comma and full stop): the songs. A plain full
+	# stop marks the moment in the flight log (main.gd).
+	if key.shift_pressed or key.keycode in [KEY_LESS, KEY_GREATER]:
+		match key.keycode:
+			KEY_COMMA, KEY_LESS:
+				_step(-1)
+			KEY_PERIOD, KEY_GREATER:
+				_step(1)
 		return
 	match key.keycode:
 		KEY_M:
 			toggle()
 		KEY_N:
 			next_station()
-		KEY_COMMA:
-			_step(-1)
-		KEY_PERIOD:
-			_step(1)
 		KEY_BRACKETLEFT:
 			change_volume(-VOLUME_STEP)
 		KEY_BRACKETRIGHT:

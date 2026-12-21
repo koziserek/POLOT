@@ -43,11 +43,11 @@ use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
 use polot_core::{
-    FcInput, FcLinkStats, FcStatus, FlightController, Outputs, PerRotor, SensorNoise, ACCEL_SHAKE_COS,
+    FcInput, FcLinkStats, FcStatus, FlightController, GpsFix, GpsReading, Outputs, PerRotor, SensorNoise, ACCEL_SHAKE_COS,
     ACCEL_SHAKE_SIN, GYRO_SHAKE_COS, GYRO_SHAKE_SIN, MAX_ROTORS,
 };
 
-use crate::betaflight::arming_disabled_message;
+use crate::betaflight::{arming_disabled_message, NavFeed};
 use crate::input::InputHub;
 use crate::serial::{betaflight_boards, board_lock, Port};
 
@@ -186,11 +186,26 @@ pub struct BetaflightHitl {
     gone: bool,
     warning: Option<String>,
     link: FcLinkStats,
+    /// The barometer's unsteadiness.
+    nav: NavFeed,
+    /// Time since the GPS was last sent, s.
+    since_gps: f32,
     /// Where the sticks the board reports go.
     hub: Option<Arc<InputHub>>,
 }
 
 impl BetaflightHitl {
+    /// Whether the GPS's report goes with this step's frame: 20 times a
+    /// second, twice what Betaflight's virtual GPS reads.
+    fn gps_due(&mut self, dt: f32) -> bool {
+        self.since_gps += dt;
+        if self.since_gps >= GPS_EVERY_S {
+            self.since_gps = 0.0;
+            return true;
+        }
+        false
+    }
+
     /// The board on `port`, or found, to fly a craft of `rotors` motors;
     /// the sticks it reports go to `hub`.
     pub fn launch(port: Option<PathBuf>, hub: Option<Arc<InputHub>>, rotors: usize) -> io::Result<Self> {
@@ -252,6 +267,8 @@ impl BetaflightHitl {
             gone: false,
             warning,
             link: FcLinkStats::default(),
+            nav: NavFeed::default(),
+            since_gps: f32::INFINITY,
             hub: None,
         })
     }
@@ -396,6 +413,8 @@ impl FlightController for BetaflightHitl {
             rpm: &rpm,
             battery: Some((input.state.battery_voltage, input.state.battery_current)),
             shaking: Some((input.noise, input.vibration_reference, input.dt)),
+            pressure: Some(crate::frames::pressure_at(self.nav.barometer(input)) as f32),
+            gps: self.gps_due(input.dt).then(|| GpsReport::from_reading(&input.gps)),
         });
         self.send(&msp2_frame(CMD_HITL, &request));
         self.last_request = request;
@@ -517,6 +536,9 @@ fn identify(port: &Port) -> io::Result<Setup> {
     ))
 }
 
+/// How often the GPS's report is sent, s.
+const GPS_EVERY_S: f32 = 0.05;
+
 /// A request that a hardware-in-the-loop build answers with its version and
 /// setup, changing nothing; any other Betaflight with an error.
 pub(crate) fn probe() -> Vec<u8> {
@@ -552,6 +574,57 @@ pub(crate) struct Request<'a> {
     /// rotor shakes them by the nominal amount, and the step at which the
     /// noise is given per sample, s.
     pub shaking: Option<(SensorNoise, f32, f32)>,
+    /// Air pressure, Pa: the barometer.
+    pub pressure: Option<f32>,
+    /// The GPS's report, now and then.
+    pub gps: Option<GpsReport>,
+}
+
+/// One GPS report as the board takes it (see `fc/hitl.h`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct GpsReport {
+    /// Degrees * 1e7.
+    pub latitude: i32,
+    pub longitude: i32,
+    /// Above sea level, cm.
+    pub altitude_cm: i32,
+    /// North, east, down, cm/s.
+    pub velocity: [i16; 3],
+    pub ground_speed: u16,
+    /// Degrees * 10, clockwise from north.
+    pub course: u16,
+    /// 0 none, 2 2D, 3 3D.
+    pub fix: u8,
+    pub satellites: u8,
+    /// Accuracy across and up, cm.
+    pub accuracy: [u16; 2],
+}
+
+impl GpsReport {
+    pub fn from_reading(gps: &GpsReading) -> Self {
+        let (latitude, longitude, altitude) = crate::frames::geodetic(gps.position);
+        let [n, e, d] = crate::frames::ned(gps.velocity);
+        let cm = |v: f32| (v * 100.0).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let mut course = e.atan2(n).to_degrees();
+        if course < 0.0 {
+            course += 360.0;
+        }
+        Self {
+            latitude: (latitude * 1e7).round() as i32,
+            longitude: (longitude * 1e7).round() as i32,
+            altitude_cm: (altitude * 100.0).round() as i32,
+            velocity: [cm(n), cm(e), cm(d)],
+            ground_speed: (n.hypot(e) * 100.0).round().min(u16::MAX as f32) as u16,
+            course: (course * 10.0).round() as u16 % 3600,
+            fix: match gps.fix {
+                GpsFix::None => 0,
+                GpsFix::Fix2d => 2,
+                GpsFix::Fix3d => 3,
+            },
+            satellites: gps.satellites,
+            accuracy: [(gps.eph * 100.0).round().min(u16::MAX as f32) as u16, (gps.epv * 100.0).round().min(u16::MAX as f32) as u16],
+        }
+    }
 }
 
 /// The request's payload (see `fc/hitl.h`), in Betaflight's body axes (X
@@ -595,6 +668,27 @@ pub(crate) fn request(r: &Request) -> Vec<u8> {
         let per_root_hz = (2.0 * dt).sqrt();
         put(&mut p, noise.gyro_noise.to_degrees() * per_root_hz);
         put(&mut p, noise.accel_noise / STANDARD_GRAVITY * per_root_hz);
+    } else if r.pressure.is_some() || r.gps.is_some() {
+        // A reference speed of 0, so that the fields after are reached:
+        // the sim shakes the sensors itself.
+        p.extend_from_slice(&[0; 15 * 4]);
+    }
+    if r.pressure.is_some() || r.gps.is_some() {
+        put(&mut p, r.pressure.unwrap_or(0.0));
+    }
+    if let Some(g) = r.gps {
+        p.extend_from_slice(&g.latitude.to_le_bytes());
+        p.extend_from_slice(&g.longitude.to_le_bytes());
+        p.extend_from_slice(&g.altitude_cm.to_le_bytes());
+        for v in g.velocity {
+            p.extend_from_slice(&v.to_le_bytes());
+        }
+        p.extend_from_slice(&g.ground_speed.to_le_bytes());
+        p.extend_from_slice(&g.course.to_le_bytes());
+        p.push(g.fix);
+        p.push(g.satellites);
+        p.extend_from_slice(&g.accuracy[0].to_le_bytes());
+        p.extend_from_slice(&g.accuracy[1].to_le_bytes());
     }
     p
 }
@@ -809,6 +903,21 @@ mod tests {
         assert!(rates_to_betaflight(Vec3::new(0.0, 1.0, 0.0)).z > 0.0);
     }
 
+    fn level_request() -> Request<'static> {
+        Request {
+            time_us: 1234,
+            hold: false,
+            gyro: Vec3::new(0.0, 0.0, -1.0),
+            change: Vec3::ZERO,
+            accel: Vec3::new(0.0, STANDARD_GRAVITY, 0.0),
+            rpm: &[100.0; 4],
+            battery: Some((16.8, 2.5)),
+            shaking: None,
+            pressure: None,
+            gps: None,
+        }
+    }
+
     fn level(hold: bool, shaking: Option<(SensorNoise, f32, f32)>) -> Vec<u8> {
         request(&Request {
             time_us: 1234,
@@ -819,7 +928,36 @@ mod tests {
             rpm: &[100.0; 4],
             battery: Some((16.8, 2.5)),
             shaking,
+            pressure: None,
+            gps: None,
         })
+    }
+
+    #[test]
+    fn the_barometer_and_gps_follow_the_rest() {
+        let gps = GpsReport { latitude: 473_977_420, fix: 3, satellites: 9, accuracy: [150, 300], ..GpsReport::default() };
+        let base = level(false, None).len();
+        let p = request(&Request { pressure: Some(95_000.5), gps: Some(gps), ..level_request() });
+        // The shaking's place held with zeros (a reference speed of 0).
+        assert_eq!(p.len(), base + 15 * 4 + 4 + 28);
+        assert!(p[base..base + 60].iter().all(|&b| b == 0));
+        assert_eq!(f32::from_le_bytes(p[base + 60..base + 64].try_into().unwrap()), 95_000.5);
+        let g = &p[base + 64..];
+        assert_eq!(i32::from_le_bytes(g[0..4].try_into().unwrap()), 473_977_420);
+        assert_eq!((g[22], g[23]), (3, 9));
+        assert_eq!(u16::from_le_bytes(g[26..28].try_into().unwrap()), 300);
+    }
+
+    #[test]
+    fn a_gps_report_heads_as_a_compass_does() {
+        let east = GpsReading { velocity: Vec3::new(5.0, 0.0, 0.0), fix: GpsFix::Fix3d, ..GpsReading::default() };
+        let r = GpsReport::from_reading(&east);
+        assert_eq!((r.course, r.ground_speed, r.velocity), (900, 500, [0, 500, 0]));
+        let north_and_down = GpsReading { velocity: Vec3::new(0.0, -1.0, -2.0), ..GpsReading::default() };
+        let r = GpsReport::from_reading(&north_and_down);
+        assert_eq!((r.course, r.velocity, r.fix), (0, [200, 0, 100], 0));
+        let home = GpsReport::from_reading(&GpsReading::default());
+        assert_eq!(home.altitude_cm, (crate::frames::HOME_ALTITUDE * 100.0) as i32);
     }
 
     #[test]

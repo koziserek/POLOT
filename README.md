@@ -1472,7 +1472,17 @@ say so).
 When the sim pauses, the board stays armed but sees a craft standing
 still, and keeps its PID's I-term at nothing, so the flight goes on when
 the sim does (it will not arm while paused). If the sim stops talking to
-it for a tenth of a second, it disarms. On starting, the sim checks how the board is set up: it wants
+it for a tenth of a second, it disarms.
+
+The board also takes the sim's **barometer** (the air pressure at the
+craft's height, never quite still) with every frame, and its **GPS** (the
+ideal or the realistic receiver, F7: position, velocity, satellites and
+accuracy) twenty times a second, in place of any the board has. Betaflight's
+altitude and position hold, GPS rescue, its home distance and arrow then
+work as on a real craft; `feature GPS` turns its GPS on
+(`scripts/boxer-hitl.cli` has it). A realistic GPS that has lost its fix
+sends nothing, and Betaflight's goes stale as a real one would. The
+firmware for 0.9.1 and the sim's after it work together, without either. On starting, the sim checks how the board is set up: it wants
 DShot, as many motors as the craft has, and `yaw_motors_reversed` off, and
 says if bidirectional DShot is off (the RPM filter then has nothing).
 
@@ -2044,6 +2054,14 @@ godot --path godot -- --map=res://maps/valley.tscn --fc=betaflight
 Without this the sim flies with the built-in controller. See "Flight
 controllers" above.
 
+Both builds (the SITL process and the in-process library) get the sim's
+GPS and barometer through Betaflight's virtual ones: the GPS's place on the
+globe (the map's origin near Zurich, as for PX4 and ArduPilot) and
+velocity, ideal or realistic (F7; with no fix, none, and Betaflight's goes
+stale), and the barometer's height above sea level, never quite still.
+`feature GPS` is among the sim's own settings. Betaflight's virtual GPS
+always says 12 satellites, whatever the realistic receiver has.
+
 ### Stick input
 
 On Linux the sim reads a gamepad or USB radio directly, which needs read
@@ -2401,14 +2419,14 @@ not to fly by.
 | Reset | B | R key | R |
 | Catapult (plane) | T key | T key | T |
 | Music on / off, next station | M, N keys | M, N keys | M, N |
-| Previous / next song | , and . keys | , and . keys | , and . |
+| Previous / next song | < and > keys | < and > keys | < and > |
 | Music quieter / louder | [ and ] keys | [ and ] keys | [ and ] |
 | Props quieter / louder | - and = keys | - and = keys | - and = |
 | What every key does | F1 or ? | F1 or ? | F1 or ? |
 
 The quad arms once the arm switch is on and throttle is below 10 %. Space
 arms and disarms with a stick device too.
-F2 switches flight controller, F3 shows the racing line (above), F6 switches the video link's realism (distance and walls fade it, or it is ideal; under Video to QGroundControl), F7 the GPS between realistic and ideal (under GPS), F8 the flight director (under Flight displays), / the flight mode (above), J and K tilt the camera down and up by 5
+F2 switches flight controller, F3 shows the racing line (above), `.` marks the moment in the flight log (below), F6 switches the video link's realism (distance and walls fade it, or it is ideal; under Video to QGroundControl), F7 the GPS between realistic and ideal (under GPS), F8 the flight director (under Flight displays), / the flight mode (above), J and K tilt the camera down and up by 5
 degrees (it starts at 25), H and L narrow and widen its field of view by 5
 degrees (vertical, starts at 95), F switches a fisheye lens on and off, B the look
 of a small camera (blur while turning and while flying fast and low, colour
@@ -2419,6 +2437,27 @@ view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
 hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off. Esc pauses the flight and shows the list of keys with "confirm exit (Q)" over it: Q leaves (to the start screen, or out), Esc again carries on. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
 (the citadel) the number keys jump between them.
+
+## The flight log
+
+Every flight begun from the start screen is written down, from its first
+arming until the level is left, as a CSV file a spreadsheet or a plotting
+tool opens: `flights/` in the game's user folder (on Linux
+`~/.local/share/godot/app_userdata/POLOT/flights/`, on Windows
+`%APPDATA%\Godot\app_userdata\POLOT\flights\`), named by date, map and
+drone. Another flight controller chosen after the craft has armed goes on
+in a file of its own (`-2`, `-3`...). A row every 10 ms
+(`crates/runtime/src/flight_log.rs`), written by a thread of its own so
+that the sim never waits for the disk: time, armed, flight mode, the
+sticks, position (east, north, up from the map's origin), height over the
+ground, speed and velocity, bank, pitch and heading, rates of turn, each
+motor's command and speed, the battery, the GPS's fix, satellites and
+position, whether on the ground, and the mark. Some 90 MB an hour of
+flying; nothing is deleted.
+
+**`.` (full stop) marks a moment**: its row has the mark's number (1, 2, 3...) in the
+last column, every other row 0, and the file is written out to the disk
+at once. The first mark says on screen where the file is.
 
 ## Text size
 
@@ -2491,7 +2530,7 @@ Music/
 
 A station plays its songs in the order of their names, one after another,
 and starts again after the last. `M` switches the music on and off, `N` goes
-to the next station, `,` and `.` to the previous and next song. Each station
+to the next station, `<` and `>` to the previous and next song. Each station
 is picked up at the song it was left at. Whether music was on, and which
 station, is remembered between starts; it keeps playing on the start screen.
 A file that will not play is passed over. `[` and `]` turn the music down
