@@ -299,8 +299,11 @@ func _ready() -> void:
 	_controller.item_selected.connect(func(_i: int) -> void: _show_curves_button())
 	_drone.item_selected.connect(func(_i: int) -> void: _suit_controllers())
 
-	var realism := _pair(right, "Realism: GPS (PX4, ArduPilot)", "Realism: battery")
+	var realism := _pair(right, "Realism: GPS", "Realism: battery")
 	_gps = _choice(realism[0])
+	var gps_heading := realism[0].get_child(0) as Label
+	gps_heading.mouse_filter = Control.MOUSE_FILTER_PASS
+	gps_heading.tooltip_text = "For PX4, ArduPilot and Betaflight; the built-in controller flies without GPS"
 	for id in Settings.GPS_KINDS:
 		_gps.add_item(Settings.GPS_KINDS[id])
 	_gps.select(maxi(Settings.GPS_KINDS.keys().find(Settings.gps), 0))

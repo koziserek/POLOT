@@ -32,7 +32,7 @@ const CONTROLLER_NAMES := {
 	"rotorflight-sitl": "Rotorflight SITL (helicopter)",
 }
 
-## The GPS a flight controller that navigates by it (PX4, ArduPilot) is
+## The GPS a flight controller that navigates by it (PX4, ArduPilot, Betaflight) is
 ## given: the truth, or a receiver as real ones are, which wanders by a
 ## metre or two and loses its fix under a roof (`Drone.set_gps`).
 const GPS_KINDS := {
