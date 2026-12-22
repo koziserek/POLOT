@@ -175,8 +175,9 @@ func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades:
 
 ## The tiny whoop: a ring round each prop, the four joined by a plastic
 ## frame, a canopy over the camera and the board, the battery slung under.
-## Drawn to the measures of `whoop()` in crates/core/src/airframe.rs.
-func setup_whoop(layout: PackedVector4Array, prop_radius: float) -> void:
+## Drawn to the measures of `whoop()` and `air75()` in
+## crates/core/src/airframe.rs; props of `blades` blades.
+func setup_whoop(layout: PackedVector4Array, prop_radius: float, blades := 3) -> void:
 	var plastic := _mat(Color(0.95, 0.42, 0.08), 0.5, 0.0)
 	var dark := _mat(Color(0.05, 0.05, 0.06), 0.55, 0.1)
 	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
@@ -217,7 +218,7 @@ func setup_whoop(layout: PackedVector4Array, prop_radius: float) -> void:
 	light.emission = Color(1.0, 0.05, 0.02)
 	light.emission_energy_multiplier = 4.0
 	_box(Vector3(0.012, 0.003, 0.002), Vector3(0.0, hub + 0.002, 0.0125), light)
-	_rotors(layout, prop_radius, big, 3, metal, false)
+	_rotors(layout, prop_radius, big, blades, metal, false)
 
 
 ## The plane: a high-wing trainer on three wheels, drawn to the measures of

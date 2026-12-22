@@ -320,6 +320,52 @@ fn attitude_estimate_matches(mut fc: Box<dyn FlightController>) {
     }
 }
 
+/// Betaflight's outputs a few steps late, as from a board on USB.
+struct Late(Box<dyn FlightController>, std::collections::VecDeque<polot_core::Outputs>, usize);
+
+impl FlightController for Late {
+    fn step(&mut self, input: &FcInput) -> polot_core::Outputs {
+        self.1.push_back(self.0.step(input));
+        if self.1.len() > self.2 { self.1.pop_front().unwrap() } else { polot_core::Outputs::OFF }
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+}
+
+/// Climbing steadily with its orders 2 ms late, neither whoop shakes (the
+/// 65 mm one did, by 36 deg/s, while its motors were too quick).
+fn shakes_no_whoop_late() {
+    let _guard = exclusive();
+    for (airframe, throttle) in [(Airframe::Whoop, 0.62), (Airframe::Air75, 0.45)] {
+        let dir = Workdir::new("inproc-late");
+        let mut sim = Sim::with_fc(airframe.params(), Box::new(Late(in_process(&dir), Default::default(), 2)));
+        sim.reset(Vec3::ZERO, 0.0);
+        let (mut slow, mut shake, mut n) = (Vec3::ZERO, 0.0, 0);
+        for i in 0..14_000u32 {
+            let t = i as f32 * Sim::DT;
+            sim.step(&Controls {
+                armed: t > 8.0,
+                throttle: if t > 9.0 { throttle } else { 0.0 },
+                ..Controls::default()
+            });
+            let w = sim.state.angular_velocity;
+            slow += (w - slow) * (Sim::DT * 60.0);
+            if t > 11.0 {
+                shake += (w - slow).length_squared();
+                n += 1;
+            }
+        }
+        let shake = (shake / n as f32).sqrt().to_degrees();
+        println!("{airframe:?}: shakes {shake:.2} deg/s, {:.1} m up", sim.state.position.y);
+        assert!(sim.state.position.y > 1.0, "{airframe:?} never flew");
+        assert!(shake < 3.0, "{airframe:?} shakes: {shake} deg/s");
+    }
+}
+
 #[test]
 #[ignore = "needs scripts/build-betaflight.sh"]
 fn sitl_flies_the_quad() {
@@ -350,6 +396,20 @@ fn in_process_flies_the_3_inch() {
     let _guard = exclusive();
     let dir = Workdir::new("inproc-three");
     fly_airframe(in_process(&dir), Airframe::Three.params());
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn in_process_flies_the_air75() {
+    let _guard = exclusive();
+    let dir = Workdir::new("inproc-air75");
+    fly_airframe(in_process(&dir), Airframe::Air75.params());
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn in_process_does_not_shake_the_whoops_a_little_late() {
+    shakes_no_whoop_late();
 }
 
 #[test]

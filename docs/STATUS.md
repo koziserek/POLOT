@@ -35,6 +35,7 @@ pilot on the sticks.
 | --- | --- | --- | --- | --- | --- |
 | `racer`, 5" quad, 0.65 kg | yes | yes | yes | yes | no |
 | `whoop`, 65 mm, 23 g | yes | yes | not tried | not tried | no |
+| `air75`, 75 mm whoop, 35 g | yes | yes | not tried | not tried | no |
 | `three`, 3" quad, 0.22 kg | yes | yes | yes | yes | no |
 | `longrange`, 7" quad, 0.95 kg | yes | yes | yes | yes | no |
 | `heavy`, quad on 15" props, 8 kg | yes | no | yes | yes | no |
@@ -44,7 +45,7 @@ pilot on the sticks.
 | `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes | no |
 | `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | yes (its helicopter airframe) | yes |
 
-- Betaflight flies the small quads (racer, whoop, 3", 7") on its stock
+- Betaflight flies the small quads (racer, whoop, Air75, 3", 7") on its stock
   tune. Asked to fly anything else it hands over to the built-in controller
   and says so on the HUD; the start screen greys it out. `run.sh` defaults
   to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
@@ -359,7 +360,7 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   following it by hand.
 - ArduPilot following the terrain by the rangefinder, and its loiter
   tracking the ground (`SURFTRAK_MODE`), in flight.
-- The whoop on ArduPilot or PX4.
+- The whoops on ArduPilot or PX4.
 - The helicopter on PX4 in the game (only in the test harness), in the FPV
   setup's hold mode, and in missions; autorotation on PX4 (disarming is its
   kill switch, which centres the servos too).
@@ -717,6 +718,9 @@ on a Mac or Windows.
 `USE_HITL_FLIGHT`, 2026-12-22): builds for the BETAFPVG473 and the
 FLYWOOF405S_AIO; the sim restarts such a board into hardware in the loop
 before using it, tested against a pretend board. Not yet run on any board.
+It keeps the craft's flying settings: in the loop `yaw_motors_reversed` is
+ignored, the sim's GPS is on and the video transmitter is at its lowest
+(compiled, not run).
 To try, in this order, without propellers: it starts as ordinary Betaflight
 (sensors, `version`, receiver); motors turn from Configurator; the sim
 restarts it, flies it, and its motor pins stay still; it is ordinary again

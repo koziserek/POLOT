@@ -127,7 +127,7 @@ process, `POLOT_SCHED=default` the loop as well, for comparing.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are eight, a plane and a helicopter
+motors and battery. There are nine, a plane and a helicopter
 (`crates/core/src/airframe.rs`), picked on the start screen or with
 `-- --drone=<name>`:
 
@@ -135,6 +135,7 @@ motors and battery. There are eight, a plane and a helicopter
 | --- | --- | --- | --- |
 | `racer` | 5" FPV quad on 6S (the default) | 0.65 kg | 15 |
 | `whoop` | tiny whoop, 65 mm, ducted 31 mm props, 1S | 23 g | 3.3 |
+| `air75` | BetaFPV Air75 whoop, 75 mm, 40 mm props, 1S 550 mAh | 35 g | 4.5 |
 | `three` | 3" freestyle quad, 1404 motors, 4S | 0.22 kg | 15 |
 | `longrange` | 7" long-range quad with a camera, 6S | 0.95 kg | 11 |
 | `heavy` | heavy-lift quad, 15" props | 8 kg | 2.9 |
@@ -144,7 +145,10 @@ motors and battery. There are eight, a plane and a helicopter
 | `plane` | 1.5 m high-wing trainer on three wheels, 10" prop, 3S | 1.8 kg | 0.9 |
 | `heli` | 700-size model helicopter, 1.5 m rotor at 1800 rpm, 12S | 3.8 kg | (collective) |
 
-All are estimates of typical builds, as the racer is. Flat out and level
+All are estimates of typical builds, as the racer is, but for the Air75: its
+weight (21 g, and 14 g of LAVA 550 mAh pack), motors and propellers are its
+maker's, and the rest worked out from them (it hovers at about 40 % of the
+motors' signal; not compared with a real one in flight). Flat out and level
 the 15" craft make 16 to 18 m/s and the hexa 14: a prop's thrust is taken
 to run out where the air comes through it at its pitch speed, and the
 flat, low-pitch props of the big craft and the 7" are given where real ones
@@ -153,7 +157,7 @@ itself (which held them all to 12 m/s). The built-in controller,
 ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
 by how much less hard an airframe's rotors can turn it and how much more
 slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
-flies the small quads, the racer, the 3", the 7" and the tiny whoop, each
+flies the small quads, the racer, the 3", the 7" and the two whoops, each
 with its own settings folder (`betaflight/`, `betaflight-three/` and so on in
 the user-data folder), on its stock tune: the whoop's and the 3"'s rotors
 turn them as hard for their inertia as the racer's do, the 7"'s half as
@@ -1483,8 +1487,9 @@ work as on a real craft; `feature GPS` turns its GPS on
 (`scripts/boxer-hitl.cli` has it). A realistic GPS that has lost its fix
 sends nothing, and Betaflight's goes stale as a real one would. The
 firmware for 0.9.1 and the sim's after it work together, without either. On starting, the sim checks how the board is set up: it wants
-DShot, as many motors as the craft has, and `yaw_motors_reversed` off, and
-says if bidirectional DShot is off (the RPM filter then has nothing).
+DShot and as many motors as the craft has (and, with firmware from before
+`yaw_motors_reversed` was seen to, that off: it is now ignored in the loop,
+as the sim's propellers turn the usual way), and says if bidirectional DShot is off (the RPM filter then has nothing).
 
 It needs Betaflight built for your board with `patches/betaflight-hitl.patch`
 (on Betaflight 2026.12.2). Such a build **has no motor outputs**: no timer,
@@ -1573,6 +1578,12 @@ not set up at all.
 - While it is set up to fly it refuses the simulator's frames, and the sim
   sends it none.
 - `version` in Betaflight's command line says which it is doing.
+- It keeps the settings the craft flies with. In hardware in the loop three
+  are taken otherwise, without being changed: `yaw_motors_reversed` is off,
+  the sim's GPS is on (no `feature GPS` needed), and the video transmitter
+  is at its power level labelled `PIT`, or else its lowest. The simulated
+  battery's cell count does not change the PID profile either. The rest,
+  the PIDs and rates among them, are the craft's own in the sim too.
 - Take the propellers off before plugging a craft into the computer.
 
 ### Rotorflight (the helicopter)

@@ -47,7 +47,7 @@ extends Node3D
 ## `--fc=rotorflight-sitl` flies the helicopter with Rotorflight, after
 ## scripts/build-rotorflight.sh.
 ##
-## Airframes: `-- --drone=racer` (the default), `whoop`, `three`,
+## Airframes: `-- --drone=racer` (the default), `whoop`, `air75`, `three`,
 ## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
 ## Betaflight flies the small quads only.
 
@@ -410,8 +410,8 @@ func _ready() -> void:
 	drone.add_child(model)
 	if drone.is_plane():
 		model.setup_plane(drone.get_rotor_layout(), drone.get_prop_radius())
-	elif drone.get_airframe() == "whoop":
-		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius())
+	elif drone.get_airframe() in ["whoop", "air75"]:
+		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius(), 2 if drone.get_airframe() == "air75" else 3)
 	elif drone.is_heli():
 		model.setup_heli(drone.get_rotor_layout(), drone.get_prop_radius())
 	else:

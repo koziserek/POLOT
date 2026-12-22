@@ -164,7 +164,7 @@ pub(crate) fn check_setup(setup: &Setup, rotors: usize) -> Result<Option<String>
         ));
     }
     if setup.reversed {
-        return Err("the flight controller has yaw_motors_reversed on, and the sim's propellers turn the usual way: set it OFF".into());
+        return Err("the flight controller has yaw_motors_reversed on, and the sim's propellers turn the usual way: flash it with this release's firmware, which sees to that (or, on a board that flies no real craft, set it OFF)".into());
     }
     if !setup.dshot_telemetry {
         return Ok(Some("bidirectional DShot is off: the RPM filter has no motor speeds (set dshot_bidir = ON)".into()));

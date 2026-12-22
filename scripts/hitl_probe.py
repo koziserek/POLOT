@@ -258,7 +258,7 @@ def main():
                 fix, sats, north, east, NORTH, EAST))
         else:
             print("GPS: no answer")
-        print("altitude: %s (20 m climbed between the two)" % (
+        print("altitude: %s (sent: 20 m up between the two; its estimate trails, the accelerometer and GPS saying it stands still)" % (
             " then ".join("%.2f m" % h for h in altitudes) or "no answer"))
 
 

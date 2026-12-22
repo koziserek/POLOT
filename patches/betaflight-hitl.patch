@@ -78,6 +78,33 @@ index 26299d7..b6a012b 100644
  
      if (currentSystemConfig()->configResetReason != CONFIG_RESET_NONE) {
          cliPrint("# config reset:");
+diff --git a/src/main/config/feature.c b/src/main/config/feature.c
+index ca847fa..ffefd39 100644
+--- a/src/main/config/feature.c
++++ b/src/main/config/feature.c
+@@ -25,6 +25,9 @@
+ #include "platform.h"
+ 
+ #include "config/feature.h"
++#ifdef USE_HITL_FLIGHT
++#include "fc/hitl.h"
++#endif
+ #include "pg/pg.h"
+ #include "pg/pg_ids.h"
+ 
+@@ -123,6 +126,12 @@ static void featureClear(const uint32_t mask, uint32_t *features)
+ // feature is available.
+ bool featureIsEnabled(const uint32_t mask)
+ {
++#ifdef USE_HITL_FLIGHT
++    // The simulator's GPS, on a craft that has none; its settings stay so.
++    if (hitlMode() && (mask & FEATURE_GPS)) {
++        return true;
++    }
++#endif
+     return runtimeFeatureMask & mask;
+ }
+ 
 diff --git a/src/main/drivers/dshot.c b/src/main/drivers/dshot.c
 index 63635ee..c360a61 100644
 --- a/src/main/drivers/dshot.c
@@ -252,7 +279,7 @@ index 56c7210..2a74fbc 100644
      if (lockMainPID() != 0) return;
 diff --git a/src/main/fc/hitl.c b/src/main/fc/hitl.c
 new file mode 100644
-index 0000000..b24da93
+index 0000000..5828e4f
 --- /dev/null
 +++ b/src/main/fc/hitl.c
 @@ -0,0 +1,596 @@
@@ -680,7 +707,7 @@ index 0000000..b24da93
 +    sbufWriteU16(dst, gyro.sampleLooptime ? 1000000 / gyro.sampleLooptime : 0);
 +    sbufWriteU16(dst, gyro.targetLooptime ? 1000000 / gyro.targetLooptime : 0);
 +    sbufWriteU8(dst, motorConfig()->motorPoleCount);
-+    sbufWriteU8(dst, mixerConfig()->yaw_motors_reversed);
++    sbufWriteU8(dst, 0); // see hitl.h
 +#ifdef USE_HITL_FLIGHT
 +    sbufWriteU8(dst, hitlMode() ? 2 : 1);
 +#else
@@ -854,10 +881,10 @@ index 0000000..b24da93
 +#endif // USE_HITL
 diff --git a/src/main/fc/hitl.h b/src/main/fc/hitl.h
 new file mode 100644
-index 0000000..3ecd4dd
+index 0000000..3ccec72
 --- /dev/null
 +++ b/src/main/fc/hitl.h
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,182 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -974,7 +1001,8 @@ index 0000000..3ecd4dd
 + *   u16 gyro sample rate, Hz
 + *   u16 PID loop rate, Hz
 + *   u8  motor poles
-+ *   u8  1 if the motors turn the other way round (yaw_motors_reversed)
++ *   u8  0 (older builds: 1 if yaw_motors_reversed is on, which they then
++ *       followed in hardware in the loop too; this one does not)
 + *   u8  0 a build for the simulator only, 1 one that flies, flying now, 2
 + *       one that flies, in hardware in the loop now (older builds end
 + *       before this)
@@ -1089,6 +1117,56 @@ index 51107e3..fb43ef8 100644
      rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(serialConfig()->serial_update_rate_hz));
  
      const bool useBatteryVoltage = batteryConfig()->voltageMeterSource != VOLTAGE_METER_NONE;
+diff --git a/src/main/flight/mixer.c b/src/main/flight/mixer.c
+index 951d335..ffe42b7 100644
+--- a/src/main/flight/mixer.c
++++ b/src/main/flight/mixer.c
+@@ -40,6 +40,9 @@
+ 
+ #include "fc/controlrate_profile.h"
+ #include "fc/core.h"
++#ifdef USE_HITL
++#include "fc/hitl.h"
++#endif
+ #include "fc/rc.h"
+ #include "fc/rc_controls.h"
+ #include "fc/rc_modes.h"
+@@ -85,6 +88,17 @@ static inline bool autopilotStopsMotor(void)
+ 
+ static FAST_DATA_ZERO_INIT float motorMixRange;
+ 
++// (The simulator's propellers turn the usual way, whatever this craft's do.)
++static inline bool yawMotorsReversed(void)
++{
++#ifdef USE_HITL
++    if (hitlMode()) {
++        return false;
++    }
++#endif
++    return mixerConfig()->yaw_motors_reversed;
++}
++
+ float FAST_DATA_ZERO_INIT motor[MAX_SUPPORTED_MOTORS];
+ float motor_disarmed[MAX_SUPPORTED_MOTORS];
+ 
+@@ -312,7 +326,7 @@ static bool applyCrashFlipModeToMotors(void)
+ 
+     float signPitch = getRcDeflection(FD_PITCH) < 0 ? 1 : -1;
+     float signRoll = getRcDeflection(FD_ROLL) < 0 ? 1 : -1;
+-    float signYaw = (getRcDeflection(FD_YAW) < 0 ? 1 : -1) * (mixerConfig()->yaw_motors_reversed ? 1 : -1);
++    float signYaw = (getRcDeflection(FD_YAW) < 0 ? 1 : -1) * (yawMotorsReversed() ? 1 : -1);
+ 
+     float stickDeflectionLength = sqrtf(sq(stickDeflectionPitchAbs) + sq(stickDeflectionRollAbs));
+ 
+@@ -734,7 +748,7 @@ FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
+     float scaledAxisPidYaw =
+         constrainf(pidData[FD_YAW].Sum, -yawPidSumLimit, yawPidSumLimit) / PID_MIXER_SCALING;
+ 
+-    if (!mixerConfig()->yaw_motors_reversed) {
++    if (!yawMotorsReversed()) {
+         scaledAxisPidYaw = -scaledAxisPidYaw;
+     }
+ 
 diff --git a/src/main/io/gps.c b/src/main/io/gps.c
 index b69a78b..6340b3c 100644
 --- a/src/main/io/gps.c
@@ -1228,6 +1306,55 @@ index f5e4bfe..fdcfdbb 100644
  }
  
  baudRate_e lookupBaudRateIndex(uint32_t baudRate)
+diff --git a/src/main/io/vtx.c b/src/main/io/vtx.c
+index 6c5ef88..2edec00 100644
+--- a/src/main/io/vtx.c
++++ b/src/main/io/vtx.c
+@@ -34,6 +34,9 @@
+ #include "drivers/vtx_table.h"
+ 
+ #include "config/config.h"
++#ifdef USE_HITL_FLIGHT
++#include "fc/hitl.h"
++#endif
+ #include "fc/rc_modes.h"
+ #include "fc/runtime_config.h"
+ 
+@@ -123,6 +126,22 @@ void vtxInit(void)
+     }
+ }
+ 
++#ifdef USE_HITL_FLIGHT
++// On the desk, without the air that cools it in flight: the power level
++// called PIT, if its table has one, or else the lowest.
++static uint8_t hitlVtxPower(uint8_t set)
++{
++#ifdef USE_VTX_TABLE
++    for (int i = 1; i <= vtxTablePowerLevels; i++) {
++        if (memcmp(vtxTablePowerLabels[i], "PIT", 3) == 0) {
++            return i;
++        }
++    }
++#endif
++    return vtxTablePowerLevels > 0 ? 1 : set;
++}
++#endif
++
+ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
+ {
+     vtxSettingsConfig_t settings = {
+@@ -147,6 +166,11 @@ STATIC_UNIT_TESTED vtxSettingsConfig_t vtxGetSettings(void)
+         (settings.lowPowerDisarm == VTX_LOW_POWER_DISARM_UNTIL_FIRST_ARM && !ARMING_FLAG(WAS_EVER_ARMED)))) {
+         settings.power = VTX_TABLE_DEFAULT_POWER;
+     }
++#ifdef USE_HITL_FLIGHT
++    if (hitlMode()) {
++        settings.power = hitlVtxPower(settings.power);
++    }
++#endif
+ 
+     return settings;
+ }
 diff --git a/src/main/msp/msp.c b/src/main/msp/msp.c
 index ec64dd9..60b1b4f 100644
 --- a/src/main/msp/msp.c
@@ -1445,7 +1572,7 @@ index 5a739c0..7f613bb 100644
  #else
      baroReady = baroDetect(&baro.dev, BARO_VIRTUAL);
 diff --git a/src/main/sensors/battery.c b/src/main/sensors/battery.c
-index 76ea196..18987f5 100644
+index 76ea196..4cda5ee 100644
 --- a/src/main/sensors/battery.c
 +++ b/src/main/sensors/battery.c
 @@ -54,6 +54,7 @@
@@ -1476,7 +1603,21 @@ index 76ea196..18987f5 100644
      voltageStableUpdate(&voltageMeter);
  
      DEBUG_SET(DEBUG_BATTERY, 0, voltageMeter.unfiltered);                 //!< Battery Voltage Unfiltered [unit:0.01V]
-@@ -557,6 +571,17 @@ void batteryUpdateCurrentMeter(timeUs_t currentTimeUs)
+@@ -246,7 +260,13 @@ void batteryUpdatePresence(void)
+         } else {
+             batteryCellCount = autoDetectCellCount();
+ 
++#ifdef USE_HITL
++            // The simulated battery picks no PID profile: the choice is a
++            // setting, and a save would leave the real craft with it.
++            if (!ARMING_FLAG(ARMED) && !hitlMode()) {
++#else
+             if (!ARMING_FLAG(ARMED)) {
++#endif
+                 changePidProfileFromCellCount(batteryCellCount);
+             }
+         }
+@@ -557,6 +577,17 @@ void batteryUpdateCurrentMeter(timeUs_t currentTimeUs)
              currentMeterReset(&currentMeter);
              break;
      }
@@ -1495,7 +1636,7 @@ index 76ea196..18987f5 100644
  
  uint8_t calculateBatteryPercentageRemaining(void)
 diff --git a/src/main/sensors/gyro.c b/src/main/sensors/gyro.c
-index 251650d..d2f0bc3 100644
+index 251650d..0c336aa 100644
 --- a/src/main/sensors/gyro.c
 +++ b/src/main/sensors/gyro.c
 @@ -43,6 +43,7 @@
@@ -1506,7 +1647,21 @@ index 251650d..d2f0bc3 100644
  #include "fc/runtime_config.h"
  
  #ifdef USE_DYN_NOTCH_FILTER
-@@ -442,6 +443,17 @@ FAST_CODE void gyroUpdate(void)
+@@ -152,6 +153,13 @@ static bool isGyroSensorCalibrationComplete(const gyroSensor_t *gyroSensor)
+ 
+ bool gyroIsCalibrationComplete(void)
+ {
++#ifdef USE_HITL
++    // The simulated gyro needs none, and the board's own, shaken by a fan on
++    // the desk, may be at it again and again: it is not to keep it from arming.
++    if (hitlMode()) {
++        return true;
++    }
++#endif
+     for (int i = 0; i < GYRO_COUNT; i++) {
+         if (gyro.gyroEnabledBitmask & GYRO_MASK(i)) {
+             if (!isGyroSensorCalibrationComplete(&gyro.gyroSensor[i])) {
+@@ -442,6 +450,17 @@ FAST_CODE void gyroUpdate(void)
          gyro.gyroADC[Z] = adcSum[Z] / active;
      }
  

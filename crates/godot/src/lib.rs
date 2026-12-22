@@ -332,19 +332,19 @@ impl Drone {
     }
 
     /// Betaflight flies the small quads, with its stock tune: the racer it
-    /// is made for, the 3" and the 7", and the tiny whoop, whose rotors turn
-    /// it as hard for its inertia as the racer's do. Anything else gets the
+    /// is made for, the 3" and the 7", and the two whoops, whose rotors turn
+    /// them as hard for their inertia as the racer's do. Anything else gets the
     /// built-in controller and this to say why.
     fn betaflight_cannot_fly(&mut self) -> Option<GString> {
         if matches!(
             self.params.airframe,
-            Airframe::Racer | Airframe::Whoop | Airframe::Three | Airframe::LongRange
+            Airframe::Racer | Airframe::Whoop | Airframe::Air75 | Airframe::Three | Airframe::LongRange
         ) {
             return None;
         }
         self.start(None);
         Some(GString::from(
-            "Betaflight here flies the small quads only (the 5-inch racer, the 3-inch, the 7-inch and the tiny whoop): pick the built-in controller, ArduPilot or PX4 for this airframe",
+            "Betaflight here flies the small quads only (the 5-inch racer, the 3-inch, the 7-inch and the whoops): pick the built-in controller, ArduPilot or PX4 for this airframe",
         ))
     }
 
@@ -795,7 +795,7 @@ impl Drone {
         best
     }
 
-    /// Which airframe to fly: "racer", "whoop", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane" or
+    /// Which airframe to fly: "racer", "whoop", "air75", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane" or
     /// "heli". Best
     /// called before the node enters the tree; later it restarts the flight
     /// on the built-in controller. False if there is no such airframe.
