@@ -1,3 +1,80 @@
+diff --git a/lib/main/STM32F7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c b/lib/main/STM32F7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+index db2ce08..659b22a 100755
+--- a/lib/main/STM32F7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
++++ b/lib/main/STM32F7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+@@ -485,7 +485,11 @@ USBD_StatusTypeDef USBD_LL_SetSpeed(USBD_HandleTypeDef  *pdev, USBD_SpeedTypeDef
+ 
+ USBD_StatusTypeDef USBD_LL_Suspend(USBD_HandleTypeDef  *pdev)
+ {
+-  pdev->dev_old_state =  pdev->dev_state;
++  /* POLOT: told of a suspend twice, it would forget what it was before. */
++  if (pdev->dev_state != USBD_STATE_SUSPENDED)
++  {
++    pdev->dev_old_state = pdev->dev_state;
++  }
+   pdev->dev_state  = USBD_STATE_SUSPENDED;
+   return USBD_OK;
+ }
+@@ -499,7 +503,11 @@ USBD_StatusTypeDef USBD_LL_Suspend(USBD_HandleTypeDef  *pdev)
+ 
+ USBD_StatusTypeDef USBD_LL_Resume(USBD_HandleTypeDef  *pdev)
+ {
+-  pdev->dev_state = pdev->dev_old_state;
++  /* POLOT: a wake-up with no suspend before it is not to bring back an old state. */
++  if (pdev->dev_state == USBD_STATE_SUSPENDED)
++  {
++    pdev->dev_state = pdev->dev_old_state;
++  }
+   return USBD_OK;
+ }
+ 
+diff --git a/lib/main/STM32G4/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c b/lib/main/STM32G4/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+index db2ce08..659b22a 100755
+--- a/lib/main/STM32G4/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
++++ b/lib/main/STM32G4/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+@@ -485,7 +485,11 @@ USBD_StatusTypeDef USBD_LL_SetSpeed(USBD_HandleTypeDef  *pdev, USBD_SpeedTypeDef
+ 
+ USBD_StatusTypeDef USBD_LL_Suspend(USBD_HandleTypeDef  *pdev)
+ {
+-  pdev->dev_old_state =  pdev->dev_state;
++  /* POLOT: told of a suspend twice, it would forget what it was before. */
++  if (pdev->dev_state != USBD_STATE_SUSPENDED)
++  {
++    pdev->dev_old_state = pdev->dev_state;
++  }
+   pdev->dev_state  = USBD_STATE_SUSPENDED;
+   return USBD_OK;
+ }
+@@ -499,7 +503,11 @@ USBD_StatusTypeDef USBD_LL_Suspend(USBD_HandleTypeDef  *pdev)
+ 
+ USBD_StatusTypeDef USBD_LL_Resume(USBD_HandleTypeDef  *pdev)
+ {
+-  pdev->dev_state = pdev->dev_old_state;
++  /* POLOT: a wake-up with no suspend before it is not to bring back an old state. */
++  if (pdev->dev_state == USBD_STATE_SUSPENDED)
++  {
++    pdev->dev_state = pdev->dev_old_state;
++  }
+   return USBD_OK;
+ }
+ 
+diff --git a/lib/main/STM32H7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c b/lib/main/STM32H7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+index bde491e..ec17cd4 100644
+--- a/lib/main/STM32H7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
++++ b/lib/main/STM32H7/Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+@@ -544,7 +544,11 @@ USBD_StatusTypeDef USBD_LL_SetSpeed(USBD_HandleTypeDef *pdev,
+ 
+ USBD_StatusTypeDef USBD_LL_Suspend(USBD_HandleTypeDef *pdev)
+ {
+-  pdev->dev_old_state = pdev->dev_state;
++  /* POLOT: told of a suspend twice, it would forget what it was before. */
++  if (pdev->dev_state != USBD_STATE_SUSPENDED)
++  {
++    pdev->dev_old_state = pdev->dev_state;
++  }
+   pdev->dev_state = USBD_STATE_SUSPENDED;
+ 
+   return USBD_OK;
 diff --git a/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c b/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c
 index cbcd6aa..97df2ed 100644
 --- a/lib/main/STM32_USB_Device_Library/Class/cdc/src/usbd_cdc_core.c

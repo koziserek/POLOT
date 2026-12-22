@@ -1,6 +1,11 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-18, for release
+Written 2026-12-13 and last brought up to date on 2026-12-22, after release
+0.9.2 and before the next. Since 0.9.2: a Mac build, two players on a split
+screen, a board with our firmware as the radio's receiver only, firmware that
+both flies and does hardware in the loop, G4 boards tried, the Air75 and the
+Kayoumini with high-voltage packs, the citadel's own racing line and 353 more
+lines, and [a page for a first flight](GETTING_STARTED.md). What came before:
 0.9.2: the sim's barometer and GPS for Betaflight in the loop (on the pilot's own board, through the HITL firmware, and on the PC), every flight written down as a CSV file from its first arming with "." to mark a moment, and the songs on < and >; on top of 0.9.1: the RadioMaster Boxer's switches and knobs in the game (arm, flight mode, turtle, reset, readout, camera, camera angle, field of view), Betaflight's own turtle mode on a board in the loop, a tidier start screen, and Citadel V2's own picture; on top of 0.9.0: battery modes on the start screen (emptying, sagging, infinite), an emptying pack running flat, a pack of the pilot's own for each drone, and the sim's own Betaflight (SITL and in-process) on 2026.12.2, the in-process one with its gyro at 8 kHz, the RPM filter and the sim's battery; on top of 0.8.0: Betaflight on the pilot's own flight controller on Windows too, with ready-made firmware for 48 STM32F405 boards, the motors always 1 ms behind the sensors, the board making its own gyro readings at 8 kHz from the sim's motion, vibration and noise, the sim's battery on its meters, pausing holding the board armed, and a firmware with no motor outputs at all; on top of 0.7.0: Betaflight on the pilot's own flight controller, plugged in by USB (hardware in the loop, Linux so far: the sim sends the board the craft's gyro, accelerometer and motor speeds each millisecond and flies its motor outputs, the radio straight to the board's receiver; patches/betaflight-hitl.patch on Betaflight 2026.12.2, scripts to back up, flash and restore a board), the radio receiver bridge working with Betaflight 2026, and the sticks on screen (F4 or ;); on top of 0.6.2: the city's glow over the night map without the oval hole it had over the city, and the night map's picture remade; on top of 0.6.1: the night fog without its aurora-like curtains, twice as dense, under a moon a quarter as bright, and a picture for the night map on the start screen; on top of 0.6.0: Citadel v2 by night in a new fog worked out per pixel (no lighter outlines round things in it; dense in the lower tiers, lighter higher up, none on the top), the 16 nearest lanterns casting shadows and lantern light stopped at walls, and woodwork through the city (signposts, notice boards, market stalls with carts of potatoes and grain, tools, armour and weapons, balconies on the tier 1 towers, bunk beds and rugs in the big towers, ladders in short flights and hoists up the hanging gardens, all textured); on top of 0.5.4: a Windows build (64-bit Windows 10 and 11, the built-in flight controller, without the Bistro; run under Wine, not yet on Windows itself) and the helicopter's throttle hold (C or a radio switch: the motor stopped with the craft armed, on the built-in controller and ArduPilot); on top of 0.5.3: Citadel v2 by night in a moonlit haze, 800 m to see across, ground and sky meeting in it with no hard line at the horizon (and nothing drawn beyond 1280 m, so the night is faster too), a loading screen, the citadel loading about 5 s faster, the plane levelling itself in angle and horizon mode, and racing lines for Citadel v2 and its night map (1373 shipped); on top of 0.5.2: the night map without the invisible shell round the city that the drone hit (the city glow's ellipsoid had been made solid); on top of 0.5.1: Citadel v2 by night, a map of its own (moonlight from the south, stars, mist in the valleys, lanterns and lit windows, every lantern lighting the streets round it, the city's glow seen from afar), and the waterfall in streaks with spray at its foot; on top of 0.5.0: Citadel v2's fields round the city in hills, valleys and marshes (6 km square of Terrain3D, the trees and hedges on the new ground, the fields' plots carried over the hills), the outer wall, its towers and the barbican in the gothic kit's ashlar, dark (basalt to the city's marble), the kit towers on the tiers keeping their cones far off (the far forms of the kit pieces keep their size; the gothic roofs are flat slopes far off), the tower doorways on the wall-walk walled up either side of the walk, and the kits' glowing window glass dithered too (in 0.4.6 nearly every house still faded see-through); on top of 0.4.6: houses no longer see-through and flickering while they hand over between their near and far forms (the fades are dithered now, never alpha-blended), the outer wall's towers whole at the back again (the wall-walk passes through their flanks), and `nix run github:koziserek/POLOT` building again; on top of 0.4.5: Citadel v2 drawn about 1.6 times as fast (at 3840x2160 on an RTX 5090, 150 to 210 fps over the city where it was 90 to 125: the bought kits' far houses baked per square, occlusion culling, far trees as pictures, FSR 2 from 77 %), everything that used to pop in now fading, sun shadows that hold still in front of the drone, the mountain and the keel shaped and dressed as rock, a picture setting on the start screen, and a craft tumbling after a hard hit no longer spinning itself up to NaN; on top of 0.4.4: racing lines worked out ahead and shipped with the game (1267 of them, collision-checked; the planner no longer cuts through walls), on top of 0.4.3 (a crash on closing the game fixed): the video link on the flight displays, its range presets, and F6 / F7
 to switch the link's and the GPS's realism in flight; on top of 0.4.1's
 flight director on the glass cockpit (F8) and 0.4's
@@ -14,7 +19,7 @@ what to remember when coming back to it.
 ## In one paragraph
 
 A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
-1 kHz on its own thread, drawn by Godot 4.7. Nine airframes, four kinds of
+1 kHz on its own thread, drawn by Godot 4.7. Twelve airframes, four kinds of
 flight controller (a built-in one and three real firmwares running in the
 loop), several maps with generated race tracks, four styles of flight
 display. The largest map, the citadel, is a whole city: hollow ramparts,
@@ -25,7 +30,8 @@ failsafes, an offboard link tested by a program, a downward rangefinder, a
 GPS that can lose its fix under cover, an optical flow sensor that holds its
 place without one, and the on-board camera streamed to
 QGroundControl over a simulated digital video link.
-Developed and run on one Linux machine only. Almost all of the newer flying (ArduPilot, PX4, the big
+Developed on one Linux machine; run by the user on an M3 MacBook Air too, and
+never on real Windows. Almost all of the newer flying (ArduPilot, PX4, the big
 multirotors, the plane) has been verified by automated flights, not by a
 pilot on the sticks.
 
@@ -416,7 +422,9 @@ is the stable NVIDIA driver instead of the beta (`nvidiaPackages.beta` in
 `~/nixos-config/hosts/xs/configuration.nix`). A stack trace needs
 `sudo gdb -p <pid> -batch -ex "thread apply all bt 25"`.
 Not seen since: as of 2026-12-18 the user had flown for some days without
-it (still the beta driver, 595.45.04), and none of some 40 off-screen runs
+it (still the beta driver, 595.45.04). As they remember it (2026-12-22) it only
+ever happened on the islands map, whose water they suspect; the notes of that
+time do not name the map. None of some 40 off-screen runs
 (pictures, film, benchmarks, tests) on 2026-12-17 and 18 hung, though
 those do not draw into a desktop window as the game does.
 
@@ -742,7 +750,13 @@ gyro, OSD and receiver found; restarted into the loop by the probe, every
 frame answered (median 0.88 ms, 99 % 1.5 ms, worst 4 and 11 ms in two
 runs), GPS taken; ordinary again after a replug, `diff all` the same. The
 user flew the racer in the sim with it. Not hovered; the Air75 airframe not
-yet flown with it.
+yet flown with it. The same checks passed on an HDZERO_AIO15 (a minute of
+frames, median 0.85 ms). That board once stopped answering on USB, half a
+second from the Mac's charger being connected, until replugged: cause not
+known. Found meanwhile and fixed in the patch, for G4, F7 and H7: ST's USB
+library could forget that it was connected if told of a suspend twice, or of
+a wake-up with no suspend before it (not that board's trouble, by the look of
+it; built, not yet run on a board).
 It keeps the craft's flying settings: in the loop `yaw_motors_reversed` is
 ignored, the sim's GPS is on and the video transmitter is at its lowest
 (the saved values checked unchanged; the transmitter's power not measured).
@@ -772,15 +786,15 @@ out for multirotors; the racing line is not worked out for it.
 (`dist/POLOT-windows.zip`, 2.0 GB): the library cross-compiled with zig,
 Terrain3D with MinGW's GCC, Godot's Windows template. Run under Wine on
 the RTX 5090 (Vulkan): Citadel v2 by day and night drawn whole, terrain
-included, at 150 to 165 fps at 1920x1080. Not yet run on Windows itself,
-and not signed. Sticks come through Godot's joystick input there (same
+included, at 150 to 165 fps at 1920x1080. Never run on Windows itself, and
+not going to be here (no such computer): released with that said. Not signed. Sticks come through Godot's joystick input there (same
 mappings; checked in unit tests, not with a device on Windows); only the
 built-in flight controller; no real-time priority for the sim loop (under
 Wine its worst wake-up was 1.6 to 2.8 ms, 1.3 to 1.6 % of steps late).
 **macOS.** `scripts/build-release.sh --macos` builds an app for Apple
 Silicon here (`dist/POLOT-macos.zip`, 1.5 GB); run by the user on
 an M3 MacBook Air with the Boxer as a USB joystick, 2026-12-22; hardware in
-the loop from it too, on a BETAFPVG473.
+the loop from it too, on a BETAFPVG473 and an HDZERO_AIO15.
 **Other platforms** (ARM Linux, Android): shelved; the code compiles for
 them, nothing was run.
 
@@ -867,9 +881,10 @@ culling; with it, streets 108 -> 114 fps, walls even.
 1. Optical flow: fly the Citadel's mission through the barbican's tunnel
    with it (PX4), and set up ArduPilot's EKF3 to use it.
 1. Fly the new airframes and firmwares by hand and retune.
-2. The freeze: try the stable NVIDIA driver.
-3. Hardware in the loop: put off until SITL was done. Needs a decision on
-   which flight controller board.
+2. The freeze: fly the islands map long and often; if it comes back there,
+   the water first, then the stable NVIDIA driver.
+3. Hardware in the loop: turtle mode, GPS rescue and position hold flown
+   with it; an F7 and an H7 board.
 4. Citadel v2 to a steady 120 fps at 4K: the slowest frames and hitches,
    the near kit houses (still one draw per piece per square), the shadow
    pass (about 4.5 to 5 thousand draws), the bake's load time; then check it
@@ -888,3 +903,6 @@ culling; with it, streets 108 -> 114 fps, walls even.
 10. The radio through the flight controller's receiver: fly with it in the
     game and check throttle, yaw and the arm switch; measure its delay
     against the cable.
+11. Before 1.0: the next release flown by hand (both whoops, the Kayoumini, the citadel's
+    line, a split screen with two people), and a first start with no settings
+    on each system.

@@ -3,6 +3,9 @@
 FPV drone simulator with a Rust core and a Godot 4 front end, built around a
 low-latency control loop and real Betaflight firmware.
 
+**New here?** [Your first flight](docs/GETTING_STARTED.md): download, plug in,
+fly.
+
 What state it is all in, what has been checked, the caveats, and how to
 reach the firmwares' configurators: [docs/STATUS.md](docs/STATUS.md).
 
@@ -1574,8 +1577,8 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   too if built (`scripts/build-betaflight-hitl.sh`) and if it fits their
   smaller flash. G4, F7 and H7 boards are built for too (their USB is made
   to answer at once as well, and to take in a frame's packets as they
-  come); of these one has been tried, a G4 (the BETAFPVG473, from a Mac:
-  answers in 0.9 ms, median). Gyro alignment and the like do
+  come); of these two have been tried, both G4 (the BETAFPVG473 and the
+  HDZERO_AIO15, from a Mac: answers in 0.9 ms, median). Gyro alignment and the like do
   not matter: the board's own sensors are not used. For the answer to come
   back within the millisecond the patch makes the F4's USB send an answer
   at once (it waited for the next frame, and only every 16th frame at
@@ -1589,8 +1592,8 @@ sensors and motors; when the sim wants it, for hardware in the loop or only
 for its sticks, it restarts into hardware in the loop, where its motors are
 not set up at all.
 
-- **It has not been flown.** It has run on one board, a BetaFPV Air75's
-  (BETAFPVG473), without propellers: it starts as ordinary Betaflight,
+- **It has not been flown.** It has run on two boards, a BetaFPV Air75's
+  (BETAFPVG473) and an HDZero AIO15, without propellers: it starts as ordinary Betaflight,
   restarts into the loop and is ordinary again after a power cycle, its
   settings unchanged. Try yours the same way before you fly with it.
 - The mode is settled as the board starts and never changes while it runs.
@@ -2055,7 +2058,8 @@ are Linux programs), gamepads and radios are read through Godot rather
 than straight from the system (see "Stick input"), and the sim loop runs
 without real-time priority. It has been run under Wine (Vulkan on the
 RTX 5090, Citadel v2 by day and by night at 150 to 165 fps at 1920x1080,
-Terrain3D drawn), not yet on Windows itself, and the program is not
+Terrain3D drawn) and **never on Windows itself**: its maker has no Windows
+computer, and reports are welcome. The program is not
 signed, so Windows warns before running it the first time.
 
     scripts/build-release.sh --macos
@@ -2073,8 +2077,8 @@ signed ad hoc, without Apple's certificate: macOS blocks a downloaded copy
 until it is allowed in System Settings, Privacy & Security. The built-in
 flight controller flies, and Betaflight on a board of your own; the Bistro
 is left out. It has been
-run on an M3 MacBook Air with a radio as a USB joystick; not tried yet:
-hardware in the loop from a Mac.
+run on an M3 MacBook Air, with a radio as a USB joystick and with Betaflight
+on a board (hardware in the loop).
 
 `-- --shot=FILE [--shot-after=SECONDS]` on any build saves what the screen
 shows after that long (10 s by default) and quits: a build handed out
@@ -2232,7 +2236,7 @@ channel: Betaflight on AUX2 (angle and horizon are added to its saved
 configuration on the next start, over whatever is there), ArduPilot on
 channel 5 and PX4 on channel 6. Planes have acro and view only. On the start screen a
 flight controller that does not fly the drone chosen is greyed out
-(Betaflight flies the small quads only: racer, 3", 7" and whoop). Not in the
+(Betaflight flies the small quads only: racer, 2.5", 3", 7" and the whoops). Not in the
 flying school, which sets its own help.
 
 ### Missions with QGroundControl
