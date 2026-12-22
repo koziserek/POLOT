@@ -881,11 +881,11 @@ culling; with it, streets 108 -> 114 fps, walls even.
 
 Its blockers, fixed: a small quad could fall through the ground at speed
 (contact is now looked at along the way); a flyable board restarted out of the
-loop could arm on the desk (not now, until its power is cut; built, not yet
-run on a board); `fc-image.sh` could have written to another STM32 in its
-bootloader; the Boxer's switch layout was every radio's; nothing checked a
-release (`scripts/check.sh`); the firmware went out without its licence. Its
-other findings, open, the first ones first:
+loop could arm on the desk (not now, until its power is cut; checked on an
+HDZERO_AIO15 and a BETAFPVG473); `fc-image.sh` could have written to another
+STM32 in its bootloader; the Boxer's switch layout was every radio's; nothing
+checked a release (`scripts/check.sh`); the firmware went out without its
+licence. Its other findings, open, the first ones first:
 
 - a low picture setting, full screen and a frame cap: nothing for a weak
   graphics card, and an M3 Air runs flat out;
