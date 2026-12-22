@@ -145,6 +145,102 @@ index 85a8c37..e9eccb4 100644
  #ifdef USE_DSHOT_BITBANG
              if (isDshotBitbangActive(motorDevConfig)) {
                  success = dshotBitbangDevInit(&motorDevice, motorDevConfig);
+diff --git a/src/main/drivers/serial_tcp.c b/src/main/drivers/serial_tcp.c
+index a922cc7..c5889c9 100644
+--- a/src/main/drivers/serial_tcp.c
++++ b/src/main/drivers/serial_tcp.c
+@@ -45,6 +45,40 @@ static tcpPort_t tcpSerialPorts[SERIAL_PORT_COUNT];
+ static bool tcpPortInitialized[SERIAL_PORT_COUNT];
+ static bool tcpStart = false;
+ 
++#ifdef SITL_INPROCESS
++// The library that has the sockets (dyad) knows nothing of threads: the
++// firmware's thread wrote to a connection while the sockets' own sent from
++// it, and now and then the heap was left in ruins. Here only the sockets'
++// thread touches it: the firmware leaves what it writes in the port's buffer,
++// and `tcpDrain` takes it from there. This is held while dyad runs, and to
++// open a port.
++pthread_mutex_t dyadLock = PTHREAD_MUTEX_INITIALIZER;
++
++// From the sockets' thread, `dyadLock` held.
++void tcpDrain(void)
++{
++    for (unsigned id = 0; id < SERIAL_PORT_COUNT; id++) {
++        tcpPort_t *s = &tcpSerialPorts[id];
++        if (!tcpPortInitialized[id] || !s->port.txBuffer) {
++            continue;
++        }
++        pthread_mutex_lock(&s->txLock);
++        if (s->conn) {
++            if (s->port.txBufferHead < s->port.txBufferTail) {
++                dyad_write(s->conn, (const void *)&s->port.txBuffer[s->port.txBufferTail], s->port.txBufferSize - s->port.txBufferTail);
++                s->port.txBufferTail = 0;
++            }
++            if (s->port.txBufferHead != s->port.txBufferTail) {
++                dyad_write(s->conn, (const void *)&s->port.txBuffer[s->port.txBufferTail], s->port.txBufferHead - s->port.txBufferTail);
++            }
++        }
++        // (With nobody there it is lost, as down an open wire.)
++        s->port.txBufferTail = s->port.txBufferHead;
++        pthread_mutex_unlock(&s->txLock);
++    }
++}
++#endif
++
+ bool tcpIsStart(void)
+ {
+     return tcpStart;
+@@ -124,7 +158,22 @@ static tcpPort_t* tcpReconfigure(tcpPort_t *s, int id)
+     return s;
+ }
+ 
++#ifdef SITL_INPROCESS
++static serialPort_t *openPort(serialPortIdentifier_e identifier, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_e mode, portOptions_e options);
++
+ serialPort_t *serTcpOpen(serialPortIdentifier_e identifier, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_e mode, portOptions_e options)
++{
++    pthread_mutex_lock(&dyadLock);
++    serialPort_t *port = openPort(identifier, rxCallback, rxCallbackData, baudRate, mode, options);
++    pthread_mutex_unlock(&dyadLock);
++    return port;
++}
++
++static serialPort_t *openPort(
++#else
++serialPort_t *serTcpOpen(
++#endif
++    serialPortIdentifier_e identifier, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_e mode, portOptions_e options)
+ {
+     tcpPort_t *s = NULL;
+ 
+@@ -234,6 +283,10 @@ static void tcpWrite(serialPort_t *instance, uint8_t ch)
+ 
+ void tcpDataOut(tcpPort_t *instance)
+ {
++#ifdef SITL_INPROCESS
++    UNUSED(instance); // see tcpDrain
++    return;
++#endif
+     tcpPort_t *s = (tcpPort_t *)instance;
+     if (s->conn == NULL) return;
+     pthread_mutex_lock(&s->txLock);
+diff --git a/src/main/drivers/serial_tcp.h b/src/main/drivers/serial_tcp.h
+index a391e10..559c134 100644
+--- a/src/main/drivers/serial_tcp.h
++++ b/src/main/drivers/serial_tcp.h
+@@ -26,7 +26,12 @@
+ #include "io/serial.h"
+ 
+ #define RX_BUFFER_SIZE    1400
++#ifdef SITL_INPROCESS
++// Holds a whole `dump all` until the sockets' thread comes for it.
++#define TX_BUFFER_SIZE    65536
++#else
+ #define TX_BUFFER_SIZE    1400
++#endif
+ 
+ typedef struct {
+     serialPort_t port;
 diff --git a/src/main/fc/tasks.c b/src/main/fc/tasks.c
 index 51107e3..13e1abe 100644
 --- a/src/main/fc/tasks.c
@@ -291,7 +387,7 @@ index 3759c26..2ebdf3a 100644
  
  typedef void* ADC_TypeDef; // Dummy definition for ADC_TypeDef
 diff --git a/src/platform/SIMULATOR/sitl.c b/src/platform/SIMULATOR/sitl.c
-index a24de36..5a010cf 100644
+index a24de36..d40d11e 100644
 --- a/src/platform/SIMULATOR/sitl.c
 +++ b/src/platform/SIMULATOR/sitl.c
 @@ -114,6 +114,51 @@ static char simulator_ip[32] = "127.0.0.1";
@@ -382,7 +478,30 @@ index a24de36..5a010cf 100644
  
  #if ENABLE_SIMULATOR_GYROPID_SYNC
      pthread_mutex_unlock(&mainLoopLock); // can run main loop
-@@ -592,6 +642,10 @@ void systemInit(void)
+@@ -554,9 +604,22 @@ static void* tcpThread(void* data)
+     dyad_setTickInterval(0.2f);
+     dyad_setUpdateTimeout(0.01f);
+ 
++#ifdef SITL_INPROCESS
++    extern pthread_mutex_t dyadLock;
++    void tcpDrain(void);
++    dyad_setUpdateTimeout(0.002f);
+     while (workerRunning) {
++        pthread_mutex_lock(&dyadLock);
++        tcpDrain();
+         dyad_update();
++        pthread_mutex_unlock(&dyadLock);
++        delayMicroseconds_real(50); // let somebody else have the lock
+     }
++#else
++    while (workerRunning) {
++        dyad_update();
++    }
++#endif
+ 
+     dyad_shutdown();
+     printf("tcpThread end!!\n");
+@@ -592,6 +655,10 @@ void systemInit(void)
          exit(1);
      }
  
@@ -393,7 +512,7 @@ index a24de36..5a010cf 100644
      ret = udpInit(&pwmLink, simulator_ip, PORT_PWM, false);
      printf("[SITL] init PwmOut UDP link to gazebo %s:%d...%d\n", simulator_ip, PORT_PWM, ret);
  
-@@ -622,6 +676,9 @@ void systemReset(void)
+@@ -622,6 +689,9 @@ void systemReset(void)
      printf("[system]Reset!\n");
      workerRunning = false;
      pthread_join(tcpWorker, NULL);
@@ -403,7 +522,7 @@ index a24de36..5a010cf 100644
      pthread_join(udpWorker, NULL);
      exit(0);
  }
-@@ -632,6 +689,9 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
+@@ -632,6 +702,9 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
      printf("[system]ResetToBootloader!\n");
      workerRunning = false;
      pthread_join(tcpWorker, NULL);
@@ -413,7 +532,7 @@ index a24de36..5a010cf 100644
      pthread_join(udpWorker, NULL);
      exit(0);
  }
-@@ -644,6 +704,9 @@ void timerInit(void)
+@@ -644,6 +717,9 @@ void timerInit(void)
  void failureMode(failureMode_e mode)
  {
      printf("[failureMode]!!! %d\n", mode);
@@ -423,7 +542,7 @@ index a24de36..5a010cf 100644
      while (1);
  }
  
-@@ -678,6 +741,14 @@ uint64_t millis64_real(void)
+@@ -678,6 +754,14 @@ uint64_t millis64_real(void)
  
  uint64_t micros64(void)
  {
@@ -438,7 +557,7 @@ index a24de36..5a010cf 100644
      static uint64_t last = 0;
      static uint64_t out = 0;
      uint64_t now = nanos64_real();
-@@ -690,6 +761,9 @@ uint64_t micros64(void)
+@@ -690,6 +774,9 @@ uint64_t micros64(void)
  
  uint64_t millis64(void)
  {
@@ -448,7 +567,7 @@ index a24de36..5a010cf 100644
      static uint64_t last = 0;
      static uint64_t out = 0;
      uint64_t now = nanos64_real();
-@@ -745,6 +819,10 @@ static void microsleep(uint32_t usec)
+@@ -745,6 +832,10 @@ static void microsleep(uint32_t usec)
  
  void delayMicroseconds(uint32_t us)
  {
@@ -459,7 +578,7 @@ index a24de36..5a010cf 100644
      microsleep(us / simRate);
  }
  
-@@ -755,6 +833,10 @@ void delayMicroseconds_real(uint32_t us)
+@@ -755,6 +846,10 @@ void delayMicroseconds_real(uint32_t us)
  
  void delay(uint32_t ms)
  {
@@ -470,7 +589,7 @@ index a24de36..5a010cf 100644
      uint64_t start = millis64();
  
      while ((millis64() - start) < ms) {
-@@ -786,11 +868,21 @@ pwmOutputPort_t *pwmGetMotors(void)
+@@ -786,11 +881,21 @@ pwmOutputPort_t *pwmGetMotors(void)
  
  static float pwmConvertFromExternal(uint16_t externalValue)
  {
@@ -492,7 +611,7 @@ index a24de36..5a010cf 100644
      return (uint16_t)motorValue;
  }
  
-@@ -833,7 +925,18 @@ static void pwmCompleteMotorUpdate(void)
+@@ -833,7 +938,18 @@ static void pwmCompleteMotorUpdate(void)
      for (int i = 0; i < 4; i++) {
          pwmPkt.motor_speed[i] = motorsPwm[i] / outScale;
      }
@@ -511,7 +630,7 @@ index a24de36..5a010cf 100644
      // get one "fdm_packet" can only send one "servo_packet"!!
      if (pthread_mutex_trylock(&updateLock) != 0) return;
      udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet));
-@@ -1035,3 +1138,150 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
+@@ -1035,3 +1151,150 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
  {
      UNUSED(pSerialPinConfig);
  }
