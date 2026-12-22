@@ -624,8 +624,13 @@ impl Drone {
     /// out one map with each of its tracks in turn.
     #[func]
     fn copy_colliders_from(&mut self, other: Gd<Drone>) -> bool {
-        let Some(world) = other.bind().building.clone() else {
+        if self.building.is_none() {
             return false;
+        }
+        // (Once in the tree the other's is finished, and used by its sim.)
+        let world = {
+            let other = other.bind();
+            other.building.clone().unwrap_or_else(|| (*other.world).clone())
         };
         self.building = Some(world);
         true
@@ -1347,12 +1352,27 @@ impl Drone {
         }
     }
 
+    /// Two players on a split screen: this drone is player `seat`'s, 1 or 2
+    /// (0: a flight alone). Each reads a device of its own, the first
+    /// player's chosen first. Before the drone enters the tree.
+    #[func]
+    fn set_seat(&mut self, seat: i64) {
+        self.hub.set_seat(seat.clamp(0, 2) as u8);
+    }
+
     /// Whether the gamepads and radios are read straight from the OS (on
     /// Linux). Where not, the game passes on its own joystick input with
     /// `feed_joystick` every frame.
     #[func]
     fn has_direct_input(&self) -> bool {
         self.direct_input
+    }
+
+    /// Whether a radio receiver on a flight controller is flying the craft,
+    /// or is the only thing chosen to: no joystick is to be passed on.
+    #[func]
+    fn flies_by_receiver(&self) -> bool {
+        self.hub.flies_by_receiver()
     }
 
     /// The joystick `name` (empty: none) as the engine reads it: `known`

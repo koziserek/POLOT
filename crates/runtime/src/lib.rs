@@ -23,7 +23,7 @@ pub mod sched;
 pub mod sound;
 pub mod video;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod crsf_input;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod serial;
@@ -59,20 +59,17 @@ use std::time::{Duration, Instant};
 static READERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 static READERS_STOP: AtomicBool = AtomicBool::new(false);
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn keep_reader(thread: JoinHandle<()>) {
     let mut readers = READERS.lock().unwrap();
     readers.retain(|t| !t.is_finished());
     readers.push(thread);
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn readers_stopping() -> bool {
     READERS_STOP.load(Ordering::Relaxed)
 }
 
 /// A reader's wait between looks for a device, cut short when told to stop.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn reader_nap(length: Duration) {
     let until = Instant::now() + length;
     while !readers_stopping() && Instant::now() < until {
@@ -92,43 +89,39 @@ pub fn stop_device_readers() {
 }
 
 /// The names of the gamepads and radios plugged in, for choosing among
-/// (`InputMap::device`), and `RECEIVER` if a flight controller that could
-/// have a radio receiver on it is. Empty where there is no direct backend.
+/// (`InputMap::device`), where they are read straight from the OS (on Linux;
+/// elsewhere the host knows them), and `RECEIVER` if a flight controller
+/// that could have a radio receiver on it is.
 pub fn stick_device_names() -> Vec<String> {
     #[cfg(target_os = "linux")]
-    {
-        let mut names = evdev_input::device_names();
-        if crsf_input::board_present() {
-            names.push(RECEIVER.to_owned());
-        }
-        names
-    }
+    let mut names = evdev_input::device_names();
     #[cfg(not(target_os = "linux"))]
-    {
-        Vec::new()
+    let mut names = Vec::new();
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    if crsf_input::board_present() {
+        names.push(RECEIVER.to_owned());
     }
+    names
 }
 
 /// Start reading sticks straight from the OS, bypassing the game engine.
 /// Returns false where no direct backend exists; the host should then feed
-/// the hub itself.
+/// the hub its joysticks itself (a radio receiver on a flight controller is
+/// read here all the same).
 pub fn spawn_device_reader(hub: &Arc<InputHub>) -> bool {
+    // `POLOT_INPUT=off`: no device is read at all, so that whatever drives
+    // the sticks from the host (a film script, a test) is not disturbed by a
+    // gamepad that happens to be plugged in.
+    if std::env::var_os("POLOT_INPUT").is_some_and(|v| v == "off") || readers_stopping() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
-    {
-        // `POLOT_INPUT=off`: no device is read at all, so that whatever
-        // drives the sticks from the host (a film script, a test) is not
-        // disturbed by a gamepad that happens to be plugged in.
-        if std::env::var_os("POLOT_INPUT").is_some_and(|v| v == "off") || readers_stopping() {
-            return false;
-        }
-        evdev_input::spawn(hub);
-        // And a radio receiver behind a flight controller's USB port.
+    evdev_input::spawn(hub);
+    // And a radio receiver behind a flight controller's USB port: the first
+    // player's, where there are two.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    if hub.seat() != 2 {
         crsf_input::spawn(hub);
-        true
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = hub;
-        false
-    }
+    cfg!(target_os = "linux")
 }

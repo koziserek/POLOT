@@ -5,9 +5,6 @@
 // the nearer level drops out over the same stretch of distance the farther
 // one comes in over, and they pick opposite pixels of one pattern.
 
-/// Where the camera is, set every frame by vegetation.gd. (The built-in
-/// camera position is the light's while shadows are drawn.)
-uniform vec3 eye;
 /// Distances (m) between which this level comes in, and goes out.
 uniform vec2 fade_in = vec2(-2.0, -1.0);
 uniform vec2 fade_out = vec2(1.0e9, 2.0e9);
@@ -18,10 +15,12 @@ uniform vec2 fade_out = vec2(1.0e9, 2.0e9);
 uniform vec2 shadow_in = vec2(-2.0, -1.0);
 uniform vec2 shadow_out = vec2(1.0e9, 2.0e9);
 
-/// How far in (x) and how far out (y) a plant at `origin` is, each 0 to 1.
+/// How far in (x) and how far out (y) a plant at `origin` is, each 0 to 1,
+/// seen from `eye`: MAIN_CAM_INV_VIEW_MATRIX[3].xyz, the view's own camera
+/// also while its shadows are drawn (CAMERA_POSITION_WORLD is then the light's).
 /// `projection` is PROJECTION_MATRIX: the sun's view has no perspective,
 /// which is how the shadow pass is told from the picture.
-vec2 lod_at(vec3 origin, mat4 projection) {
+vec2 lod_at(vec3 origin, vec3 eye, mat4 projection) {
 	float d = distance(origin, eye);
 	bool shadows = projection[3][3] != 0.0;
 	vec2 come = shadows ? shadow_in : fade_in;

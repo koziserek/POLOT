@@ -74,6 +74,8 @@ var _battery_mah_label: Label
 var _tilt: HSlider
 var _tilt_label: Label
 var _curves_button: Button
+## Two pilots side by side (split.gd); not in the flying school.
+var _two_button: Button
 ## A drone that never flies: it reads the stick devices for the dialog in
 ## which one is chosen and mapped.
 var _pad: Object
@@ -127,10 +129,11 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--map="):
 			Settings.from_menu = false
-			get_tree().change_scene_to_file.call_deferred("res://main.tscn")
+			get_tree().change_scene_to_file.call_deferred("res://split.tscn" if "--two-players" in OS.get_cmdline_user_args() else "res://main.tscn")
 			return
 	Settings.load_saved()
 	Settings.from_menu = false
+	Settings.two_players = false
 	# A flight controller named on the command line is offered ready chosen.
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--fc=") and Settings.CONTROLLERS.has(arg.trim_prefix("--fc=")):
@@ -357,6 +360,11 @@ func _ready() -> void:
 	var more := HBoxContainer.new()
 	more.add_theme_constant_override("separation", 8)
 	side.add_child(more)
+	_two_button = Button.new()
+	_two_button.text = "Two players"
+	_two_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_two_button.pressed.connect(func() -> void: _start(true))
+	more.add_child(_two_button)
 	_curves_button = Button.new()
 	_curves_button.pressed.connect(_open_curves)
 	_curves_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -512,6 +520,8 @@ func _show_map() -> void:
 			_track_list.add_item("%s  (%s, %d gates)" % [variant["name"], String(variant["level"]).to_lower(), variant["gates"]])
 	_track_list.select(maxi(_tracks.find(_wanted_track), 0))
 	_fix_for(school)
+	_two_button.disabled = school >= 0
+	_two_button.tooltip_text = "The flying school is for one pilot" if school >= 0 else "Two pilots, the screen split side by side: a gamepad or radio each, or the keyboard for one of them. Both fly the drone chosen, with the built-in flight controller."
 	_show_track()
 
 
@@ -1159,10 +1169,11 @@ func _show_wind() -> void:
 	_from.disabled = _wind.value < 0.5 or not _wind.editable
 
 
-func _start() -> void:
+func _start(two_players := false) -> void:
 	var picked := _list.get_selected_items()
 	if picked.is_empty():
 		return
+	Settings.two_players = two_players
 	Settings.map = _maps[picked[0]]
 	Settings.time = Daylight.TIMES[_time.selected]
 	Settings.wind_from = _from.selected * 45.0

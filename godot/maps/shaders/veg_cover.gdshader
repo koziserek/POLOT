@@ -7,8 +7,6 @@ render_mode cull_disabled, skip_vertex_transform;
 // distance (m) at which this tuft has shrunk away to nothing. COLOR tints.
 
 uniform sampler2D cover : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
-/// Where the camera is, set every frame by vegetation.gd.
-uniform vec3 eye;
 uniform float wind = 1.0;
 uniform vec2 wind_to = vec2(-0.74, -0.67);
 
@@ -22,7 +20,7 @@ void vertex() {
 	sunlit = cloud_light(origin);
 	// Tufts sink into the ground with distance, the smallest first, so
 	// the cover thins out rather than ending at a line.
-	float grown = 1.0 - smoothstep(0.7 * reach, reach, distance(origin, eye));
+	float grown = 1.0 - smoothstep(0.7 * reach, reach, distance(origin, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
 	height = 1.0 - UV.y;
 	float tile = INSTANCE_CUSTOM.x;
 	UV = (vec2(mod(tile, 4.0), floor(tile / 4.0)) + 0.01 + UV * 0.98) / vec2(4.0, 2.0);

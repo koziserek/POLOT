@@ -37,7 +37,8 @@ impl HostStick {
     /// its buttons as bits (a gamepad's A first, then B).
     pub fn feed(&mut self, hub: &InputHub, name: Option<&str>, radio: bool, axes: &[f32], buttons: u32) {
         let Some(name) = name else {
-            if self.device.take().is_some() {
+            // (Not if a receiver has taken over from it meanwhile.)
+            if self.device.take().is_some_and(|d| hub.device() == Some(d)) {
                 hub.set_device(None);
             }
             *self = Self::default();
@@ -149,6 +150,19 @@ mod tests {
         radio.feed(&hub, None, true, &[], 0);
         assert_eq!(hub.device(), None);
         assert!(!hub.latest().0.arm_switch);
+    }
+
+    #[test]
+    fn a_receiver_that_takes_over_is_not_cut_off_with_the_joystick() {
+        let hub = InputHub::default();
+        let mut pad = HostStick::default();
+        pad.feed(&hub, Some("Pad"), false, &[0.0; 4], 0);
+        let receiver = Some(format!("{} (test)", crate::input::RECEIVER_FLYING));
+        hub.set_device(receiver.clone());
+        assert!(hub.flies_by_receiver());
+        // The host then passes on no joystick.
+        pad.feed(&hub, None, true, &[], 0);
+        assert_eq!(hub.device(), receiver);
     }
 
     #[test]

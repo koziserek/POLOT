@@ -34,6 +34,22 @@ fn virtual_radio(name: &str) -> VirtualDevice {
     builder.build().unwrap()
 }
 
+fn virtual_pad(name: &str) -> VirtualDevice {
+    let mut keys = AttributeSet::<KeyCode>::new();
+    keys.insert(KeyCode::BTN_SOUTH);
+    keys.insert(KeyCode::BTN_EAST);
+    let mut builder = VirtualDevice::builder()
+        .unwrap()
+        .name(name)
+        .with_keys(&keys)
+        .unwrap();
+    for code in [Abs::ABS_X, Abs::ABS_Y, Abs::ABS_RX, Abs::ABS_RY] {
+        let setup = UinputAbsSetup::new(code, AbsInfo::new(0, -32768, 32767, 0, 0, 0));
+        builder = builder.with_absolute_axis(&setup).unwrap();
+    }
+    builder.build().unwrap()
+}
+
 /// The two tests' pads must not be found by one another's readers.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -41,19 +57,7 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 #[ignore = "needs /dev/uinput"]
 fn gamepad_arms_and_flies() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let mut keys = AttributeSet::<KeyCode>::new();
-    keys.insert(KeyCode::BTN_SOUTH);
-    keys.insert(KeyCode::BTN_EAST);
-    let mut builder = VirtualDevice::builder()
-        .unwrap()
-        .name("polot test pad")
-        .with_keys(&keys)
-        .unwrap();
-    for code in [Abs::ABS_X, Abs::ABS_Y, Abs::ABS_RX, Abs::ABS_RY] {
-        let setup = UinputAbsSetup::new(code, AbsInfo::new(0, -32768, 32767, 0, 0, 0));
-        builder = builder.with_absolute_axis(&setup).unwrap();
-    }
-    let mut pad = builder.build().unwrap();
+    let mut pad = virtual_pad("polot test pad");
 
     let hub = Arc::new(InputHub::default());
     spawn_device_reader(&hub);
@@ -99,6 +103,51 @@ fn gamepad_arms_and_flies() {
     sleep(Duration::from_millis(50));
     let s = rt.snapshot();
     assert!(!s.armed && s.state.position.y < 0.1);
+}
+
+/// Two pads of the same make: each player gets one of them; one pulled out
+/// fails safe for its player alone, and is not made up for with the other's.
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn two_players_never_share_a_pad() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pads = vec![virtual_pad("polot twin pad"), virtual_pad("polot twin pad")];
+    // Until the system has made them readable.
+    sleep(Duration::from_millis(500));
+    let hubs = [Arc::new(InputHub::default()), Arc::new(InputHub::default())];
+    for (i, hub) in hubs.iter().enumerate() {
+        hub.set_seat(i as u8 + 1);
+        hub.set_map(InputMap { device: "polot twin pad".into(), ..InputMap::default() });
+        spawn_device_reader(hub);
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while hubs.iter().any(|h| h.device().is_none()) {
+        assert!(Instant::now() < until, "a player was left without a pad");
+        sleep(Duration::from_millis(20));
+    }
+    let rolls = || [hubs[0].latest().0.roll, hubs[1].latest().0.roll];
+    pads[0].emit(&[abs(Abs::ABS_RX, 32767)]).unwrap();
+    sleep(Duration::from_millis(50));
+    let first = rolls().iter().position(|&r| r > 0.9).expect("nobody has the first pad");
+    assert!(rolls()[1 - first].abs() < 0.1, "both read the first pad");
+    pads[1].emit(&[abs(Abs::ABS_RX, -32768)]).unwrap();
+    sleep(Duration::from_millis(50));
+    assert!(rolls()[first] > 0.9 && rolls()[1 - first] < -0.9);
+
+    // The first pad unplugged: its player is left without for good.
+    drop(pads.remove(0));
+    sleep(Duration::from_millis(1500));
+    assert_eq!(hubs[first].device(), None);
+    assert_eq!(rolls()[first], 0.0);
+    assert!(rolls()[1 - first] < -0.9, "the other player lost theirs too");
+
+    // Plugged in again: it is found again.
+    let _back = virtual_pad("polot twin pad");
+    let until = Instant::now() + Duration::from_secs(5);
+    while hubs[first].device().is_none() {
+        assert!(Instant::now() < until, "the pad was not found again");
+        sleep(Duration::from_millis(20));
+    }
 }
 
 /// With the Boxer's layout channel 9 arms (its switch SE, the radio's first

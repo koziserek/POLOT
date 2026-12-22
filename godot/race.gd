@@ -35,6 +35,10 @@ var gates_passed := 0
 ## Gates of the present lap flown through so far.
 var gates_in_lap := 0
 
+## The render layer the pointer to the next gate is on: each player of a
+## split screen sees their own.
+var marker_layers := 1
+
 var _map_key := ""
 var _last := Vector3.ZERO
 var _has_last := false
@@ -68,6 +72,7 @@ func setup(map: Node, map_key: String) -> bool:
 	_marker.pixel_size = 0.0011
 	_marker.no_depth_test = true
 	_marker.render_priority = 10
+	_marker.layers = marker_layers
 	_marker.modulate = Color(1.0, 0.92, 0.3)
 	add_child(_marker)
 	_blip = _tone([[1320.0, 0.07]])
@@ -125,8 +130,13 @@ func _passed(after: float) -> void:
 				record = last_lap
 				var saved := ConfigFile.new()
 				saved.load(BEST_FILE)
-				saved.set_value("best", _map_key, record)
-				saved.save(BEST_FILE)
+				# (The other player of a split screen may have beaten it since.)
+				var kept: float = saved.get_value("best", _map_key, 0.0)
+				if kept > 0.0 and kept < record:
+					record = kept
+				else:
+					saved.set_value("best", _map_key, record)
+					saved.save(BEST_FILE)
 			_fanfare.play()
 		else:
 			_blip.play()

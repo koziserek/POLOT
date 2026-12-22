@@ -30,6 +30,9 @@ var _top := 0.0
 var _points := PackedVector4Array()
 var _looked := false
 ## The shipped lines, once read: key -> encoded line (`encode`).
+## The render layer it is drawn on (a split screen's players each have theirs).
+var layers := 1
+
 static var _shipped: Dictionary = {}
 static var _shipped_read := false
 
@@ -206,6 +209,7 @@ func _show(points: PackedVector4Array, lap: Vector2, how: String) -> void:
 		path.append(Vector3(p.x, p.y, p.z))
 		_top = maxf(_top, p.w)
 	_mesh = MeshInstance3D.new()
+	_mesh.layers = layers
 	_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mesh.add_to_group("no_collision")
 	var core := StandardMaterial3D.new()

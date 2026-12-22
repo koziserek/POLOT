@@ -1539,8 +1539,8 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   catch the bootloader's ear).
 - `scripts/hitl_probe.py` stands in for the sim to try a board: how fast it
   answers, what keeps it from arming, its motor outputs.
-- While the sim flies the board, the radio receiver bridge leaves it alone,
-  and never bridges a hardware-in-the-loop build.
+- With another flight controller chosen in the sim, the board can be just
+  the radio's receiver ([The radio without its cable](#the-radio-without-its-cable)).
 - Without the sim the board is ordinary Betaflight, and Configurator works
   on it as usual; it will not arm (`NOGYRO`) until the sim talks to it.
 - STM32F405 boards are what it has been tried on (one, the Flywoo
@@ -2100,8 +2100,8 @@ does not know as a gamepad, or one named like a radio, is taken as a radio
 with its channels as AETR and arming on the channel its layout has (Radio switches on the
 start screen: 9, the Boxer's SE, or 5 with the usual one); a gamepad flies mode 2
 with A to arm and B to reset; and a mapping of the pilot's own works as on
-Linux. The radio's receiver over a flight controller's USB port is Linux
-only. The sticks reach the sim once a frame rather than as each report
+Linux. The radio's receiver over a flight controller's USB port works there
+through a hardware-in-the-loop board only (below). The sticks reach the sim once a frame rather than as each report
 arrives.
 
 ### The radio without its cable
@@ -2135,6 +2135,25 @@ the radio link's packet rate, channel 5 to arm. When the link is lost for
   `POLOT_RECEIVER=/dev/ttyACM1` names the port.
 
 The HUD names it "radio receiver over USB bridge" with the link quality.
+
+**A board with the hardware-in-the-loop firmware**
+([Betaflight on your own flight controller](#betaflight-on-your-own-flight-controller-hardware-in-the-loop))
+does either, by turns: with "Betaflight on your flight controller" chosen it
+flies the craft; with any other flight controller chosen it is only the
+radio's receiver. Nothing has to be flashed, set or unplugged to change
+over. As a receiver it needs no `serialpassthrough`: the sim asks it for its
+channels 500 times a second with frames that also keep it from arming, so
+any receiver Betaflight reads will do, on a serial port or not. The sticks
+come at a microsecond's resolution, the switches at four. When the board
+says that it has lost the radio, the craft disarms.
+
+- On **Linux** it is found by itself, as above.
+- On a **Mac** and on **Windows** choose "Radio receiver on a flight
+  controller's USB port" under Controller map: the system does not say which
+  port is a flight controller's, so none is tried until then.
+- It needs the firmware of 0.9.1 or later, and one program at a time can
+  have the port: close Configurator.
+- Tested against a board played by a test, not yet with a real one.
 
 ### Flight modes
 
@@ -2457,6 +2476,28 @@ view drag with the left mouse button to look around the quad and use the
 wheel for distance), P pauses, Enter restarts the race, U, I and O show and
 hide the flight readout, the race readout and the settings lines, Y goes through the styles of flight readout, Z is turtle mode and X noclip (all three below), Shift+M turns the prop sound on and off. Esc pauses the flight and shows the list of keys with "confirm exit (Q)" over it: Q leaves (to the start screen, or out), Esc again carries on. F1 or ? puts the list of keys on the screen alone, with the readouts taken off until it is closed (the flight goes on underneath). On maps with several spawn points
 (the citadel) the number keys jump between them.
+
+## Two players
+
+**Two players**, under Fly on the start screen, splits the screen side by
+side: two pilots in one world, each with the drone chosen, the built-in
+flight controller, a flight display, a race clock and a flight log of their
+own. They start next to each other and see each other's craft, but fly
+through one another. On the command line: `-- --two-players --map=...`.
+
+Each player needs a gamepad or a radio; player 1's is chosen as in a flight
+alone (Controller map), player 2 gets another, in its usual layout. Two of
+the same make are told apart. A player without one has the keyboard (player
+1, if neither has any). A controller unplugged disarms its craft; the other
+flight goes on.
+
+The keys act on one player, named at the bottom of their half; `Tab`
+changes it. `Space` is always the keyboard pilot's. For both: `P` pause,
+`Enter` restart the race, `E` richer light, `Esc` then `Q` leave, `F1` keys.
+
+Trees, grass and hidden parts follow each player's own view. On Citadel v2
+the ground's detail, and by night which lanterns are lit, still follow
+player 1. Not in the flying school, and no video to QGroundControl.
 
 ## The flight log
 

@@ -420,6 +420,14 @@ func set_shadow_only(on: bool) -> void:
 		disc.visible = not on
 
 
+## The render layers the quad is drawn on. (On a split screen it is on one of
+## its own, which its on-board camera leaves out and the other player sees.)
+func set_layers(mask: int) -> void:
+	for node: VisualInstance3D in find_children("*", "VisualInstance3D", true, false):
+		if not node is Light3D:
+			node.layers = mask
+
+
 func _mat(colour: Color, roughness: float, metallic: float) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = colour

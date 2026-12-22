@@ -30,6 +30,9 @@ var mode := 0
 ## world as the camera sees it, the others show the craft itself.
 var attitude := Basis()
 var sight := Basis()
+## The width the displays need, in pixels of a screen 1080 high.
+const NEEDS_WIDTH := 1250.0
+
 ## Height of whatever else is written along the bottom of the screen, px.
 var bottom := 0.0
 ## Whether the gate's own marker is on the screen: then it is not named twice.
@@ -133,7 +136,7 @@ func advance(delta: float) -> void:
 
 
 func _draw() -> void:
-	_k = maxf(1.0, size.y / 1080.0)
+	_k = _scale_for(size)
 	_frame = sight if mode == 3 else attitude
 	match mode:
 		1:
@@ -145,7 +148,7 @@ func _draw() -> void:
 
 
 func _draw_still() -> void:
-	_k = maxf(1.0, size.y / 1080.0)
+	_k = _scale_for(size)
 	_on = _still
 	match mode:
 		1:
@@ -773,3 +776,9 @@ func _glass_corners() -> void:
 		_text(Vector2(right - 80 * k, floor_y - 114 * k), "WIND %d" % roundi(blows.length() * 3.6), 14, CYAN, 1, null, 3.0)
 	_text(Vector2(right, floor_y - 58 * k), "G %.1f" % _load, 16, AMBER if absf(_load) > 6.0 else WHITE, 1, null, 3.0)
 	_text(Vector2(right, floor_y - 32 * k), "HOME %03d  %d m" % [roundi(_bearing_to(home)) % 360, roundi(Vector2(home.x - place.x, home.z - place.z).length())], 14, CYAN, 1, null, 3.0)
+
+
+## How large the displays are drawn: by the screen's height, or where that
+## is too large for its width (half of a split screen), by the width.
+static func _scale_for(screen: Vector2) -> float:
+	return maxf(0.6, minf(maxf(1.0, screen.y / 1080.0), screen.x / NEEDS_WIDTH))

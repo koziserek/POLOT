@@ -23,7 +23,7 @@ varying vec3 tint;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
-	lod = lod_at(origin, PROJECTION_MATRIX);
+	lod = lod_at(origin, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, PROJECTION_MATRIX);
 	leafy = COLOR.a;
 	tint = mix(vec3(1.0), INSTANCE_CUSTOM.rgb, leafy) * cloud_light(origin);
 	vec3 world = origin;

@@ -1,7 +1,8 @@
 //! Direct stick input on Linux: a thread blocked on the device's event node,
 //! woken by the kernel the moment a USB report arrives.
 
-use std::sync::{Arc, Weak};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -13,7 +14,81 @@ const GAMEPAD_DEADZONE: f32 = 0.05;
 /// BTN_JOYSTICK up to (not including) BTN_DIGI: joystick and gamepad buttons.
 const JOYSTICK_BUTTONS: std::ops::Range<u16> = 0x120..0x140;
 
+/// The devices the two players of a split screen fly with, by event node
+/// (two pads of one make have the same name), and whether the first player
+/// has looked for theirs yet: the second waits for that.
+struct Seats {
+    held: [Option<(PathBuf, u64)>; 2],
+    claims: u64,
+    first_has_looked: bool,
+}
+
+static SEATS: Mutex<Seats> = Mutex::new(Seats { held: [None, None], claims: 0, first_has_looked: false });
+static FIRST_LOOKED: Condvar = Condvar::new();
+
+/// A device held for a player, let go when dropped. Numbered, so that a
+/// reader of the flight before, ending late, does not let go of this one's.
+struct Claim {
+    seat: usize,
+    number: u64,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut seats = SEATS.lock().unwrap();
+        if seats.held[self.seat].as_ref().is_some_and(|(_, n)| *n == self.number) {
+            seats.held[self.seat] = None;
+        }
+    }
+}
+
+/// Find a device for player `seat` (1 or 2) and hold it: none that the
+/// other player flies with.
+fn claim_device(seat: u8, map: &InputMap) -> Option<(Device, Claim)> {
+    let me = seat as usize - 1;
+    let mut seats = SEATS.lock().unwrap();
+    if me == 1 {
+        seats = FIRST_LOOKED
+            .wait_timeout_while(seats, Duration::from_secs(2), |s| !s.first_has_looked)
+            .unwrap()
+            .0;
+    }
+    let taken = seats.held[1 - me].as_ref().map(|(path, _)| path.clone());
+    let found = map
+        .takes_joystick()
+        .then(|| pick(&map.device, devices_for_a_seat(taken.as_deref())))
+        .flatten();
+    if me == 0 {
+        seats.first_has_looked = true;
+        FIRST_LOOKED.notify_all();
+    }
+    let (path, device) = found?;
+    seats.claims += 1;
+    let number = seats.claims;
+    seats.held[me] = Some((path, number));
+    Some((device, Claim { seat: me, number }))
+}
+
+/// The stick devices but the one at `taken`, and but the pretend pads Steam
+/// adds: each mirrors a real one, which the other player may be flying with.
+fn devices_for_a_seat(taken: Option<&Path>) -> Vec<(PathBuf, Device)> {
+    evdev::enumerate()
+        .filter(|(path, d)| {
+            let id = d.input_id();
+            Some(path.as_path()) != taken
+                && (id.vendor(), id.product()) != STEAM_PAD
+                && is_stick_device(d)
+        })
+        .collect()
+}
+
+/// Vendor and product of Steam's virtual gamepads.
+const STEAM_PAD: (u16, u16) = (0x28DE, 0x11FF);
+
 pub fn spawn(hub: &Arc<InputHub>) {
+    if hub.seat() == 1 {
+        SEATS.lock().unwrap().first_has_looked = false;
+    }
     let hub = Arc::downgrade(hub);
     let thread = thread::Builder::new()
         .name("polot-input".into())
@@ -22,9 +97,18 @@ pub fn spawn(hub: &Arc<InputHub>) {
             crate::sched::make_responsive();
             // Runs until the hub is gone (or the game is closing),
             // reconnecting across unplugs.
-            while let Some(map) = hub.upgrade().map(|h| h.map()) {
+            while let Some((map, seat, busy)) =
+                hub.upgrade().map(|h| (h.map(), h.seat(), h.seat() != 0 && h.receiver_flies()))
+            {
                 if crate::readers_stopping() {
                     break;
+                }
+                if seat != 0 {
+                    match (!busy).then(|| claim_device(seat, &map)).flatten() {
+                        Some((device, _claim)) => read(device, &hub),
+                        None => crate::reader_nap(Duration::from_millis(500)),
+                    }
+                    continue;
                 }
                 // With the radio receiver chosen, no joystick is read.
                 match find_device(&map.device).filter(|_| map.takes_joystick()) {
@@ -90,14 +174,14 @@ pub fn device_names() -> Vec<String> {
 /// pretend gamepad that mirrors the radio with the sticks rearranged, and
 /// which of the two is listed first is a matter of chance.
 fn find_device(wanted: &str) -> Option<Device> {
-    let mut found: Vec<Device> = evdev::enumerate()
-        .map(|(_, d)| d)
-        .filter(is_stick_device)
-        .collect();
+    pick(wanted, evdev::enumerate().filter(|(_, d)| is_stick_device(d)).collect()).map(|(_, d)| d)
+}
+
+fn pick(wanted: &str, mut found: Vec<(PathBuf, Device)>) -> Option<(PathBuf, Device)> {
     let named = found
         .iter()
-        .position(|d| !wanted.is_empty() && d.name() == Some(wanted));
-    let radio = found.iter().position(|d| layout_of(d) == Layout::Radio);
+        .position(|(_, d)| !wanted.is_empty() && d.name() == Some(wanted));
+    let radio = found.iter().position(|(_, d)| layout_of(d) == Layout::Radio);
     if found.is_empty() {
         None
     } else {
@@ -215,8 +299,12 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
         }
         let Some(hub) = hub.upgrade() else { return };
         let map = hub.map();
+        if hub.seat() != 0 && hub.receiver_flies() {
+            // The device now named is the receiver: leave it so.
+            return;
+        }
         if !map.takes_joystick()
-            || (!map.device.is_empty() && map.device != name && device_names().contains(&map.device))
+            || (hub.seat() == 0 && !map.device.is_empty() && map.device != name && device_names().contains(&map.device))
         {
             // Another device has been chosen: let go of this one.
             hub.set_device(None);

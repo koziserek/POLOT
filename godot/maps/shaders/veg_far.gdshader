@@ -19,7 +19,7 @@ varying vec3 tint;
 void vertex() {
 	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 origin = by_vertex ? world : MODEL_MATRIX[3].xyz;
-	lod = lod_at(origin, PROJECTION_MATRIX);
+	lod = lod_at(origin, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, PROJECTION_MATRIX);
 	tint = (by_vertex ? vec3(1.0) : mix(vec3(1.0), INSTANCE_CUSTOM.rgb, COLOR.a)) * cloud_light(world);
 	if (!by_vertex && lod_gone(lod)) {
 		world = origin;

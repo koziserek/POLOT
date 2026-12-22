@@ -73,14 +73,6 @@ func _ready() -> void:
 	done = true
 
 
-func _process(_delta: float) -> void:
-	# The cards pick their pictures' share by the distance from the camera
-	# (the built-in one is the sun's while shadows are drawn).
-	var camera := get_viewport().get_camera_3d()
-	if material and camera:
-		material.set_shader_parameter("eye", camera.global_position)
-
-
 ## Draw every kind of tree from the front, the side and above into one
 ## picture, unlit, over clear black.
 func _photograph() -> Texture2D:

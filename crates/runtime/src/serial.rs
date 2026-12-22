@@ -199,6 +199,9 @@ impl Drop for Port {
     fn drop(&mut self) {
         // SAFETY: the descriptor is ours and is closed once.
         unsafe {
+            // Others may open it again (a port that outlives its last
+            // closing, as a pseudoterminal does, would stay shut to them).
+            libc::ioctl(self.fd, libc::TIOCNXCL as _);
             libc::close(self.fd);
         }
     }

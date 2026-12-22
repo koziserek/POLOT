@@ -14,6 +14,12 @@
 //! A board in passthrough is in its command line mode and will not arm, so
 //! an aircraft it is fitted to stays still.
 //!
+//! That is for ordinary Betaflight, on Linux. A board with the sim's
+//! hardware-in-the-loop build is read through that instead, on every system
+//! (`betaflight_hitl::pass_sticks`): it answers each of the sim's frames
+//! with its receiver's channels, whatever kind of receiver it has, and needs
+//! no unplugging to go over to flying the craft itself.
+//!
 //! `POLOT_RECEIVER` chooses the port: a path, `off`, or (the default)
 //! the first Betaflight board found under `/dev/serial/by-id`.
 //!
@@ -28,7 +34,7 @@ use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::input::InputHub;
+use crate::input::{InputHub, InputMap, ReceiverSwitches, RECEIVER, RECEIVER_FLYING};
 use crate::serial::Port;
 
 /// Baud rate of a CRSF receiver's UART.
@@ -58,16 +64,22 @@ pub fn spawn(hub: &Arc<InputHub>) {
             crate::sched::make_responsive();
             while hub.strong_count() > 0 && !crate::readers_stopping() {
                 let found = if choice.is_empty() || choice == "auto" {
-                    find_board()
+                    crate::serial::betaflight_boards()
                 } else {
-                    Some(PathBuf::from(&choice))
+                    vec![PathBuf::from(&choice)]
                 };
-                if let Some(path) = found {
+                for path in found {
+                    // Only listened to if it may be flown with. (Ordinary
+                    // Betaflight on Linux always is: it stays bridged.)
+                    let wanted = hub.upgrade().is_some_and(|h| wanted(&h.map()));
+                    if !wanted && (!cfg!(target_os = "linux") || crate::betaflight_hitl::is_known(&path)) {
+                        continue;
+                    }
                     // Held while the port is open: hardware in the loop waits
                     // for it before taking the board over.
                     let lock = crate::serial::board_lock(&path);
                     let _held = lock.lock().unwrap();
-                    // Not a board the sim flies (hardware in the loop).
+                    // Not a board the sim is flying (hardware in the loop).
                     if !crate::betaflight_hitl::is_taken(&path) {
                         if let Some(port) = Port::open(&path, Duration::from_millis(200)) {
                             read(port, &path, &hub);
@@ -86,40 +98,57 @@ pub fn spawn(hub: &Arc<InputHub>) {
 pub fn board_present() -> bool {
     match std::env::var("POLOT_RECEIVER").as_deref() {
         Ok("off") => false,
-        Ok("") | Ok("auto") | Err(_) => find_board().is_some(),
+        Ok("") | Ok("auto") | Err(_) => !crate::serial::betaflight_boards().is_empty(),
         Ok(path) => std::path::Path::new(path).exists(),
     }
 }
 
-/// The first flight controller running Betaflight that is plugged in.
-fn find_board() -> Option<PathBuf> {
-    crate::serial::betaflight_boards()
-        .into_iter()
-        .find(|p| !crate::betaflight_hitl::is_taken(p))
+/// Whether a receiver may be flown with. Elsewhere than on Linux the system
+/// does not say which serial port is a Betaflight board's, so none is
+/// written to unless the pilot has chosen the receiver.
+pub(crate) fn wanted(map: &InputMap) -> bool {
+    if cfg!(target_os = "linux") {
+        map.takes_receiver()
+    } else {
+        map.device == RECEIVER
+    }
 }
 
+/// How a board's receiver is to be read.
+#[derive(Debug, PartialEq)]
+enum Way {
+    /// Joined to the USB port: its own stream.
+    Bridge,
+    /// Through the hardware-in-the-loop build's answers.
+    HardwareInTheLoop,
+}
 
 /// Put the board into passthrough to its receiver, unless it already is.
-/// False if it did not answer as a Betaflight command line does, or is a
-/// hardware-in-the-loop build (the sim's to fly, not a receiver).
-fn bridge(port: &Port, path: &std::path::Path) -> bool {
+/// A hardware-in-the-loop build is left as it is. `None` if it did not
+/// answer as either does.
+fn bridge(port: &Port, path: &std::path::Path) -> Option<Way> {
     // A hardware-in-the-loop build answers this (and nothing changes on it);
     // any other Betaflight answers with an error.
     port.write(&crate::betaflight_hitl::probe());
     let answer = port.gather(Duration::from_millis(200));
     if contains_frame(&answer) {
         // Still in passthrough from an earlier run.
-        return true;
+        return Some(Way::Bridge);
     }
     if crate::betaflight_hitl::answers_as_hitl(&answer) {
         crate::betaflight_hitl::mark_known(path);
-        return false;
+        return Some(Way::HardwareInTheLoop);
+    }
+    // Nothing is typed at a board known to be one that was slow to answer,
+    // nor at what may be no flight controller at all.
+    if crate::betaflight_hitl::is_known(path) || !cfg!(target_os = "linux") {
+        return None;
     }
     port.write(b"#");
     let hello = port.gather(Duration::from_millis(500));
     if contains_frame(&hello) {
         // Still in passthrough from an earlier run.
-        return true;
+        return Some(Way::Bridge);
     }
     if !String::from_utf8_lossy(&hello).contains("CLI") {
         // Perhaps already in its command line, where "#" only starts a
@@ -127,7 +156,7 @@ fn bridge(port: &Port, path: &std::path::Path) -> bool {
         port.write(b"\r\n");
         let prompt = port.gather(Duration::from_millis(400));
         if !String::from_utf8_lossy(&prompt).contains("# ") {
-            return false;
+            return None;
         }
     }
     port.write(b"serial\r\n");
@@ -136,7 +165,7 @@ fn bridge(port: &Port, path: &std::path::Path) -> bool {
     port.write(format!("serialpassthrough {uart} {BAUD}\r\n").as_bytes());
     // Its answer ("Forwarding, power cycle to exit") comes first.
     port.gather(Duration::from_millis(200));
-    true
+    Some(Way::Bridge)
 }
 
 /// From the output of Betaflight's `serial` command, the receiver's port as
@@ -164,8 +193,10 @@ fn receiver_uart(listing: &str) -> Option<String> {
 }
 
 fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
-    if !bridge(&port, path) {
-        return;
+    match bridge(&port, path) {
+        Some(Way::Bridge) => {}
+        Some(Way::HardwareInTheLoop) => return crate::betaflight_hitl::pass_sticks(&port, path, hub),
+        None => return,
     }
     if std::env::var_os("POLOT_RECEIVER_BIND").is_some_and(|v| v != "0") {
         // More than once: a single frame has been seen to go unheeded.
@@ -178,8 +209,7 @@ fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
     let mut parser = Parser::default();
     let mut buf = [0u8; 256];
     let mut last_sticks: Option<Instant> = None;
-    let mut arm_channel = None;
-    let mut hold_channel = None;
+    let mut switches = ReceiverSwitches::default();
     let mut quality = 0u8;
     let mut named_quality = None;
     loop {
@@ -202,35 +232,12 @@ fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
                     if last_sticks.take().is_some() {
                         hub.set_device(None);
                         named_quality = None;
-                        arm_channel = None;
-                        hold_channel = None;
+                        switches = ReceiverSwitches::default();
                     }
                 } else if let Some(ch) = channels(payload) {
                     last_sticks = Some(Instant::now());
-                    let stick = |i: usize| {
-                        ch.get(i)
-                            .map_or(0.0, |&t| ((t as f32 - TICKS_MID) / TICKS_HALF).clamp(-1.0, 1.0))
-                    };
-                    hub.set_raw((0..ch.len()).map(stick), 0);
-                    let on = if map.custom {
-                        // The pilot's own mapping, the channels as its axes.
-                        let [throttle, roll, pitch, yaw] = map.sticks(stick);
-                        hub.set_sticks(throttle, roll, pitch, yaw);
-                        map.arm_axis(stick).unwrap_or(false)
-                    } else {
-                        // AETR, as a radio's USB joystick has them.
-                        hub.set_sticks((stick(2) + 1.0) * 0.5, stick(0), stick(1), stick(3));
-                        stick(map.usual_arm_channel) > 0.0
-                    };
-                    if arm_channel != Some(on) {
-                        arm_channel = Some(on);
-                        hub.set_arm_switch(on);
-                    }
-                    let hold = if map.custom { map.hold_axis(stick) } else { None };
-                    if let Some(on) = hold.filter(|&on| hold_channel != Some(on)) {
-                        hold_channel = Some(on);
-                        hub.set_throttle_hold(on);
-                    }
+                    let sticks = ch.map(|t| ((t as f32 - TICKS_MID) / TICKS_HALF).clamp(-1.0, 1.0));
+                    switches.fly(&hub, &map, &sticks);
                 }
             }
             LINK_STATISTICS => {
@@ -246,12 +253,11 @@ fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
                 hub.set_device(None);
                 last_sticks = None;
                 named_quality = None;
-                arm_channel = None;
-                hold_channel = None;
+                switches = ReceiverSwitches::default();
             }
             Some(_) if named_quality != Some(quality / 10) => {
                 named_quality = Some(quality / 10);
-                hub.set_device(Some(format!("radio receiver over USB bridge (link {quality}%)")));
+                hub.set_device(Some(format!("{RECEIVER_FLYING} (link {quality}%)")));
             }
             _ => {}
         }

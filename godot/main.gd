@@ -103,6 +103,28 @@ enum { FC_BUILTIN, FC_BETAFLIGHT, FC_BETAFLIGHT_SITL, FC_ARDUPILOT_SITL, FC_PX4_
 enum { VIEW_ON_BOARD, VIEW_CHASE, VIEW_GROUND, VIEW_COUNT }
 const VIEW_NAMES := ["on board", "chase", "from the ground"]
 
+## On a split screen (split.gd), which player this flight is: 1 or 2; 0, a
+## flight alone. The second flies in the map the first (`first`) has set up.
+## Set before the node enters the tree.
+var player := 0
+var first: Node
+## Whether the keyboard flies the craft when it has no stick device, and
+## whether the arrows aim its gimbal: split.gd gives each to one player.
+var keys_fly := true
+var keys_aim := true
+## Room kept free at the bottom for split.gd's line, px, and how large the race
+## readout is written (half a screen has less room).
+var bottom_room := 0.0
+var race_text := 1.0
+## The map flown in.
+var map_node: Node
+## Where the second player starts, for each of `spawns`: beside the first.
+var _beside: Array[Transform3D] = []
+## Render layers of a split screen, by player: the craft itself, which its
+## own on-board camera leaves out, and marks that only its pilot sees.
+const CRAFT_LAYERS := [1, 1 << 16, 1 << 17]
+const MARK_LAYERS := [1, 1 << 18, 1 << 19]
+
 var drone: Drone
 ## On-screen readouts: flight (top left), race (top middle), settings and
 ## system (bottom left). U, I and O show and hide them.
@@ -145,6 +167,8 @@ var spawns: Array[Node3D] = []
 var current_spawn := 0
 ## What to call the track laid over the map, if one was.
 var track_name := ""
+## What lap records here are kept under.
+var record_key := ""
 var muted := false
 var camera: Camera3D
 var model: Node3D
@@ -278,7 +302,7 @@ func _ready() -> void:
 	# `--shot=FILE [--shot-after=SECONDS]`: save what the screen shows after
 	# that long (10 s unless given) and quit, to see that a build runs.
 	for arg in args:
-		if arg.begins_with("--shot="):
+		if arg.begins_with("--shot=") and player == 0:
 			var after := 10.0
 			for other in args:
 				if other.begins_with("--shot-after="):
@@ -286,7 +310,9 @@ func _ready() -> void:
 			_shoot_and_quit.call_deferred(arg.trim_prefix("--shot="), after)
 	Picture.apply(get_viewport(), Picture.chosen(args))
 	var map: Node
-	if map_path.begins_with(FabMap.PACKS_DIR):
+	if first:
+		map = first.map_node
+	elif map_path.begins_with(FabMap.PACKS_DIR):
 		# The demo level of a converted scenery pack, see maps/fab_map.gd.
 		map = FabMap.new()
 		map.name = "FabMap"
@@ -298,10 +324,12 @@ func _ready() -> void:
 			Engine.remove_meta("loaded_map")
 	if track != null and "race_course" in map:
 		map.set("race_course", track == "classic")
-	add_child(map)
-	Daylight.apply(map, time)
-	cloud_shade = Daylight.cloud_shadows(map, time)
-	RenderingServer.global_shader_parameter_set("cloud_shade", cloud_shade)
+	map_node = map
+	if first == null:
+		add_child(map)
+		Daylight.apply(map, time)
+		cloud_shade = Daylight.cloud_shadows(map, time)
+		RenderingServer.global_shader_parameter_set("cloud_shade", cloud_shade)
 	# The clouds' texture is set here, not in project.godot: a texture named
 	# there is loaded by the render thread as it starts, which with
 	# `--render-thread separate` waits for the main thread while the main
@@ -311,11 +339,16 @@ func _ready() -> void:
 	# The drone simulates on its own thread, so it needs its own copy of
 	# everything solid, handed over before it enters the tree.
 	drone = Drone.new()
-	drone.set_light_level(Daylight.light_level(map))
-	_add_colliders(map)
-	# A map that needs to know what is solid (see citadel_v2_night.gd).
-	if map.has_method("colliders_ready"):
-		map.colliders_ready(drone)
+	drone.set_seat(player)
+	if first:
+		# With the track's gates in it.
+		drone.copy_colliders_from(first.drone)
+	else:
+		drone.set_light_level(Daylight.light_level(map))
+		_add_colliders(map)
+		# A map that needs to know what is solid (see citadel_v2_night.gd).
+		if map.has_method("colliders_ready"):
+			map.colliders_ready(drone)
 	var extra := map.find_children("Spawn_*", "Node3D", true, false)
 	extra.sort_custom(func(a: Node, b: Node) -> bool: return String(a.name) < String(b.name))
 	var spawn := map.find_child("Spawn", true, false) as Node3D
@@ -325,9 +358,13 @@ func _ready() -> void:
 		spawns.append(node as Node3D)
 	# A track laid out by rule, while the drone can still say where there
 	# is free space; its gates are then solid too.
-	var record_key := map_path
+	record_key = map_path
 	var variant := Tracks.find(track) if track is String else -1
-	if variant >= 0 and not spawns.is_empty():
+	if first:
+		track_name = first.track_name
+		record_key = first.record_key
+		current_spawn = first.current_spawn
+	elif variant >= 0 and not spawns.is_empty():
 		var course := Tracks.build(map, drone, variant, gate_size, gate_style, spawns)
 		if course:
 			_add_colliders(course)
@@ -337,12 +374,14 @@ func _ready() -> void:
 			current_spawn = course.get_meta("track_spawn")
 		else:
 			track_name = "no room here for the track '%s'" % Tracks.VARIANTS[variant]["name"]
+	if first:
+		_beside = _places_beside(3.0 if airframe in ["heavy", "x8", "x12", "plane", "heli"] else 1.5)
 	if not spawns.is_empty():
-		drone.transform = spawns[current_spawn].global_transform.orthonormalized()
+		drone.transform = _start_at(current_spawn)
 	drone.set_wind(wind)
 	drone.set_battery_mode(battery)
 	# Which gamepad or radio, and what its axes and buttons do.
-	if Settings.from_menu:
+	if Settings.from_menu and player != 2:
 		Settings.apply_input(drone)
 	else:
 		drone.set_usual_arm_channel(9 if Settings.radio_layout == "boxer" else 5)
@@ -359,6 +398,8 @@ func _ready() -> void:
 	if Settings.from_menu:
 		drone.start_flight_log(_flight_log_stem(map_path, airframe))
 	add_child(drone)
+	if player > 0:
+		controller = "builtin"
 	_apply_prop_volume(Radio.prop_volume)
 	Radio.prop_volume_changed.connect(_apply_prop_volume)
 	Radio.set_hidden(false)
@@ -375,6 +416,8 @@ func _ready() -> void:
 		model.setup_heli(drone.get_rotor_layout(), drone.get_prop_radius())
 	else:
 		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
+	if player > 0:
+		model.set_layers(CRAFT_LAYERS[player])
 	# A bigger airframe is watched from further back.
 	chase_distance = CHASE_DISTANCE * maxf(1.0, 0.6 * model.size)
 	if model.size < 0.5:
@@ -399,6 +442,10 @@ func _ready() -> void:
 	camera.near = 0.02
 	camera.far = map.get_meta("view_distance", 8000.0)
 	drone.add_child(camera)
+	if player > 0:
+		for eye: Camera3D in [camera, outside]:
+			eye.cull_mask &= ~MARK_LAYERS[3 - player]
+		camera.cull_mask &= ~CRAFT_LAYERS[player]
 	_set_view(VIEW_ON_BOARD)
 
 	var layer := CanvasLayer.new()
@@ -422,11 +469,13 @@ func _ready() -> void:
 	sticks_view.visible = saved_hud.get_value("hud", "sticks", false)
 
 	race = preload("res://race.gd").new()
+	race.marker_layers = MARK_LAYERS[player]
 	add_child(race)
 	if not race.setup(map, record_key):
 		race.queue_free()
 		race = null
 	racing_line = preload("res://racing_line.gd").new()
+	racing_line.layers = MARK_LAYERS[player]
 	add_child(racing_line)
 	racing_line.setup(drone, race)
 	if map.has_meta("lesson"):
@@ -451,7 +500,7 @@ func _ready() -> void:
 		_use_fc(FC_ROTORFLIGHT_SITL)
 
 	var video_to: String = preload("res://video_feed.gd").target_for(args, Settings.from_menu)
-	if not video_to.is_empty():
+	if not video_to.is_empty() and player == 0:
 		video = preload("res://video_feed.gd").new()
 		add_child(video)
 		video.setup(self, video_to)
@@ -492,11 +541,15 @@ func _use_fc(which: int) -> void:
 
 func _process(delta: float) -> void:
 	if not scripted:
-		Settings.feed_joypads(drone)
+		Settings.feed_joypads(drone, player)
 		if switches == null:
 			switches = preload("res://radio_switches.gd").new(self)
 		switches.update()
-	if not drone.has_stick_device() and not scripted:
+	if not keys_fly:
+		key_throttle = 0.0
+		if not drone.has_stick_device() and not scripted:
+			drone.set_sticks(0.0, 0.0, 0.0, 0.0)
+	elif not drone.has_stick_device() and not scripted:
 		var climb := float(Input.is_key_pressed(KEY_W)) - float(Input.is_key_pressed(KEY_S))
 		key_throttle = clampf(key_throttle + climb * KEY_THROTTLE_RATE * delta, 0.0, 1.0)
 		drone.set_sticks(
@@ -526,7 +579,7 @@ func _process(delta: float) -> void:
 func _apply_text_scale() -> void:
 	var scale := Settings.text_scale()
 	for label: Label in [hud_race, hud_info]:
-		label.add_theme_font_size_override("font_size", roundi((22.0 if label == hud_race else 16.0) * scale))
+		label.add_theme_font_size_override("font_size", roundi((22.0 * race_text if label == hud_race else 16.0) * scale))
 		label.add_theme_constant_override("outline_size", roundi(6.0 * scale))
 	if lesson:
 		lesson.set_text_scale(scale)
@@ -541,7 +594,7 @@ func _apply_text_scale() -> void:
 ## Lay out what is written along the bottom: the settings lines in the
 ## corner, the lesson over them. Returns the height taken up.
 func _lay_out_bottom() -> float:
-	var below := hud_info.size.y + 14.0 if hud_info.visible else 0.0
+	var below := hud_info.size.y + 14.0 if hud_info.visible else bottom_room
 	if lesson:
 		var taken: float = lesson.place_above(below + 12.0 * Settings.text_scale())
 		below = maxf(below, taken)
@@ -573,12 +626,40 @@ func _go_to_spawn(which: int) -> void:
 	current_spawn = which
 	key_throttle = 0.0
 	if not spawns.is_empty():
-		var at := spawns[which].global_transform.orthonormalized()
+		var at := _start_at(which)
 		drone.respawn_at(at.origin, at.basis.get_euler().y)
 	else:
 		drone.reset()
 	if race:
 		race.restart()
+
+
+## Where the craft starts from spawn point `which`.
+func _start_at(which: int) -> Transform3D:
+	return _beside[which] if which < _beside.size() else spawns[which].global_transform.orthonormalized()
+
+
+## A place `apart` metres to the side of each spawn point where the ground is
+## near level with it and nothing stands: the right, else the left, else
+## twice as far; the spawn point itself where there is no such room (two
+## craft go through each other). Before the drone enters the tree.
+func _places_beside(apart: float) -> Array[Transform3D]:
+	const LOOK_FROM := 1.0
+	var places: Array[Transform3D] = []
+	for node in spawns:
+		var at := node.global_transform.orthonormalized()
+		var stands: float = drone.drop_below(at.origin + Vector3.UP * LOOK_FROM, 6.0)
+		for side: float in [apart, -apart, 2.0 * apart, -2.0 * apart]:
+			var p := at.origin + at.basis.x * side
+			var there: float = drone.drop_below(p + Vector3.UP * LOOK_FROM, 6.0)
+			if stands < 0.0 or there < 0.0 or absf(there - stands) > 0.4:
+				continue
+			p.y += stands - there
+			if drone.space_is_free(p + Vector3.UP * 0.25 * apart, 0.2 * apart):
+				at.origin = p
+				break
+		places.append(at)
+	return places
 
 
 func _set_view(which: int) -> void:
@@ -588,7 +669,8 @@ func _set_view(which: int) -> void:
 	else:
 		chase_heading = _heading()
 		outside.make_current()
-	model.set_shadow_only(view == VIEW_ON_BOARD)
+	# (On a split screen the other player sees it: its own camera leaves it out.)
+	model.set_shadow_only(view == VIEW_ON_BOARD and player == 0)
 	_apply_lens()
 
 
@@ -722,6 +804,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				sticks_view.visible = not sticks_view.visible
 				_save_hud("sticks", sticks_view.visible)
 			KEY_F2:
+				if player > 0:
+					Radio.say("two players both fly the built-in controller")
+					return
 				var next := (current_fc + 1) % FC_COUNT
 				# Past a flight controller that is not plugged in.
 				if next == FC_BETAFLIGHT_HITL and not Settings.controller_available("betaflight-hitl"):
@@ -1048,6 +1133,7 @@ func _apply_lens() -> void:
 		add_child(fisheye_view)
 		fisheye_camera = Camera3D.new()
 		fisheye_camera.attributes = camera.attributes
+		fisheye_camera.cull_mask = camera.cull_mask
 		fisheye_view.add_child(fisheye_camera)
 		fisheye_camera.make_current()
 		# Moves the second camera with the first the moment the drone moves.
@@ -1216,7 +1302,7 @@ func _set_gimbal(on: bool) -> void:
 func _update_gimbal(delta: float) -> void:
 	if not gimbal:
 		return
-	if not leaving and not (help_layer and help_layer.visible):
+	if keys_aim and not leaving and not (help_layer and help_layer.visible):
 		gimbal_pan = wrapf(gimbal_pan + GIMBAL_PAN_RATE * delta * (float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT))), -180.0, 180.0)
 		gimbal_tilt = clampf(gimbal_tilt + GIMBAL_TILT_RATE * delta * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))), -90.0, 60.0)
 	gimbal_heading = lerp_angle(gimbal_heading, _heading(), 1.0 - exp(-GIMBAL_FOLLOW * delta))
@@ -1257,6 +1343,8 @@ func _toggle_link_realism() -> void:
 func _flight_log_stem(map_file: String, airframe_name: String) -> String:
 	var when := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
 	var name := "%s_%s_%s" % [when, map_file.get_file().get_basename(), airframe_name]
+	if player > 0:
+		name += "_player%d" % player
 	return ProjectSettings.globalize_path(FLIGHTS_DIR).path_join(name.validate_filename())
 
 

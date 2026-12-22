@@ -33,12 +33,16 @@
 //!
 //! The board is the first Betaflight board under `/dev/serial/by-id`, or
 //! the port `POLOT_HITL_PORT` names, opened for this alone. While the sim
-//! flies it, the radio receiver bridge (`crsf_input`) leaves it alone, and
-//! it never bridges a board it has found to be a hardware-in-the-loop build.
+//! flies it, the receiver reader (`crsf_input`) leaves it alone.
+//!
+//! With any other flight controller chosen, such a board can still be the
+//! radio's receiver (`pass_sticks`): the sim then sends it nothing but
+//! frames that hold, so that it cannot arm, and flies with the channels in
+//! its answers. The same board and firmware does either, by turns.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
@@ -48,7 +52,7 @@ use polot_core::{
 };
 
 use crate::betaflight::{arming_disabled_message, NavFeed};
-use crate::input::InputHub;
+use crate::input::{InputHub, InputMap, ReceiverSwitches, RECEIVER_FLYING};
 use crate::serial::{betaflight_boards, board_lock, Port};
 
 /// MSP2_POLOT_HITL and the version of its frames.
@@ -80,8 +84,8 @@ const WAIT_FOR_ANSWER: Duration = Duration::from_micros(500);
 /// they are dropped (its MSP finds its feet again at the next frame).
 const MAX_PENDING: usize = 1024;
 
-/// Boards the sim is flying now, and boards found to be hardware-in-the-loop
-/// builds: the receiver bridge leaves both alone.
+/// Boards the sim is flying now, which the receiver reader leaves alone, and
+/// boards found to be hardware-in-the-loop builds, which it never bridges.
 static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static KNOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -92,11 +96,14 @@ pub fn board_ports() -> Vec<String> {
     betaflight_boards().iter().map(|p| p.display().to_string()).collect()
 }
 
-/// Whether the receiver bridge should leave this board alone.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// Whether the sim is flying this board, or about to.
 pub(crate) fn is_taken(path: &Path) -> bool {
-    let has = |list: &Mutex<Vec<PathBuf>>| list.lock().unwrap().iter().any(|p| p == path);
-    has(&TAKEN) || has(&KNOWN)
+    TAKEN.lock().unwrap().iter().any(|p| p == path)
+}
+
+/// Whether this board has been found to be a hardware-in-the-loop build.
+pub(crate) fn is_known(path: &Path) -> bool {
+    KNOWN.lock().unwrap().iter().any(|p| p == path)
 }
 
 /// Remember that this board is a hardware-in-the-loop build.
@@ -352,14 +359,130 @@ impl BetaflightHitl {
         }
         hub.set_sticks(throttle, roll, pitch, yaw);
         hub.set_arm_switch(self.armed);
-        // In the radio's order (roll, pitch, throttle, yaw: AETR) as a
-        // receiver gives them, each -1..1.
-        let mut raw: Vec<f32> = channels.iter().map(|&us| ((us as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0)).collect();
-        if raw.len() >= 4 {
-            // Betaflight's order is roll, pitch, yaw, throttle.
-            raw.swap(2, 3);
+        hub.set_raw(radio_order(channels).into_iter(), 0);
+    }
+}
+
+/// A board's channels (us) in the radio's order (roll, pitch, throttle, yaw:
+/// AETR) as a receiver gives them, each -1..1.
+fn radio_order(channels: &[u16]) -> Vec<f32> {
+    let mut raw: Vec<f32> = channels.iter().map(|&us| ((us as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0)).collect();
+    if raw.len() >= 4 {
+        // Betaflight's order is roll, pitch, yaw, throttle.
+        raw.swap(2, 3);
+    }
+    raw
+}
+
+/// The bit of the board's arming flags that says its receiver hears no radio.
+/// Its channels say nothing of it: the switches stay where they last stood.
+const RX_LOST: u32 = 1 << 2;
+/// How often a board that only passes its sticks is asked for them, how long
+/// its answer is waited for, and after how long without one it is let go.
+const PASS_EVERY: Duration = Duration::from_millis(2);
+const PASS_WAIT: Duration = Duration::from_millis(20);
+const PASS_QUIET: Duration = Duration::from_millis(300);
+/// The sim's input device meanwhile (what it starts with says a receiver
+/// flies: `InputHub::flies_by_receiver`).
+fn passing_device() -> String {
+    format!("{RECEIVER_FLYING} (hardware-in-the-loop board)")
+}
+
+/// The sticks of a board that only passes them, from its answers.
+#[derive(Default)]
+struct Passing {
+    incoming: Vec<u8>,
+    switches: ReceiverSwitches,
+    flying: bool,
+}
+
+impl Passing {
+    /// Take in what the board has sent; true if an answer was among it.
+    fn take(&mut self, bytes: &[u8], hub: &InputHub, map: &InputMap) -> bool {
+        self.incoming.extend_from_slice(bytes);
+        let mut last = None;
+        let mut at = 0;
+        while let Some((reply, end)) = next_reply(&self.incoming[at..]) {
+            at += end;
+            if let Reply { v2: true, ok: true, cmd: CMD_HITL, payload } = reply {
+                last = parse_answer(payload).or(last);
+            }
         }
-        hub.set_raw(raw.into_iter(), 0);
+        self.incoming.drain(..at);
+        if self.incoming.len() > 4096 {
+            self.incoming.clear();
+        }
+        let Some(answer) = last else { return false };
+        if answer.disabled & RX_LOST != 0 || answer.channels.len() < 4 {
+            self.stop(hub);
+        } else {
+            if !self.flying {
+                self.flying = true;
+                hub.set_device(Some(passing_device()));
+            }
+            self.switches.fly(hub, map, &radio_order(&answer.channels));
+        }
+        true
+    }
+
+    /// No sticks any more: failsafe.
+    fn stop(&mut self, hub: &InputHub) {
+        if std::mem::take(&mut self.flying) {
+            hub.set_device(None);
+        }
+        self.switches = ReceiverSwitches::default();
+    }
+}
+
+/// Fly with the receiver of a hardware-in-the-loop board without the board
+/// flying anything: until it is unplugged or falls silent, the sim takes it
+/// to fly the craft, or another device is chosen.
+pub(crate) fn pass_sticks(port: &Port, path: &Path, hub: &Weak<InputHub>) {
+    let start = Instant::now();
+    let mut passing = Passing::default();
+    let mut answered = start;
+    let mut buf = [0u8; 1024];
+    while let Some(hub) = hub.upgrade() {
+        let map = hub.map();
+        let asked = Instant::now();
+        let mut going = !crate::readers_stopping() && !is_taken(path) && crate::crsf_input::wanted(&map);
+        if going {
+            // A craft at rest, held: the board stays on the simulated
+            // sensors and will not arm.
+            let still = request(&Request {
+                time_us: start.elapsed().as_micros() as u32,
+                hold: true,
+                gyro: Vec3::ZERO,
+                change: Vec3::ZERO,
+                accel: Vec3::new(0.0, STANDARD_GRAVITY, 0.0),
+                rpm: &[],
+                battery: None,
+                shaking: None,
+                pressure: None,
+                gps: None,
+            });
+            going = port.write(&msp2_frame(CMD_HITL, &still));
+        }
+        while going {
+            let left = PASS_WAIT.saturating_sub(asked.elapsed());
+            if left.is_zero() || !port.wait_readable(left) {
+                break;
+            }
+            match port.read(&mut buf) {
+                Some(n) if passing.take(&buf[..n], &hub, &map) => {
+                    answered = Instant::now();
+                    break;
+                }
+                Some(_) => {}
+                None => going = false,
+            }
+        }
+        if !going || answered.elapsed() > PASS_QUIET {
+            passing.stop(&hub);
+            return;
+        }
+        drop(hub);
+        std::thread::sleep(PASS_EVERY.saturating_sub(asked.elapsed()));
     }
 }
 
@@ -546,7 +669,6 @@ pub(crate) fn probe() -> Vec<u8> {
 }
 
 /// Whether `data` holds a hardware-in-the-loop build's answer to [`probe`].
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn answers_as_hitl(data: &[u8]) -> bool {
     let mut at = 0;
     while let Some((reply, end)) = next_reply(&data[at..]) {
@@ -1082,6 +1204,127 @@ mod tests {
         assert!(check_setup(&Setup { dshot_telemetry: false, ..setup }, 4).unwrap().is_some());
         // An older build answers with its version alone.
         assert_eq!(parse_setup(&[VERSION]), None);
+    }
+
+    /// A board's answer: these arming flags and channels (us, Betaflight's
+    /// order).
+    fn answer(disabled: u32, channels: &[u16]) -> Vec<u8> {
+        let mut p = vec![VERSION, 2];
+        p.extend_from_slice(&[0; 8]);
+        p.extend_from_slice(&disabled.to_le_bytes());
+        p.extend_from_slice(&[0, 0, channels.len() as u8]);
+        for (i, us) in channels.iter().enumerate() {
+            if i < 4 {
+                p.extend_from_slice(&us.to_le_bytes());
+            } else {
+                p.push(((us - 1000) / 4) as u8);
+            }
+        }
+        reply_v2(CMD_HITL, &p)
+    }
+
+    /// Roll right, pitch back, yaw left, throttle at a quarter, and channel
+    /// 9 (the Boxer's arm switch) as given.
+    fn held_sticks(arm: u16) -> [u16; 9] {
+        [2000, 1250, 1000, 1250, 1000, 1000, 1000, 1000, arm]
+    }
+
+    #[test]
+    fn a_board_that_only_passes_its_sticks_flies_like_a_receiver() {
+        let hub = InputHub::default();
+        let map = InputMap { usual_arm_channel: 8, ..InputMap::default() };
+        let mut passing = Passing::default();
+        // The board cannot arm (no gyro, held): the sim's craft does.
+        let whole = answer(1, &held_sticks(2000));
+        assert!(!passing.take(&whole[..20], &hub, &map));
+        assert_eq!(hub.device(), None);
+        assert!(passing.take(&whole[20..], &hub, &map));
+        let (input, _) = hub.latest();
+        assert_eq!((input.throttle, input.roll, input.pitch, input.yaw), (0.25, 1.0, -0.5, -1.0));
+        assert!(input.arm_switch);
+        assert!(hub.flies_by_receiver());
+
+        // The radio gone: the switch stays up in the channels, the craft is
+        // disarmed all the same.
+        assert!(passing.take(&answer(1 | RX_LOST, &held_sticks(2000)), &hub, &map));
+        assert_eq!(hub.device(), None);
+        assert!(!hub.latest().0.arm_switch);
+        assert_eq!(hub.latest().0.roll, 0.0);
+        assert!(!hub.flies_by_receiver());
+        // Back.
+        assert!(passing.take(&answer(1, &held_sticks(1000)), &hub, &map));
+        assert_eq!(hub.latest().0.roll, 1.0);
+        assert!(!hub.latest().0.arm_switch);
+    }
+
+    /// The reading loop against a board played by the test on a
+    /// pseudoterminal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_board_is_only_ever_asked_to_hold_and_is_let_go_when_the_sim_takes_it() {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (mut ours, mut theirs) = (0, 0);
+        let mut name = [0 as libc::c_char; 128];
+        // SAFETY: valid places for both descriptors and the name.
+        let path = unsafe {
+            assert_eq!(libc::openpty(&mut ours, &mut theirs, name.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            PathBuf::from(std::ffi::CStr::from_ptr(name.as_ptr()).to_str().unwrap())
+        };
+        // SAFETY: both are ours from now on.
+        let (ours, _theirs) = unsafe { (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs)) };
+        let port = Port::open(&path, Duration::from_millis(200)).unwrap();
+        let hub = Arc::new(InputHub::default());
+        hub.set_map(InputMap { usual_arm_channel: 8, ..InputMap::default() });
+
+        let ended = Arc::new(AtomicBool::new(false));
+        let board = std::thread::spawn({
+            let ended = ended.clone();
+            move || {
+                use std::io::{Read, Write};
+                let mut end = std::fs::File::from(ours);
+                let mut heard = Vec::new();
+                let mut buf = [0u8; 1024];
+                let mut frames = 0;
+                while !ended.load(Ordering::Relaxed) {
+                    let Ok(n) = end.read(&mut buf) else { break };
+                    heard.extend_from_slice(&buf[..n]);
+                    // `$X<`, flag, command, size, payload, checksum.
+                    while heard.len() >= 9 {
+                        assert_eq!(&heard[..3], b"$X<");
+                        let size = u16::from_le_bytes([heard[6], heard[7]]) as usize;
+                        if heard.len() < 9 + size {
+                            break;
+                        }
+                        assert_eq!(&heard[8..10], &[VERSION, HOLD], "a frame that does not hold");
+                        heard.drain(..9 + size);
+                        frames += 1;
+                        end.write_all(&answer(1, &held_sticks(2000))).unwrap();
+                    }
+                }
+                frames
+            }
+        });
+        let reader = std::thread::spawn({
+            let (hub, path) = (Arc::downgrade(&hub), path.clone());
+            move || pass_sticks(&port, &path, &hub)
+        });
+        let until = Instant::now() + Duration::from_secs(2);
+        while !hub.latest().0.arm_switch {
+            assert!(Instant::now() < until, "the sticks never came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!reader.is_finished());
+        // The sim takes the board to fly the craft with.
+        TAKEN.lock().unwrap().push(path.clone());
+        ended.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        assert_eq!(hub.device(), None);
+        assert!(!hub.latest().0.arm_switch);
+        TAKEN.lock().unwrap().retain(|p| p != &path);
+        drop(_theirs);
+        assert!(board.join().unwrap() > 20);
     }
 
     #[test]

@@ -74,7 +74,7 @@ func _go() -> void:
 	_status.text = "Setting up the map: some seconds more"
 	await get_tree().process_frame
 	await get_tree().process_frame
-	get_tree().change_scene_to_file("res://main.tscn")
+	get_tree().change_scene_to_file("res://split.tscn" if Settings.two_players else "res://main.tscn")
 
 
 ## "res://maps/citadel_v2_night.tscn" -> "Citadel v2 night".

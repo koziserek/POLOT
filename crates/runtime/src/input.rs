@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -39,6 +40,9 @@ pub enum ArmControl {
 /// The name under which a radio receiver read through a flight controller's
 /// USB port can be chosen as the device (`InputMap::device`).
 pub const RECEIVER: &str = "Radio receiver on a flight controller's USB port";
+/// What the name of a receiver being flown with starts with
+/// (`InputHub::device`); the link's quality follows.
+pub(crate) const RECEIVER_FLYING: &str = "radio receiver over USB bridge";
 
 /// Which device is flown with and what its axes and buttons do.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +83,42 @@ impl Default for InputMap {
             reset_button: None,
             hold: None,
             usual_arm_channel: 4,
+        }
+    }
+}
+
+/// The switches a receiver's channels move, as they last stood: each acts
+/// when it moves, not continuously, so that the keyboard can still arm.
+#[derive(Default)]
+pub(crate) struct ReceiverSwitches {
+    arm: Option<bool>,
+    hold: Option<bool>,
+}
+
+impl ReceiverSwitches {
+    /// Fly with a receiver's channels (roll, pitch, throttle, yaw, then the
+    /// switches, each -1..1), as `map` has them.
+    pub(crate) fn fly(&mut self, hub: &InputHub, map: &InputMap, channels: &[f32]) {
+        let stick = |i: usize| channels.get(i).copied().unwrap_or(0.0);
+        hub.set_raw(channels.iter().copied(), 0);
+        let on = if map.custom {
+            // The pilot's own mapping, the channels as its axes.
+            let [throttle, roll, pitch, yaw] = map.sticks(stick);
+            hub.set_sticks(throttle, roll, pitch, yaw);
+            map.arm_axis(stick).unwrap_or(false)
+        } else {
+            // AETR, as a radio's USB joystick has them.
+            hub.set_sticks((stick(2) + 1.0) * 0.5, stick(0), stick(1), stick(3));
+            stick(map.usual_arm_channel) > 0.0
+        };
+        if self.arm != Some(on) {
+            self.arm = Some(on);
+            hub.set_arm_switch(on);
+        }
+        let hold = if map.custom { map.hold_axis(stick) } else { None };
+        if let Some(on) = hold.filter(|&on| self.hold != Some(on)) {
+            self.hold = Some(on);
+            hub.set_throttle_hold(on);
         }
     }
 }
@@ -179,6 +219,9 @@ struct HubState {
 /// from. Writers are a device thread or the host's keyboard handling.
 pub struct InputHub {
     state: Mutex<HubState>,
+    /// Which player of a split screen reads its stick device through this
+    /// (1 or 2), 0 for a flight alone: see `set_seat`.
+    seat: AtomicU8,
 }
 
 impl Default for InputHub {
@@ -196,11 +239,23 @@ impl Default for InputHub {
                 move_spawn: None,
                 device: None,
             }),
+            seat: AtomicU8::new(0),
         }
     }
 }
 
 impl InputHub {
+    /// Two players at once: each hub has a seat, 1 or 2, and no device is
+    /// read for both. Seat 1 chooses first. To be set before the reading
+    /// starts (`spawn_device_reader`).
+    pub fn set_seat(&self, seat: u8) {
+        self.seat.store(seat.min(2), Ordering::Relaxed);
+    }
+
+    pub fn seat(&self) -> u8 {
+        self.seat.load(Ordering::Relaxed)
+    }
+
     fn update(&self, f: impl FnOnce(&mut HubState)) {
         let mut s = self.state.lock().unwrap();
         let before = s.input;
@@ -301,6 +356,17 @@ impl InputHub {
         }
         s.raw_axis_count = count;
         s.raw_buttons = buttons;
+    }
+
+    /// Whether a radio receiver on a flight controller is flying the craft,
+    /// or is the only thing chosen to: joysticks are then left alone.
+    pub fn flies_by_receiver(&self) -> bool {
+        !self.map().takes_joystick() || self.receiver_flies()
+    }
+
+    /// Whether a radio receiver on a flight controller is flying the craft.
+    pub(crate) fn receiver_flies(&self) -> bool {
+        self.device().is_some_and(|d| d.starts_with(RECEIVER_FLYING))
     }
 
     /// Name of the stick device being read directly, if any.

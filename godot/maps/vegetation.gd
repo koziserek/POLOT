@@ -24,6 +24,7 @@ extends Node3D
 ## trunk: a three-sided post, merged per cell and handed to the simulator
 ## through the `collision_faces` metadata that main.gd reads.
 
+const Eyes := preload("res://maps/eyes.gd")
 const LEAVES: Texture2D = preload("res://maps/vegetation/leaves.png")
 const COVER: Texture2D = preload("res://maps/vegetation/cover.png")
 const LEAF_SHADER: Shader = preload("res://maps/shaders/veg_leaf.gdshader")
@@ -986,48 +987,57 @@ func _commit_solids() -> void:
 func _process(_delta: float) -> void:
 	if not _committed:
 		return
-	var camera := get_viewport().get_camera_3d()
-	if camera == null:
+	var eyes := Eyes.of(self)
+	if eyes.is_empty():
 		return
-	var eye := camera.global_position
-	for mat in _materials:
-		mat.set_shader_parameter("eye", eye)
 	_collect()
-	_stream(0, eye, FINE_CELL, FINE_REACH)
-	_stream(1, eye, COARSE_CELL, COARSE_REACH)
+	_stream(0, eyes, FINE_CELL, FINE_REACH)
+	_stream(1, eyes, COARSE_CELL, COARSE_REACH)
 
 
 ## Start scattering cells that have come near, drop those left behind.
-func _stream(layer: int, eye: Vector3, cell: float, reach: float) -> void:
+func _stream(layer: int, eyes: PackedVector3Array, cell: float, reach: float) -> void:
 	var cells: Dictionary = _cells[layer]
-	var flat := Vector2(eye.x, eye.z)
 	var keep := reach + cell * 2.0
 	for key in cells.keys():
-		if ((Vector2(key) + Vector2(0.5, 0.5)) * cell).distance_to(flat) > keep and cells[key] != null:
+		if cells[key] != null and _nearest(eyes, (Vector2(key) + Vector2(0.5, 0.5)) * cell) > keep:
 			for node in cells[key]:
 				node.queue_free()
 			cells.erase(key)
 	if _tasks.size() >= _most_tasks():
 		return
 	var span := int(ceil((reach + cell) / cell))
-	var here := Vector2i((flat / cell).floor())
 	var wanted: Array[Vector2i] = []
-	for dz in range(-span, span + 1):
-		for dx in range(-span, span + 1):
-			var key := here + Vector2i(dx, dz)
-			if not cells.has(key) and ((Vector2(key) + Vector2(0.5, 0.5)) * cell).distance_to(flat) < reach + cell * 0.8:
-				wanted.append(key)
+	for eye in eyes:
+		var flat := Vector2(eye.x, eye.z)
+		var here := Vector2i((flat / cell).floor())
+		for dz in range(-span, span + 1):
+			for dx in range(-span, span + 1):
+				var key := here + Vector2i(dx, dz)
+				if not cells.has(key) and ((Vector2(key) + Vector2(0.5, 0.5)) * cell).distance_to(flat) < reach + cell * 0.8:
+					wanted.append(key)
 	if wanted.is_empty():
 		return
 	# Nearest first.
 	wanted.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		return ((Vector2(a) + Vector2(0.5, 0.5)) * cell).distance_squared_to(flat) < ((Vector2(b) + Vector2(0.5, 0.5)) * cell).distance_squared_to(flat))
+		return _nearest(eyes, (Vector2(a) + Vector2(0.5, 0.5)) * cell) < _nearest(eyes, (Vector2(b) + Vector2(0.5, 0.5)) * cell))
 	for key in wanted:
 		if _tasks.size() >= _most_tasks():
 			break
+		if cells.has(key):
+			# Near both players, so wanted twice.
+			continue
 		cells[key] = null
 		var id := WorkerThreadPool.add_task(_scatter.bind(layer, key))
 		_tasks[id] = [layer, key]
+
+
+## How far `at` (x, z) is from the nearest of `eyes`, over the ground.
+static func _nearest(eyes: PackedVector3Array, at: Vector2) -> float:
+	var best := INF
+	for eye in eyes:
+		best = minf(best, at.distance_to(Vector2(eye.x, eye.z)))
+	return best
 
 
 ## Take finished scatters and put them in the scene.

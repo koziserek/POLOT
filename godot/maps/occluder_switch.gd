@@ -7,6 +7,9 @@ extends OccluderInstance3D
 ## or from high over the city where everything is in view, they hide almost
 ## nothing. So the viewport's occlusion culling is on only while the camera
 ## is over `area` (x, z) and lower than `ceiling`.
+## (On a split screen, each player's viewport by its own camera.)
+
+const Eyes := preload("res://maps/eyes.gd")
 
 ## Where the occluders are (x, z), m.
 @export var area := Rect2(-950.0, -560.0, 1560.0, 1120.0)
@@ -15,19 +18,25 @@ extends OccluderInstance3D
 ## Leeway against switching back and forth at the edge, m.
 const SLACK := 10.0
 
-var _on := true
+## Whether it is on, by viewport.
+var _on := {}
 @onready var _allowed: bool = ProjectSettings.get_setting("rendering/occlusion_culling/use_occlusion_culling", false)
 
 
 func _process(_delta: float) -> void:
-	var vp := get_viewport()
+	var players := get_tree().get_nodes_in_group(Eyes.VIEWS)
+	for vp: Viewport in (players if not players.is_empty() else [get_viewport()]):
+		_switch(vp)
+
+
+func _switch(vp: Viewport) -> void:
 	var camera := vp.get_camera_3d()
 	if camera == null:
 		return
 	var p := camera.global_position
-	var margin := SLACK if _on else 0.0
-	_on = area.grow(margin).has_point(Vector2(p.x, p.z)) and p.y < ceiling + margin
-	var want := _on and _allowed
+	var margin := SLACK if _on.get(vp, true) else 0.0
+	_on[vp] = area.grow(margin).has_point(Vector2(p.x, p.z)) and p.y < ceiling + margin
+	var want: bool = _on[vp] and _allowed
 	if vp.use_occlusion_culling != want:
 		vp.use_occlusion_culling = want
 

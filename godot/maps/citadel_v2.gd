@@ -22,9 +22,8 @@ extends Node3D
 ## offer it (`menu.gd`, NEEDS). A release build ships the folder.
 ##
 ## What this script still does at run time: the lap when `race_course` is
-## on, the grass and flowers scattered round the camera, the house lamps at
-## dusk, and telling the tree shaders where the camera is (they pick each
-## tree's detail by its distance).
+## on, the grass and flowers scattered round the camera, and the house
+## lamps at dusk.
 
 const Kit := preload("res://maps/course_kit.gd")
 const SunShadow := preload("res://maps/sun_shadow.gd")
@@ -34,7 +33,6 @@ const TreeImpostors := preload("res://maps/tree_impostors.gd")
 @export var race_course := false
 
 var _lamp_mats: Array[ShaderMaterial] = []
-var _eye_mats: Array[ShaderMaterial] = []
 var _sun: DirectionalLight3D
 var _lamp := -1.0
 
@@ -111,15 +109,9 @@ func _ready() -> void:
 					names[uniform["name"]] = true
 				if names.has("lamp"):
 					_lamp_mats.append(mat)
-				if names.has("eye"):
-					_eye_mats.append(mat)
 
 
 func _process(_delta: float) -> void:
-	var camera := get_viewport().get_camera_3d()
-	if camera:
-		for mat in _eye_mats:
-			mat.set_shader_parameter("eye", camera.global_position)
 	var lamp := _lamp_level()
 	if is_nan(lamp) or is_equal_approx(lamp, _lamp):
 		return

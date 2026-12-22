@@ -56,6 +56,9 @@ const BATTERY_MODES := {
 }
 
 static var from_menu := false
+## Two pilots on a split screen (split.gd). Not kept: each flight starts by
+## the one button or the other.
+static var two_players := false
 
 
 ## Where the flight-controller firmwares built for the sim are: the folder
@@ -261,17 +264,33 @@ static func apply_input(drone: Object) -> void:
 ## engine's own joystick input passed on to `drone`, every frame. The device
 ## chosen if it is plugged in, else a radio (a joystick the engine does not
 ## know as a gamepad) before a gamepad.
-static func feed_joypads(drone: Object) -> void:
+##
+## Two players: `seat` 1 or 2 keeps the joystick it has for as long as it is
+## plugged in, and never takes the other's.
+static func feed_joypads(drone: Object, seat := 0) -> void:
 	if drone.has_direct_input():
 		return
-	var chosen := String(input["device"])
+	var chosen := String(input["device"]) if seat != 2 else ""
 	var pick := -1
-	for id in Input.get_connected_joypads():
+	var connected := Input.get_connected_joypads()
+	if drone.flies_by_receiver():
+		# The radio through a flight controller: the joysticks are the other
+		# player's.
+		connected.clear()
+	if seat > 0:
+		var held: int = _seats[seat - 1]
+		if held in connected:
+			connected = [held]
+		else:
+			connected.erase(_seats[2 - seat])
+	for id in connected:
 		if chosen != "" and Input.get_joy_name(id) == chosen:
 			pick = id
 			break
 		if pick < 0 or (not Input.is_joy_known(id) and Input.is_joy_known(pick)):
 			pick = id
+	if seat > 0:
+		_seats[seat - 1] = pick
 	if pick < 0:
 		drone.feed_joystick("", false, PackedFloat32Array(), 0)
 		return
@@ -285,6 +304,11 @@ static func feed_joypads(drone: Object) -> void:
 	drone.feed_joystick(Input.get_joy_name(pick), Input.is_joy_known(pick), axes, buttons)
 
 
+## The joysticks the two players have (`feed_joypads`), by the engine's
+## numbers; -1 none.
+static var _seats := [-1, -1]
+
+
 ## The gamepads and radios to choose among: as the OS lists them, or where
 ## they are not read from it, as the engine does.
 static func stick_devices(drone: Object) -> PackedStringArray:
@@ -293,6 +317,8 @@ static func stick_devices(drone: Object) -> PackedStringArray:
 	var names := PackedStringArray()
 	for id in Input.get_connected_joypads():
 		names.append(Input.get_joy_name(id))
+	# A radio receiver on a flight controller, which is read from the OS.
+	names.append_array(drone.list_stick_devices())
 	return names
 
 

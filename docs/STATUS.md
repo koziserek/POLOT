@@ -244,6 +244,8 @@ The firmware tests use fixed ports, so run them one at a time
 | `betaflight` (10) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism; both take the sim's GPS (a fix within a centimetre of the craft, 250 m north and 120 m east of the origin) and barometer (20 m higher reads 20.1 and 19.3 m higher) | pass |
 | `autopilots` (33) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing, and through the throttle hold (the interlock down while armed) from 40 m in autorotation with a power recovery at 15 m; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
 | Flight log (`godot --headless --path godot -s tests/flight_log_test.gd`) | A drone armed and flown two seconds with its log written: no file before arming, the header, a row every 10 ms (222 in 2.2 s), every column in every row, the mark once in its row, the climb in the numbers; main.gd compiles | pass |
+| Split screen (`godot --headless --path godot -s tests/split_test.gd`) | Two players in the valley: one world, side by side on the ground, one flies while the other stands, the keys go to one player, pause, restart and leaving are for both | pass |
+| Two controllers (`cargo test -p polot-runtime --test virtual_pad -- --ignored`, with `POLOT_RECEIVER=off`) | Two virtual pads of one name: one for each player, never shared, one pulled out and put back | pass |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
 | Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
 | Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; v2's props and the woodwork's kit pieces of one square baked as one, the woodwork's pieces fading as props; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a glowing material keeping its glow, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
@@ -703,6 +705,13 @@ bridge in the `monitor` example. Not yet flown with in the game. The
 receiver goes into its Wi-Fi mode a minute after power-up if it finds no
 radio, and then answers nothing: switch the radio on first, or replug. Any Betaflight board plugged in while the sim
 runs is put into passthrough, unless `POLOT_RECEIVER=off`.
+A board with the hardware-in-the-loop build is never bridged: with another
+flight controller than it chosen, the sim reads its receiver's channels from
+its answers (`betaflight_hitl::pass_sticks`, 2026-12-22; also on Mac and
+Windows, there only when the receiver is chosen under Controller map).
+Tested against a pretend board on a pseudoterminal, passing and flying by
+turns three times over in the game's library; not yet with a real board, nor
+on a Mac or Windows.
 
 The radio or gamepad is read directly from Linux's input layer
 and needs read access to `/dev/input`. With a radio plugged in, scripted or
@@ -737,15 +746,21 @@ the loop from a Mac not tried.
 **Other platforms** (ARM Linux, Android): shelved; the code compiles for
 them, nothing was run.
 
-**Two players on a split screen** (not built; the design is Fable's, of
-2026-12-22): the speed of two views measured first, with `bench.gd
+**Two players on a split screen** (`godot/split.gd`, 2026-12-22; Fable's
+design): built and tested by scripts, not yet flown by two people, nor on a
+Mac. The mode itself at 3840x2160, FSR 2 from 77 %, both craft climbing away
+from the spawn for 12 s, one run, average (slowest 1 %) fps, two players /
+one: valley 323 (196) / 412 (227), Citadel v2 106 (55) / 179 (99), by night
+125 (64) / 193 (105). Left to do: Terrain3D's detail and the night lanterns
+follow player 1 only; other flight controllers than the built-in one; a
+controller map for player 2. Before it was built, the speed of two views measured first, with `bench.gd
 --split`, at 3840x2160, FSR 2 from 77 %, two runs each (night's single
 view three). Average fps, one view / two near each other / two apart:
 Citadel v2 streets 153 / 105 / 102, walls 164 / 102 / 114, fields 349 /
 275 / 284; by night streets 147 / 94 / 104, walls 179 / 127 / 123, fields
 360 / 296 / 303; valley 383 / - / 344. The slowest 1 % of frames on the
 streets: 93 one view, 56 near, 70 apart. A little flattering when apart:
-the second view's grass, near trees and lanterns are not drawn for it yet,
+the second view's grass, near trees and lanterns were not drawn for it,
 and there was one flight display. The fisheye lens' view has no occlusion
 culling; with it, streets 108 -> 114 fps, walls even.
 
