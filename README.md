@@ -1553,7 +1553,8 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   too if built (`scripts/build-betaflight-hitl.sh`) and if it fits their
   smaller flash. G4, F7 and H7 boards are built for too (their USB is made
   to answer at once as well, and to take in a frame's packets as they
-  come), but none has been tried. Gyro alignment and the like do
+  come); of these one has been tried, a G4 (the BETAFPVG473, from a Mac:
+  answers in 0.9 ms, median). Gyro alignment and the like do
   not matter: the board's own sensors are not used. For the answer to come
   back within the millisecond the patch makes the F4's USB send an answer
   at once (it waited for the next frame, and only every 16th frame at
@@ -1567,8 +1568,10 @@ sensors and motors; when the sim wants it, for hardware in the loop or only
 for its sticks, it restarts into hardware in the loop, where its motors are
 not set up at all.
 
-- **It has not been flown, nor yet run on a board.** Until it has been
-  tried without propellers, do not fly with it.
+- **It has not been flown.** It has run on one board, a BetaFPV Air75's
+  (BETAFPVG473), without propellers: it starts as ordinary Betaflight,
+  restarts into the loop and is ordinary again after a power cycle, its
+  settings unchanged. Try yours the same way before you fly with it.
 - The mode is settled as the board starts and never changes while it runs.
   It restarts into hardware in the loop only when asked to over USB while
   disarmed, and for that one run: any restart after it is into flight.

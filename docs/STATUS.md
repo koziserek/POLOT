@@ -717,10 +717,16 @@ on a Mac or Windows.
 **Firmware that also flies** (`build-betaflight-hitl.sh --flyable`,
 `USE_HITL_FLIGHT`, 2026-12-22): builds for the BETAFPVG473 and the
 FLYWOOF405S_AIO; the sim restarts such a board into hardware in the loop
-before using it, tested against a pretend board. Not yet run on any board.
+before using it. Run on the user's Air75 (BETAFPVG473) from an M3 MacBook
+Air, 2026-12-22, without propellers: ordinary Betaflight at power-up, its
+gyro, OSD and receiver found; restarted into the loop by the probe, every
+frame answered (median 0.88 ms, 99 % 1.5 ms, worst 4 and 11 ms in two
+runs), GPS taken; ordinary again after a replug, `diff all` the same. The
+user flew the racer in the sim with it. Not hovered; the Air75 airframe not
+yet flown with it.
 It keeps the craft's flying settings: in the loop `yaw_motors_reversed` is
 ignored, the sim's GPS is on and the video transmitter is at its lowest
-(compiled, not run).
+(the saved values checked unchanged; the transmitter's power not measured).
 To try, in this order, without propellers: it starts as ordinary Betaflight
 (sensors, `version`, receiver); motors turn from Configurator; the sim
 restarts it, flies it, and its motor pins stay still; it is ordinary again
@@ -755,7 +761,7 @@ Wine its worst wake-up was 1.6 to 2.8 ms, 1.3 to 1.6 % of steps late).
 **macOS.** `scripts/build-release.sh --macos` builds an app for Apple
 Silicon here (`dist/POLOT-macos.zip`, 1.5 GB); run by the user on
 an M3 MacBook Air with the Boxer as a USB joystick, 2026-12-22; hardware in
-the loop from a Mac not tried.
+the loop from it too, on a BETAFPVG473.
 **Other platforms** (ARM Linux, Android): shelved; the code compiles for
 them, nothing was run.
 
