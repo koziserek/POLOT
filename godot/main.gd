@@ -410,13 +410,17 @@ func _ready() -> void:
 	drone.add_child(model)
 	if drone.is_plane():
 		model.setup_plane(drone.get_rotor_layout(), drone.get_prop_radius())
-	elif drone.get_airframe() in ["whoop", "air75"]:
-		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius(), 2 if drone.get_airframe() == "air75" else 3)
+	elif drone.get_airframe() == "air75":
+		model.setup_air75(drone.get_rotor_layout(), drone.get_prop_radius())
+	elif drone.get_airframe() == "whoop":
+		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius())
 	elif drone.is_heli():
 		model.setup_heli(drone.get_rotor_layout(), drone.get_prop_radius())
+	elif drone.get_airframe() == "kayoumini":
+		# (Its camera as its pilot has it.)
+		model.setup_kayoumini(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance(), 40.0)
 	else:
-		# (The Kayoumini's camera, as its pilot has it.)
-		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance(), 40.0 if drone.get_airframe() == "kayoumini" else 0.0)
+		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
 	if player > 0:
 		model.set_layers(CRAFT_LAYERS[player])
 	# A bigger airframe is watched from further back.

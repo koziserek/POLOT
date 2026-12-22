@@ -256,8 +256,12 @@ fn air75() -> DroneParams {
         .iter()
         .map(|m| MotorMount { position: Vec3::new(m.position.x.signum() * a, h, m.position.z.signum() * a), ..*m })
         .collect();
-    let mut contact_points: Vec<Vec3> = motors.iter().map(|m| m.position - Vec3::Y * 0.004).collect();
-    contact_points.push(Vec3::new(0.0, h - 0.004, 0.0));
+    // A ball the size of a duct at each, its underside where the ducts' is,
+    // 10 mm below the centre of mass.
+    let ball = 0.0225;
+    let mut contact_points: Vec<Vec3> =
+        motors.iter().map(|m| Vec3::new(m.position.x, ball - 0.010, m.position.z)).collect();
+    contact_points.push(Vec3::new(0.0, ball - 0.010, 0.0));
     DroneParams {
         airframe: Airframe::Air75,
         mass: 0.035,
@@ -284,7 +288,7 @@ fn air75() -> DroneParams {
         full_cell_voltage: 4.35,
         capacity_ah: 0.55,
         battery_resistance: 0.04,
-        collision_radius: 0.0225,
+        collision_radius: ball,
         ..small
     }
 }

@@ -5,7 +5,14 @@ extends Node3D
 ## same body grown to their size, an arm to each rotor and legs to stand on. Front props are orange and the tail light is red, to
 ## tell which way it points from a distance.
 ##
+## Two craft are drawn as they are, part by part: the Kayoumini and the
+## Air75 (craft_kayoumini.gd, craft_air75.gd).
+##
 ## Forward is -Z, up is +Y, and the origin is the centre of mass.
+
+const Kit := preload("res://craft_kit.gd")
+const Kayoumini := preload("res://craft_kayoumini.gd")
+const Air75 := preload("res://craft_air75.gd")
 
 ## Reach of the racer's arms, m: what the body's parts are sized for.
 const RACER_REACH := 0.1103
@@ -25,6 +32,8 @@ var _into: Node3D = self
 ## The plane's control surfaces: left aileron, right aileron, elevator, rudder.
 var _hinges: Array[Node3D] = []
 var _blur_speed := BLUR_SPEED
+## How solid a blade standing still is: less than 1 for clear plastic.
+var _blade_alpha := 1.0
 ## The helicopter's rotor head, tilted with the swashplate.
 var _heli_head: Node3D = null
 ## Where its swashplate servos push, clockwise from the nose, and the blade
@@ -40,9 +49,8 @@ var size := 1.0
 
 ## `layout` is `Drone.get_rotor_layout()`: hub position in x, y, z and the
 ## turning direction in w, per rotor. `stance` is how high the centre of
-## mass stands above the ground. `lens_tilt`, if any, is the camera's own, deg,
-## and it then looks out from where the lens is drawn.
-func setup(layout: PackedVector4Array, prop_radius: float, stance: float, lens_tilt := 0.0) -> void:
+## mass stands above the ground.
+func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> void:
 	var carbon := _mat(Color(0.035, 0.035, 0.04), 0.55, 0.3)
 	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
 	var reach := 0.0
@@ -87,9 +95,6 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float, lens_t
 	if size > 1.5:
 		camera_at = Vector3(0.0, deck - 0.02 * body.scale.y, -0.09 * body.scale.z)
 		camera_tilt = 10.0
-	if lens_tilt > 0.0:
-		camera_at = body.position + Vector3(0.0, hub_y + 0.004, -0.092) * body.scale.x
-		camera_tilt = lens_tilt
 	_box(Vector3(0.042, 0.004, 0.16), Vector3(0.0, hub_y - 0.021, 0.0), carbon)
 	_box(Vector3(0.038, 0.003, 0.14), Vector3(0.0, hub_y + 0.012, 0.0), carbon)
 	_box(Vector3(0.030, 0.022, 0.030), Vector3(0.0, hub_y - 0.006, 0.005), _mat(Color(0.05, 0.16, 0.10), 0.6, 0.0))
@@ -101,9 +106,9 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float, lens_t
 	_box(Vector3(0.038, 0.032, 0.078), Vector3(0.0, hub_y + 0.030, 0.005), _mat(Color(0.85, 0.65, 0.08), 0.5, 0.0))
 	_box(Vector3(0.040, 0.034, 0.016), Vector3(0.0, hub_y + 0.030, 0.005), carbon)
 	var camera := _box(Vector3(0.020, 0.020, 0.018), Vector3(0.0, hub_y - 0.004, -0.072), _mat(Color(0.08, 0.08, 0.09), 0.5, 0.2))
-	camera.rotation_degrees.x = lens_tilt if lens_tilt > 0.0 else 25.0
+	camera.rotation_degrees.x = 25.0
 	var lens := _cylinder(0.007, 0.008, Vector3(0.0, hub_y + 0.001, -0.083), _mat(Color(0.02, 0.02, 0.05), 0.05, 0.6))
-	lens.rotation_degrees.x = 90.0 - camera.rotation_degrees.x
+	lens.rotation_degrees.x = 90.0 - 25.0
 	var antenna := _cylinder(0.0015, 0.07, Vector3(0.0, hub_y + 0.035, 0.085), carbon)
 	antenna.rotation_degrees.x = 30.0
 	var light := StandardMaterial3D.new()
@@ -116,6 +121,68 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float, lens_t
 
 	# Motors and props.
 	_rotors(layout, prop_radius, big, blades, metal, false)
+
+
+## The Kayoumini, from the sim's own measures of it as `setup` takes them.
+func setup_kayoumini(layout: PackedVector4Array, prop_radius: float, stance: float, lens_tilt := 40.0) -> void:
+	_assemble(Kayoumini.build(layout, prop_radius, stance, lens_tilt), layout, prop_radius)
+
+
+## The Air75.
+func setup_air75(layout: PackedVector4Array, prop_radius: float) -> void:
+	_assemble(Air75.build(layout, prop_radius), layout, prop_radius)
+
+
+## Put a craft made by craft_kayoumini.gd or craft_air75.gd together: its
+## body in one piece, and on each rotor what turns: the motor's bell, the
+## prop, and the disc the prop blurs into.
+func _assemble(made: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
+	size = Vector2(layout[0].x, layout[0].z).length() / RACER_REACH
+	_blur_speed = BLUR_SPEED / sqrt(prop_radius / RACER_PROP)
+	_blade_alpha = made.get("blade_alpha", 1.0)
+	camera_at = made["camera_at"]
+	camera_tilt = made["camera_tilt"]
+	_add(made["body"], Vector3.ZERO, Kit.paint_material())
+	if made.has("clear"):
+		_add(made["clear"], Vector3.ZERO, made["clear_material"])
+	for i in layout.size():
+		var mount := Node3D.new()
+		mount.position = Vector3(layout[i].x, layout[i].y, layout[i].z)
+		add_child(mount)
+		var prop := Node3D.new()
+		mount.add_child(prop)
+		_into = prop
+		_add(made["bell"], Vector3.ZERO, Kit.paint_material())
+		var colour: Color = made["front"] if layout[i].z < 0.0 else made["rear"]
+		var blade_mat := _mat(colour, 0.35, 0.0)
+		blade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		blade_mat.albedo_color.a = _blade_alpha
+		# Drawn from both sides, as the disc is: then the two are one
+		# shader, and compiling a shader is what loading a craft costs.
+		blade_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_add(made["props"][0 if layout[i].w > 0.0 else 1], Vector3.ZERO, blade_mat)
+		_props.append(prop)
+		_blades.append(blade_mat)
+		_into = mount
+		_disc(prop_radius, 0.0015, colour)
+	_into = self
+	_turns.resize(layout.size())
+	_turns.fill(0.0)
+	_layout = layout
+
+
+## What a fast prop looks like: a faint disc, in the node `_into`.
+func _disc(radius: float, height: float, colour: Color) -> void:
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.albedo_color = Color(colour, 0.0)
+	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	disc_mat.roughness = 0.6
+	var disc := _cylinder(radius, height, Vector3.ZERO, disc_mat)
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_meshes.erase(disc)
+	_discs.append(disc_mat)
+	_disc_nodes.append(disc)
 
 
 ## A motor with its prop for each rotor of `layout`. A plane's points along
@@ -160,17 +227,7 @@ func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades:
 		_props.append(prop)
 		_blades.append(blade_mat)
 
-		# What a fast prop looks like: a faint disc.
-		var disc_mat := StandardMaterial3D.new()
-		disc_mat.albedo_color = Color(colour, 0.0)
-		disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		disc_mat.roughness = 0.6
-		var disc := _cylinder(prop_radius, 0.0015, Vector3.ZERO, disc_mat)
-		disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_meshes.erase(disc)
-		_discs.append(disc_mat)
-		_disc_nodes.append(disc)
+		_disc(prop_radius, 0.0015, colour)
 	_into = self
 	_turns.resize(layout.size())
 	_turns.fill(0.0)
@@ -179,9 +236,9 @@ func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades:
 
 ## The tiny whoop: a ring round each prop, the four joined by a plastic
 ## frame, a canopy over the camera and the board, the battery slung under.
-## Drawn to the measures of `whoop()` and `air75()` in
-## crates/core/src/airframe.rs; props of `blades` blades.
-func setup_whoop(layout: PackedVector4Array, prop_radius: float, blades := 3) -> void:
+## Drawn to the measures of `whoop()` in crates/core/src/airframe.rs.
+## (The Air75 has its own: `setup_air75`.)
+func setup_whoop(layout: PackedVector4Array, prop_radius: float) -> void:
 	var plastic := _mat(Color(0.95, 0.42, 0.08), 0.5, 0.0)
 	var dark := _mat(Color(0.05, 0.05, 0.06), 0.55, 0.1)
 	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
@@ -222,7 +279,7 @@ func setup_whoop(layout: PackedVector4Array, prop_radius: float, blades := 3) ->
 	light.emission = Color(1.0, 0.05, 0.02)
 	light.emission_energy_multiplier = 4.0
 	_box(Vector3(0.012, 0.003, 0.002), Vector3(0.0, hub + 0.002, 0.0125), light)
-	_rotors(layout, prop_radius, big, blades, metal, false)
+	_rotors(layout, prop_radius, big, 3, metal, false)
 
 
 ## The plane: a high-wing trainer on three wheels, drawn to the measures of
@@ -413,7 +470,7 @@ func update(speeds: PackedFloat32Array, delta: float) -> void:
 		_turns[i] = fposmod(_turns[i] - _layout[i].w * speed * delta, TAU)
 		_props[i].rotation.y = _turns[i]
 		var blur := clampf(speed / _blur_speed, 0.0, 1.0)
-		_blades[i].albedo_color.a = 1.0 - 0.85 * blur
+		_blades[i].albedo_color.a = _blade_alpha * (1.0 - 0.85 * blur)
 		_discs[i].albedo_color.a = 0.28 * blur
 
 
