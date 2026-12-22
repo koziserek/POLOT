@@ -1333,7 +1333,7 @@ narrowest opening (the coaxial hexa in the 1.5 m gates, the four big craft
 in the bistro's whoop course) gets no shipped line either. Maps can share a
 course (the citadel's three looks do, and the citadel with and without its
 bought kits mostly does): its line is checked on each, and left out if it
-is not clear on all of them. The game ships 1555 lines; what is left out
+is not clear on all of them. The game ships 1726 lines; what is left out
 and why is listed when the file is made.
 
 After a change to the planner (bump `racing_line::VERSION` and `VERSION` in

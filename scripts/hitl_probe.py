@@ -53,7 +53,8 @@ def frames(buf):
     while True:
         i = buf.find(b"$X")
         if i < 0:
-            return out, b""
+            # (Its last byte may be the first of the next reply.)
+            return out, buf[-1:] if buf.endswith(b"$") else b""
         buf = buf[i:]
         if len(buf) < 8:
             return out, buf
