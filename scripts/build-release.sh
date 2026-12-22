@@ -68,6 +68,15 @@ else
 fi
 cd "$ROOT"
 
+# What is in the game's folder and not in the repository goes into the build:
+# nothing should be there but what is ignored on purpose.
+STRAY=$(git status --porcelain --untracked-files=all godot | grep '^??' | grep -v '\.uid$' || true)
+[ -z "$STRAY" ] || { echo "Files in godot/ that are not in the repository would go into the build:"; echo "$STRAY"; exit 1; }
+if [ $CHECK = 1 ]; then
+	scripts/check.sh >"$ROOT/dist/check.log" 2>&1 || { grep -A4 -E "^FAIL|FAILED|panicked|^error" "$ROOT/dist/check.log" | head -40; echo "The checks failed: see dist/check.log"; exit 1; }
+	echo "The checks passed ($(grep -c '^ok ' "$ROOT/dist/check.log") of the game and the scripts, and the tests)."
+fi
+
 echo "Building the library..."
 if [ $WINDOWS = 1 ]; then
 	# Rust's standard library for Windows comes from rustup, as a toolchain
