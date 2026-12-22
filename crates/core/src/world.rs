@@ -334,6 +334,32 @@ impl World {
         })
     }
 
+    /// Every solid surface as triangles in world coordinates (boxes as
+    /// their twelve), and the heights of the endless grounds.
+    pub fn surfaces(&self, mut each: impl FnMut(Vec3, Vec3, Vec3)) -> Vec<f32> {
+        let mut grounds = Vec::new();
+        for solid in &self.solids {
+            let at = |v: Vec3| solid.pose.rotation * v + solid.pose.translation;
+            if let Some(mesh) = solid.shape.as_trimesh() {
+                for t in mesh.triangles() {
+                    each(at(t.a), at(t.b), at(t.c));
+                }
+            } else if let Some(field) = solid.shape.as_heightfield() {
+                for t in field.triangles() {
+                    each(at(t.a), at(t.b), at(t.c));
+                }
+            } else if let Some(cuboid) = solid.shape.as_cuboid() {
+                let (v, idx) = cuboid.to_trimesh();
+                for i in idx {
+                    each(at(v[i[0] as usize]), at(v[i[1] as usize]), at(v[i[2] as usize]));
+                }
+            } else if solid.shape.as_halfspace().is_some() {
+                grounds.push(solid.pose.translation.y);
+            }
+        }
+        grounds
+    }
+
     /// Every obstacle a sphere overlaps, appended to `hits`.
     pub fn sphere_hits(&self, center: Vec3, radius: f32, hits: &mut Vec<Hit>) {
         let ball = Ball::new(radius);

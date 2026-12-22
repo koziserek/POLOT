@@ -1294,6 +1294,16 @@ own:
   is missed. Where the search settles with the line still through
   something, it starts again from a clear way round that stretch.
 
+A course that is more of a labyrinth, as the citadel's own lap is (off the
+rock at the top of the town, over its gatehouse and in at the far mouth of
+the tunnel under it), is planned another way (`plan_routed`,
+`crates/core/src/corridor.rs`): the way from each gate to the next is looked
+for first, over the whole course on cells of 1 m, with half a metre more room
+than the craft needs where there is any, and through each upright gate only
+the way it faces; the search above then starts from a line already clear. The
+game does so for a course with no line of its own where anything stands in the
+straight way between two gates, and the tool below where its other tries fail.
+
 The craft is treated as a point that can turn its thrust any way at once:
 how long it takes to tip from one attitude to another, wind, ground effect
 and the battery sagging are left out, so the lap times are a little faster
@@ -1317,7 +1327,7 @@ narrowest opening (the coaxial hexa in the 1.5 m gates, the four big craft
 in the bistro's whoop course) gets no shipped line either. Maps can share a
 course (the citadel's three looks do, and the citadel with and without its
 bought kits mostly does): its line is checked on each, and left out if it
-is not clear on all of them. The game ships 1544 lines; what is left out
+is not clear on all of them. The game ships 1555 lines; what is left out
 and why is listed when the file is made.
 
 After a change to the planner (bump `racing_line::VERSION` and `VERSION` in

@@ -11,14 +11,17 @@ extends SceneTree
 ## and the line planned on a thread of its own, many at a time. Every line
 ## found is then looked at every 0.1 m against everything solid, with the
 ## craft's room round it (`Drone.check_racing_line`); one that touches
-## anything is planned again further from everything, and left out if it
-## still does (the game then works it out live, as before).
+## anything is planned again further from everything, then by way of the whole
+## course's grid, and left out if it still does (the game then works it out
+## live, as before).
 ##
 ## Options:
 ##   --maps=a,b       only these maps (the file names in maps/, no .tscn)
 ##   --tracks=a,b     only these tracks (variant ids of maps/tracks.gd, or classic)
 ##   --sizes=a,b      only these gate sizes
 ##   --drones=a,b     only these airframes
+##   --also=a,b       everything solid on these maps too, for a course they share
+##                    with walls of their own: a line clear of them all
 ##   --budget=S       longest a plan may take, s (120; it stops sooner once it
 ##                    has settled)
 ##   --jobs=N         plans at a time (20)
@@ -28,6 +31,8 @@ extends SceneTree
 ##   --retry          plan again the lines that were left out as not clear
 ##                    (with this run's --budget), not those of a craft too
 ##                    big for the gates
+##   --routed         only the tries that find the way over the whole course
+##                    first, for courses the others are known to fail on
 ##   --verify         no planning: check every line found against every map
 ##                    it is for (as built this run), and leave out those not
 ##                    clear on one; the last step before --pack
@@ -60,12 +65,18 @@ var Settings: GDScript
 const MAPS_DIR := "res://maps/"
 ## Further from everything than the craft's room for each try, m, and the
 ## budget for it as a share of `--budget`.
-const TRIES := [[0.05, 1.0], [0.15, 1.5], [0.3, 2.0]]
+## The last three find the way from gate to gate over the whole course first
+## (`racing_line::plan_routed`), for one that is a labyrinth: the citadel's
+## own lap.
+const TRIES := [[0.05, 1.0, false], [0.15, 1.5, false], [0.3, 2.0, false], [0.05, 4.0, true], [0.15, 4.0, true], [0.3, 4.0, true]]
+## The first of those.
+const ROUTED := 3
 
 var _maps: Array[String] = []
 var _tracks: Array[String] = []
 var _sizes: Array[String] = []
 var _drones: Array[String] = []
+var _also: Array[String] = []
 var _budget := 120.0
 var _jobs := 20
 var _work := "user://racing_lines_work"
@@ -73,6 +84,7 @@ var _world := "kits"
 var _pack := ""
 var _retry := false
 var _verify := false
+var _first_try := 0
 var _add := false
 
 ## Plans waiting to start: {drone, airframe, openings, key, label, try}.
@@ -101,6 +113,8 @@ func _initialize() -> void:
 			_sizes.assign(value.split(","))
 		elif arg.begins_with("--drones="):
 			_drones.assign(value.split(","))
+		elif arg.begins_with("--also="):
+			_also.assign(value.split(","))
 		elif arg.begins_with("--budget="):
 			_budget = float(value)
 		elif arg.begins_with("--jobs="):
@@ -113,6 +127,8 @@ func _initialize() -> void:
 			_verify = true
 		elif arg == "--add":
 			_add = true
+		elif arg == "--routed":
+			_first_try = ROUTED
 		elif arg == "--retry":
 			_retry = true
 		elif arg == "--pack":
@@ -207,6 +223,17 @@ func _lay_out_map(id: String, classic: bool, tracks: Array[String]) -> void:
 	var base := Drone.new()
 	base.set_light_level(Daylight.light_level(map))
 	_add_colliders(base, map)
+	for other in _also:
+		if other == id:
+			continue
+		var more: Node3D = load(MAPS_DIR + other + ".tscn").instantiate()
+		if "race_course" in more:
+			more.set("race_course", classic)
+		root.add_child(more)
+		Daylight.apply(more, "default")
+		_add_colliders(base, more)
+		root.remove_child(more)
+		more.queue_free()
 	var spawns: Array[Node3D] = []
 	var extra := map.find_children("Spawn_*", "Node3D", true, false)
 	extra.sort_custom(func(a: Node, b: Node) -> bool: return String(a.name) < String(b.name))
@@ -284,7 +311,7 @@ func _queue_openings(id: String, track: String, size: String, drone: Drone, open
 				# Shipped before the map (or another it is for) changed.
 				_log("STALE %s %s: the shipped line is not clear here, %d places, first at %s" % [label, key, stuck.size(), stuck[0]])
 				DirAccess.remove_absolute(_line_file(key))
-				_queue.append({"drone": drone, "map": id, "airframe": airframe, "openings": openings, "key": key, "label": label, "try": 0, "plan_s": 0.0})
+				_queue.append({"drone": drone, "map": id, "airframe": airframe, "openings": openings, "key": key, "label": label, "try": _first_try, "plan_s": 0.0})
 				queued = true
 			else:
 				_counts["conflict"] += 1
@@ -312,7 +339,7 @@ func _queue_openings(id: String, track: String, size: String, drone: Drone, open
 			_write(_failed_file(key), {"why": "the craft (%.2f m round its middle) is wider than the narrowest opening (%.2f m each side)" % [room, narrowest], "label": label})
 			_log("TOO BIG %s %s: needs %.2f m each side, the narrowest opening has %.2f" % [label, key, room, narrowest])
 			continue
-		_queue.append({"drone": drone, "map": id, "airframe": airframe, "openings": openings, "key": key, "label": label, "try": 0, "plan_s": 0.0})
+		_queue.append({"drone": drone, "map": id, "airframe": airframe, "openings": openings, "key": key, "label": label, "try": _first_try, "plan_s": 0.0})
 		queued = true
 	if not queued:
 		_frees.append(drone)
@@ -335,7 +362,7 @@ func _tend() -> void:
 	while _running.size() < _jobs and not _queue.is_empty():
 		var run: Dictionary = _queue.pop_front()
 		var plan: Array = TRIES[run["try"]]
-		run["job"] = run["drone"].plan_racing_line_for(run["airframe"], run["openings"], _budget * plan[1], plan[0])
+		run["job"] = run["drone"].plan_racing_line_for(run["airframe"], run["openings"], _budget * plan[1], plan[0], plan[2])
 		_running.append(run)
 	# Drones whose plans are all done.
 	var busy := {}
@@ -372,7 +399,7 @@ func _finish(run: Dictionary, result: Dictionary) -> void:
 	else:
 		var where := "%s%s" % [stuck[0], _near_gate(run["openings"], stuck[0])]
 		_counts["failed"] += 1
-		_write(_failed_file(run["key"]), {"why": "still %d places not clear after %d tries (first at %s)" % [stuck.size(), TRIES.size(), where],
+		_write(_failed_file(run["key"]), {"why": "still %d places not clear after %d tries (first at %s)" % [stuck.size(), TRIES.size() - _first_try, where],
 				"label": run["label"], "points": points, "stuck": stuck})
 		_log("FAILED %s, first at %s" % [words, where])
 	var still := false

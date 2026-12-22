@@ -14,6 +14,9 @@ const SHIPPED := "res://racing_lines.res"
 ## lines say which they were worked out with, and are not used if it is not
 ## this one (tests/racing_lines_test.gd fails then too).
 const VERSION := 6
+## Kept with each line worked out here: bump when the planner finds lines
+## where it did not before, the others staying as they were.
+const PLANNED_BY := 1
 ## Longest the planner may take, s.
 const BUDGET := 40.0
 const COLOR := Color(1.0, 0.12, 0.85)
@@ -85,7 +88,7 @@ func _process(_delta: float) -> void:
 	if cache.load(CACHE) != OK or cache.get_value("version", "v", 0) != VERSION:
 		cache = ConfigFile.new()
 		cache.set_value("version", "v", VERSION)
-	cache.set_value("lines", _key, [points, lap])
+	cache.set_value("lines", _key, [points, lap, PLANNED_BY])
 	cache.save(CACHE)
 	_show(points, lap, "worked out just now")
 
@@ -170,7 +173,12 @@ static func decode(data: PackedByteArray) -> Array:
 func _cached(key: String) -> Array:
 	var cache := ConfigFile.new()
 	if cache.load(CACHE) == OK and cache.get_value("version", "v", 0) == VERSION and cache.has_section_key("lines", key):
-		return cache.get_value("lines", key)
+		var line: Array = cache.get_value("lines", key)
+		# One that could not keep clear, from before the planner could find
+		# its way round a labyrinth: worked out again.
+		if (line[1] as Vector2).y > 0.0 and (line.size() < 3 or int(line[2]) < PLANNED_BY):
+			return []
+		return line
 	return []
 
 

@@ -6,6 +6,7 @@
 
 pub mod airframe;
 pub mod control;
+mod corridor;
 pub mod dynamics;
 pub mod fc;
 pub mod gps;

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec3};
 
+use crate::corridor;
 use crate::dynamics::{State, Surroundings};
 use crate::params::{DroneParams, MAX_ROTORS, MAX_SURFACES};
 use crate::world::World;
@@ -283,6 +284,8 @@ struct Planner<'a> {
     /// Which knot each parameter moves.
     owner: Vec<usize>,
     x: Vec<f32>,
+    /// Whether an upright gate counts only if flown the way it faces.
+    one_way: bool,
     /// Per segment of the spline, its samples and how many are blocked.
     cache: Vec<Option<(Vec<Vec3>, u32)>>,
 }
@@ -332,6 +335,7 @@ impl<'a> Planner<'a> {
             knots,
             owner,
             x: vec![0.0; params],
+            one_way: false,
             cache: vec![None; count],
         }
     }
@@ -489,6 +493,7 @@ impl<'a> Planner<'a> {
         }
         let mut next = Planner::new(self.gates.clone(), legs, self.env, self.world, self.radius);
         next.spacing = self.spacing;
+        next.one_way = self.one_way;
         next.x[..2 * self.gates.len()].copy_from_slice(&self.x[..2 * self.gates.len()]);
         Some(next)
     }
@@ -504,7 +509,8 @@ impl<'a> Planner<'a> {
         for (j, knot) in self.knots.iter().enumerate() {
             if let Knot::Gate(i) = *knot {
                 let t = (k[(j + 1) % n] - k[(j + n - 1) % n]).normalize_or_zero();
-                let square = t.dot(self.gates[i].normal.normalize_or_zero()).abs();
+                let square = t.dot(self.gates[i].normal.normalize_or_zero());
+                let square = if self.one_way && corridor::one_way(&self.gates[i]) { square } else { square.abs() };
                 if square < 0.6 {
                     slant += (0.6 - square) * 20.0;
                 }
@@ -751,10 +757,38 @@ pub fn plan(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration)
 pub fn plan_with(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration, margin: f32, stop: &AtomicBool) -> Line {
     let began = Instant::now();
     let out_of_time = || began.elapsed() >= budget || stop.load(Ordering::Relaxed);
-    let env = Envelope::measure(p);
     let radius = clearance(p) + margin.max(0.0);
-    // Keep the middle of the craft its own size inside each opening.
-    let gates: Vec<Opening> = gates
+    let gates = inside(gates, radius);
+    let n = gates.len();
+    if n < 2 {
+        return Line::default();
+    }
+    // Free points along each leg: on a clear way between the gates where
+    // the straight one is blocked (about every 12 m), else evenly along it
+    // (about every 25 m).
+    let mut legs = Vec::with_capacity(n);
+    for i in 0..n {
+        if stop.load(Ordering::Relaxed) {
+            return Line::default();
+        }
+        let (a, b) = (gates[i].center, gates[(i + 1) % n].center);
+        let mut corners = vec![a, b];
+        let mut every = 25.0;
+        if blocked_between(world, radius, a, b) {
+            if let Some(way) = route(world, radius, a, b) {
+                corners = way;
+                every = 12.0;
+            }
+        }
+        legs.push(free_points(&corners, every));
+    }
+    refine(p, world, gates, legs, radius, false, &out_of_time)
+}
+
+/// The gates with the middle of a craft of `radius` kept its own size inside
+/// each opening.
+fn inside(gates: &[Opening], radius: f32) -> Vec<Opening> {
+    gates
         .iter()
         .map(|g| {
             let shrink = |h: Vec3| {
@@ -767,50 +801,128 @@ pub fn plan_with(p: &DroneParams, world: &World, gates: &[Opening], budget: Dura
                 ..*g
             }
         })
-        .collect();
-    let n = gates.len();
-    if n < 2 {
-        return Line::default();
-    }
-    // Free points along each leg: on a clear way between the gates where
-    // the straight one is blocked (about every 12 m), else evenly along it
-    // (about every 25 m).
+        .collect()
+}
+
+/// Whether the straight way from `a` to `b` is blocked for a ball of
+/// `radius` (but for its two ends, in the gates).
+fn blocked_between(world: &World, radius: f32, a: Vec3, b: Vec3) -> bool {
     let mut hits = Vec::new();
-    let mut blocked_between = |a: Vec3, b: Vec3| {
-        let steps = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
-        crosses(world, a, b) || (1..steps).any(|s| {
+    let steps = (a.distance(b) / 0.5).ceil().max(1.0) as usize;
+    crosses(world, a, b)
+        || (1..steps).any(|s| {
             hits.clear();
             world.sphere_hits(a.lerp(b, s as f32 / steps as f32), radius, &mut hits);
             !hits.is_empty()
         })
-    };
+}
+
+/// Free points along a leg that turns at `corners` (its gates first and
+/// last, which are not among them): the corners, and one about every
+/// `every` m.
+fn free_points(corners: &[Vec3], every: f32) -> Vec<Vec3> {
+    let mut leg = Vec::new();
+    for (i, w) in corners.windows(2).enumerate() {
+        let pieces = ((w[0].distance(w[1]) / every).round() as usize).max(1);
+        for s in 0..pieces {
+            leg.push(w[0].lerp(w[1], (s as f32 + 0.5) / pieces as f32));
+        }
+        if i + 2 < corners.len() {
+            leg.push(w[1]);
+        }
+    }
+    leg
+}
+
+/// More room than the craft needs that a way is looked for with first, m: a
+/// shaft it only just fits is not a way anyone would fly. Then less of it,
+/// and at last without the gates' walls reaching past their openings (a
+/// proper way may pass right beside a gate): (room, wing).
+const COMFORT: [(f32, f32); 4] = [(0.5, 5.0), (0.25, 5.0), (0.0, 5.0), (0.0, 0.0)];
+/// Most cells of the course's box, and most looked at for one leg.
+const MOST_CELLS: f32 = 1.5e8;
+const MOST_LOOKED_AT: usize = 8_000_000;
+
+/// `plan_with` for a course that is a labyrinth: the way from each gate to
+/// the next is found over the course's whole box before anything else
+/// (`corridor`), through each upright gate the way it faces, so that the
+/// search starts from a line already clear. None if a leg has no way.
+/// `greed`: see `corridor::leg`.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_routed(
+    p: &DroneParams,
+    world: &World,
+    gates: &[Opening],
+    budget: Duration,
+    margin: f32,
+    greed: f32,
+    stop: &AtomicBool,
+) -> Option<Line> {
+    let began = Instant::now();
+    let out_of_time = || began.elapsed() >= budget || stop.load(Ordering::Relaxed);
+    let radius = clearance(p) + margin.max(0.0);
+    let gates = inside(gates, radius);
+    let n = gates.len();
+    if n < 2 {
+        return None;
+    }
+    let lo = gates.iter().fold(Vec3::MAX, |m, g| m.min(g.center)) - Vec3::new(60.0, 15.0, 60.0);
+    let hi = gates.iter().fold(Vec3::MIN, |m, g| m.max(g.center)) + Vec3::new(60.0, 40.0, 60.0);
+    let cell = ((hi - lo).element_product() / MOST_CELLS).cbrt().max(1.0);
+    // One for each comfort, made when first wanted.
+    let mut fields: Vec<Option<corridor::Field>> = COMFORT.iter().map(|_| None).collect();
     let mut legs = Vec::with_capacity(n);
     for i in 0..n {
-        if stop.load(Ordering::Relaxed) {
-            return Line::default();
-        }
-        let (a, b) = (gates[i].center, gates[(i + 1) % n].center);
-        let mut corners = vec![a, b];
-        let mut every = 25.0;
-        if blocked_between(a, b) {
-            if let Some(way) = route(world, radius, a, b) {
-                corners = way;
-                every = 12.0;
+        let (from, to) = (&gates[i], &gates[(i + 1) % n]);
+        let way = COMFORT.iter().enumerate().find_map(|(k, &(comfort, wing))| {
+            if out_of_time() {
+                return None;
             }
-        }
-        let mut leg = Vec::new();
-        for w in corners.windows(2) {
-            let pieces = ((w[0].distance(w[1]) / every).round() as usize).max(1);
-            for s in 0..pieces {
-                leg.push(w[0].lerp(w[1], (s as f32 + 0.5) / pieces as f32));
-            }
-            if w[1] != b {
-                leg.push(w[1]);
-            }
-        }
-        legs.push(leg);
+            // (The last two are the same but for the wing.)
+            let k = k.min(COMFORT.len() - 2);
+            let field = fields[k].get_or_insert_with(|| corridor::Field::build(world, lo, hi, cell, radius + comfort));
+            corridor::leg(world, field, radius, from, to, wing, greed, MOST_LOOKED_AT, &out_of_time)
+        })?;
+        let every = if way.len() > 2 { 12.0 } else { 25.0 };
+        legs.push(free_points(&way, every));
     }
+    drop(fields);
+    Some(refine(p, world, gates, legs, radius, true, &out_of_time))
+}
+
+/// The line for a course nobody has worked out ahead: by `plan_routed` if
+/// anything is in the straight way between two gates, else (or if that finds
+/// no way) by `plan_with`.
+pub fn plan_live(p: &DroneParams, world: &World, gates: &[Opening], budget: Duration, stop: &AtomicBool) -> Line {
+    let began = Instant::now();
+    let n = gates.len();
+    let radius = clearance(p);
+    if (0..n).any(|i| blocked_between(world, radius, gates[i].center, gates[(i + 1) % n].center)) {
+        if let Some(line) = plan_routed(p, world, gates, budget, 0.05, 1.3, stop) {
+            if line.blocked == 0 {
+                return line;
+            }
+        }
+    }
+    let left = budget.saturating_sub(began.elapsed()).max(budget / 4);
+    plan_with(p, world, gates, left, 0.0, stop)
+}
+
+/// The search for the fastest line, from free points (`legs`) that make a
+/// first one.
+#[allow(clippy::too_many_arguments)]
+fn refine(
+    p: &DroneParams,
+    world: &World,
+    gates: Vec<Opening>,
+    legs: Vec<Vec<Vec3>>,
+    radius: f32,
+    one_way: bool,
+    out_of_time: &dyn Fn() -> bool,
+) -> Line {
+    let env = Envelope::measure(p);
     let mut planner = Planner::new(gates, legs, &env, world, radius);
+    planner.one_way = one_way;
     // Long courses: fewer samples, so that the search gets far enough.
     let (first, _) = planner.samples();
     let length: f32 = first.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -819,7 +931,7 @@ pub fn plan_with(p: &DroneParams, world: &World, gates: &[Opening], budget: Dura
     let (mut best, mut line) = planner.cost();
     let mut restarts = 0;
     loop {
-        search(&mut planner, &mut best, &mut line, &out_of_time);
+        search(&mut planner, &mut best, &mut line, out_of_time);
         // Settled with the line still through something: start again from
         // a way round each such stretch, keeping the better of the two.
         if line.blocked == 0 || out_of_time() || restarts >= 4 {
@@ -831,7 +943,7 @@ pub fn plan_with(p: &DroneParams, world: &World, gates: &[Opening], budget: Dura
         };
         let (c, l) = next.cost();
         let (mut next_best, mut next_line) = (c, l);
-        search(&mut next, &mut next_best, &mut next_line, &out_of_time);
+        search(&mut next, &mut next_best, &mut next_line, out_of_time);
         if next_best >= best {
             break;
         }
@@ -1009,6 +1121,62 @@ mod tests {
         assert_eq!(line.blocked, 0, "lap {}", line.lap);
         let points: Vec<Vec3> = line.points.iter().map(|q| q.0).collect();
         assert!(check(&world, &points, clearance(&Airframe::Whoop.params()), 0.05).is_empty());
+    }
+
+    /// A hollow hill across the straight way to a gate that stands in a tunnel
+    /// and is flown towards the hill: the way is over the hill, past the
+    /// tunnel, round and in at its far mouth.
+    fn labyrinth() -> (World, Vec<Opening>) {
+        let mut w = World::flat_ground();
+        // The hill: a closed box of triangles, hollow as every mesh is.
+        let (lo, hi) = (Vec3::new(15.0, -1.0, -45.0), Vec3::new(35.0, 30.0, 45.0));
+        let c = |i: usize| Vec3::new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
+        let mut tris = Vec::new();
+        for q in [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]] {
+            tris.extend([c(q[0]), c(q[1]), c(q[2]), c(q[0]), c(q[2]), c(q[3])]);
+        }
+        w.add_triangles(tris);
+        // The tunnel, x 50 to 80, 8 m wide and 8 m high inside, open at both ends.
+        for z in [-5.0, 5.0] {
+            w.add_box(Vec3::new(65.0, 5.0, z), Quat::IDENTITY, Vec3::new(30.0, 10.0, 2.0));
+        }
+        w.add_box(Vec3::new(65.0, 9.0, 0.0), Quat::IDENTITY, Vec3::new(30.0, 2.0, 12.0));
+        let gate = |at: Vec3, n: Vec3| Opening { center: at, normal: n, half_u: n.cross(Vec3::Y).normalize() * 2.0, half_v: Vec3::Y * 1.6 };
+        let gates = vec![
+            gate(Vec3::new(0.0, 3.0, 0.0), Vec3::X),
+            gate(Vec3::new(62.0, 3.0, 0.0), Vec3::NEG_X),
+            gate(Vec3::new(42.0, 3.0, 30.0), Vec3::Z),
+            gate(Vec3::new(-20.0, 3.0, 40.0), Vec3::NEG_Z),
+        ];
+        (w, gates)
+    }
+
+    #[test]
+    fn a_labyrinth_is_flown_round_its_walls_and_through_each_gate_the_way_it_faces() {
+        let (world, gates) = labyrinth();
+        let p = DroneParams::default();
+        let stop = AtomicBool::new(false);
+        let line = plan_routed(&p, &world, &gates, Duration::from_secs(8), 0.05, 1.0, &stop).expect("a way");
+        assert_eq!(line.blocked, 0, "first at {:?}", line.stuck.first());
+        let m = line.points.len();
+        for (i, g) in gates.iter().enumerate() {
+            let k = (0..m).min_by(|&a, &b| line.points[a].0.distance(g.center).total_cmp(&line.points[b].0.distance(g.center))).unwrap();
+            let along = (line.points[(k + 1) % m].0 - line.points[(k + m - 1) % m].0).normalize();
+            assert!(along.dot(g.normal) > 0.5, "gate {i} flown {along}");
+        }
+        // And the game, asked for it, gets one as clear.
+        assert_eq!(plan_live(&p, &world, &gates, Duration::from_secs(8), &stop).blocked, 0);
+    }
+
+    #[test]
+    fn a_walled_up_gate_has_no_way() {
+        let (mut world, gates) = labyrinth();
+        // The tunnel's mouths bricked up, and its floor is the ground.
+        for x in [51.0, 79.0] {
+            world.add_box(Vec3::new(x, 5.0, 0.0), Quat::IDENTITY, Vec3::new(2.0, 10.0, 12.0));
+        }
+        let stop = AtomicBool::new(false);
+        assert!(plan_routed(&DroneParams::default(), &world, &gates, Duration::from_secs(30), 0.05, 1.0, &stop).is_none());
     }
 
     #[test]

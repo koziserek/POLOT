@@ -525,7 +525,7 @@ impl Drone {
         let world = self.world.clone();
         let budget = Duration::from_secs_f32(seconds.max(0.5));
         spawn_planner(move |stop| {
-            let line = racing_line::plan_with(&params, &world, &gates, budget, 0.0, stop);
+            let line = racing_line::plan_live(&params, &world, &gates, budget, stop);
             *slot.lock().unwrap() = Some(line);
         });
         true
@@ -534,12 +534,14 @@ impl Drone {
     /// For working out racing lines ahead of time (tools/precompute_racing_lines.gd),
     /// on a drone that never enters the tree: the line for `airframe`
     /// through `openings` (as `plan_racing_line`), keeping `margin` m more
-    /// than the craft's room from everything. Everything solid added so far
+    /// than the craft's room from everything; `routed` for a course that is a
+    /// labyrinth (`racing_line::plan_routed`: no points if there is no way
+    /// round it). Everything solid added so far
     /// is taken as the world, and nothing can be added after. Returns the
     /// job's number for `racing_line_job`, or -1 for an unknown airframe,
     /// a plane or a helicopter.
     #[func]
-    fn plan_racing_line_for(&mut self, airframe: GString, openings: PackedVector3Array, seconds: f32, margin: f32) -> i64 {
+    fn plan_racing_line_for(&mut self, airframe: GString, openings: PackedVector3Array, seconds: f32, margin: f32, routed: bool) -> i64 {
         let Some(params) = Airframe::from_key(&airframe.to_string()).map(|a| a.params()) else {
             return -1;
         };
@@ -556,7 +558,11 @@ impl Drone {
         let budget = Duration::from_secs_f32(seconds.max(0.5));
         spawn_planner(move |stop| {
             let began = Instant::now();
-            let line = racing_line::plan_with(&params, &world, &gates, budget, margin, stop);
+            let line = if routed {
+                racing_line::plan_routed(&params, &world, &gates, budget, margin, 1.0, stop).unwrap_or_default()
+            } else {
+                racing_line::plan_with(&params, &world, &gates, budget, margin, stop)
+            };
             *job.lock().unwrap() = Some((line, began.elapsed().as_secs_f32()));
         });
         self.plan_jobs.len() as i64 - 1

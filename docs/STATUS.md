@@ -251,7 +251,7 @@ The firmware tests use fixed ports, so run them one at a time
 | Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
 | Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; v2's props and the woodwork's kit pieces of one square baked as one, the woodwork's pieces fading as props; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a glowing material keeping its glow, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
 | Citadel v2's woodwork (`tests/woodwork_test.gd`) | Its saved scene loads with v2 (skipped without `maps/citadel_v2/fab/`), every kit piece in it has its place (a build run headless once saved none), its drawn layers are not solid and its hidden solid is, every drawn thing has a surface, drawn with `woodwork.gdshader` and the two texture arrays in fab, a layer for each surface | pass |
-| Shipped racing lines (`godot --headless --path godot -s tests/racing_lines_test.gd`) | `godot/racing_lines.res` is from the planner the game has (its version is `racing_line::VERSION` and `racing_line.gd`'s, which a core test also holds equal), a line comes back from it to the centimetre, and all 1544 read back as clear laps with no jumps | pass |
+| Shipped racing lines (`godot --headless --path godot -s tests/racing_lines_test.gd`) | `godot/racing_lines.res` is from the planner the game has (its version is `racing_line::VERSION` and `racing_line.gd`'s, which a core test also holds equal), a line comes back from it to the centimetre, and all 1555 read back as clear laps with no jumps | pass |
 | `autopilots`, Rotorflight (2) | `rotorflight_flies_the_heli`: arm, spool-up, take-off, each stick (half stick: roll and pitch 175°/s, yaw 128°/s), hover still, every step answered, disarm. `rotorflight_spools_up_and_hovers_the_heli`: the firmware's own arm state and mode, spool-up 3.2 s of sim time, 1800 rpm held (1920 at the top of the spool-up), a hover in angle mode at 2.9° of collective banked 5° right, angle mode holding a bank and a pitch, the configurator's port answering | pass |
 | `px4_offboard` (2) | PX4's autonomy setup flown by an offboard program: setpoints, failsafes, three minutes on a circle; `OFFBOARD_FRAME=heli` flies the helicopter instead of the hexacopter (setpoints and failsafes passed with it) | pass on a quiet machine |
 
@@ -313,8 +313,16 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   ramparts it does not get clear of).
   2026-12-22, with `--add`: the Air75's lines on every map, and those
   missing on Citadel v2 and its night map, whose shipped lines were all
-  still clear: 1544 lines now. Still left out there: the citadel's own lap
-  for every craft, and big craft through gates they do not fit or only just.
+  still clear: 1544 lines. The same day the citadel's own lap for all nine,
+  and the heavy quad's and the X8's Gauntlet in 1.5 m gates, by the planner
+  for labyrinths (after a design of Fable's; the old one gave up its search
+  on the first leg, off the rock and in at the far mouth of the gatehouse's
+  tunnel, and drew it straight through): 1555 now, the laps planned clear of
+  Citadel v2 and the simple citadel together, and checked on all five
+  citadels, with the kits and without. Not flown along yet. Still left out:
+  the coaxial hexa where a gate is too narrow, and it, the heavy quad and
+  the X8 on the simple citadel's Low level, one gate of which has no room
+  for them.
 - **Flown along the shipped lines** (off-screen, the racer on the built-in
   controller in angle mode, flown only by the flight director's cues,
   started on the line a little before the start, solid gates): flat field
