@@ -336,11 +336,11 @@ impl FlightController for Late {
     }
 }
 
-/// Climbing steadily with its orders 2 ms late, neither whoop shakes (the
-/// 65 mm one did, by 36 deg/s, while its motors were too quick).
+/// Climbing steadily with its orders 2 ms late, none of the smallest shakes (the
+/// 65 mm whoop did, by 36 deg/s, while its motors were too quick).
 fn shakes_no_whoop_late() {
     let _guard = exclusive();
-    for (airframe, throttle) in [(Airframe::Whoop, 0.62), (Airframe::Air75, 0.45)] {
+    for (airframe, throttle) in [(Airframe::Whoop, 0.62), (Airframe::Air75, 0.45), (Airframe::Kayoumini, 0.27)] {
         let dir = Workdir::new("inproc-late");
         let mut sim = Sim::with_fc(airframe.params(), Box::new(Late(in_process(&dir), Default::default(), 2)));
         sim.reset(Vec3::ZERO, 0.0);
@@ -404,6 +404,14 @@ fn in_process_flies_the_air75() {
     let _guard = exclusive();
     let dir = Workdir::new("inproc-air75");
     fly_airframe(in_process(&dir), Airframe::Air75.params());
+}
+
+#[test]
+#[ignore = "needs scripts/build-betaflight.sh"]
+fn in_process_flies_the_kayoumini() {
+    let _guard = exclusive();
+    let dir = Workdir::new("inproc-kayoumini");
+    fly_airframe(in_process(&dir), Airframe::Kayoumini.params());
 }
 
 #[test]

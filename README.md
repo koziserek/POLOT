@@ -127,7 +127,7 @@ process, `POLOT_SCHED=default` the loop as well, for comparing.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are nine, a plane and a helicopter
+motors and battery. There are ten, a plane and a helicopter
 (`crates/core/src/airframe.rs`), picked on the start screen or with
 `-- --drone=<name>`:
 
@@ -135,7 +135,8 @@ motors and battery. There are nine, a plane and a helicopter
 | --- | --- | --- | --- |
 | `racer` | 5" FPV quad on 6S (the default) | 0.65 kg | 15 |
 | `whoop` | tiny whoop, 65 mm, ducted 31 mm props, 1S | 23 g | 3.3 |
-| `air75` | BetaFPV Air75 whoop, 75 mm, 40 mm props, 1S 550 mAh | 35 g | 4.5 |
+| `air75` | BetaFPV Air75 whoop, 75 mm, 40 mm props, 1S 550 mAh (LiHV) | 35 g | 4.8 |
+| `kayoumini` | 2.5" freestyle quad, 1103 11 000 KV, 2S 420 mAh (LiHV) | 84 g | 8.9 |
 | `three` | 3" freestyle quad, 1404 motors, 4S | 0.22 kg | 15 |
 | `longrange` | 7" long-range quad with a camera, 6S | 0.95 kg | 11 |
 | `heavy` | heavy-lift quad, 15" props | 8 kg | 2.9 |
@@ -147,8 +148,13 @@ motors and battery. There are nine, a plane and a helicopter
 
 All are estimates of typical builds, as the racer is, but for the Air75: its
 weight (21 g, and 14 g of LAVA 550 mAh pack), motors and propellers are its
-maker's, and the rest worked out from them (it hovers at about 40 % of the
-motors' signal; not compared with a real one in flight). Flat out and level
+maker's, and the rest worked out from them (it hovers at about 37 % of the
+motors' signal; not compared with a real one in flight), and the Kayoumini,
+an owner's own craft (frame 18 g, squished X of 86 by 69 mm, Gemfan Hurricane
+2520 props, HDZero AIO15) added up part by part and fitted to bench runs of
+like motors. Its thrust to weight is without sag: held flat out, the small
+pack gives about 5.4. The two on high-voltage packs start at 4.35 V a cell,
+the others at 4.20. Flat out and level
 the 15" craft make 16 to 18 m/s and the hexa 14: a prop's thrust is taken
 to run out where the air comes through it at its pitch speed, and the
 flat, low-pitch props of the big craft and the 7" are given where real ones
@@ -157,7 +163,7 @@ itself (which held them all to 12 m/s). The built-in controller,
 ArduPilot and PX4 fly every one of them; their gains are the racer's, scaled
 by how much less hard an airframe's rotors can turn it and how much more
 slowly its motors answer (`DroneParams::authority` and `motor_lag`). Betaflight
-flies the small quads, the racer, the 3", the 7" and the two whoops, each
+flies the small quads, the racer, the 3", the 7", the 2.5" and the two whoops, each
 with its own settings folder (`betaflight/`, `betaflight-three/` and so on in
 the user-data folder), on its stock tune: the whoop's and the 3"'s rotors
 turn them as hard for their inertia as the racer's do, the 7"'s half as

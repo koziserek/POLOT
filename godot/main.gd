@@ -47,7 +47,7 @@ extends Node3D
 ## `--fc=rotorflight-sitl` flies the helicopter with Rotorflight, after
 ## scripts/build-rotorflight.sh.
 ##
-## Airframes: `-- --drone=racer` (the default), `whoop`, `air75`, `three`,
+## Airframes: `-- --drone=racer` (the default), `whoop`, `air75`, `kayoumini`, `three`,
 ## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
 ## Betaflight flies the small quads only.
 
@@ -415,7 +415,8 @@ func _ready() -> void:
 	elif drone.is_heli():
 		model.setup_heli(drone.get_rotor_layout(), drone.get_prop_radius())
 	else:
-		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
+		# (The Kayoumini's camera, as its pilot has it.)
+		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance(), 40.0 if drone.get_airframe() == "kayoumini" else 0.0)
 	if player > 0:
 		model.set_layers(CRAFT_LAYERS[player])
 	# A bigger airframe is watched from further back.

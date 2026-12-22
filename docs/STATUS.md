@@ -36,6 +36,7 @@ pilot on the sticks.
 | `racer`, 5" quad, 0.65 kg | yes | yes | yes | yes | no |
 | `whoop`, 65 mm, 23 g | yes | yes | not tried | not tried | no |
 | `air75`, 75 mm whoop, 35 g | yes | yes | not tried | not tried | no |
+| `kayoumini`, 2.5" quad, 84 g | yes | yes | not tried | not tried | no |
 | `three`, 3" quad, 0.22 kg | yes | yes | yes | yes | no |
 | `longrange`, 7" quad, 0.95 kg | yes | yes | yes | yes | no |
 | `heavy`, quad on 15" props, 8 kg | yes | no | yes | yes | no |
@@ -45,7 +46,7 @@ pilot on the sticks.
 | `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes | no |
 | `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | yes (its helicopter airframe) | yes |
 
-- Betaflight flies the small quads (racer, whoop, Air75, 3", 7") on its stock
+- Betaflight flies the small quads (racer, whoop, Air75, Kayoumini, 3", 7") on its stock
   tune. Asked to fly anything else it hands over to the built-in controller
   and says so on the HUD; the start screen greys it out. `run.sh` defaults
   to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
@@ -372,7 +373,13 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   following it by hand.
 - ArduPilot following the terrain by the rangefinder, and its loiter
   tracking the ground (`SURFTRAK_MODE`), in flight.
-- The whoops on ArduPilot or PX4.
+- The whoops and the Kayoumini on ArduPilot or PX4.
+- The Kayoumini's physics (after a study of Fable's) against the real one:
+  its hover needs no current for the board and video (15 minutes against 8 or
+  9 to be expected), and one motor resistance, right flat out, makes the
+  motors about a third too slow at hover. Its owner's Betaflight tune, much
+  higher than stock, shakes in the sim from 3 ms of delay, at 2 ms not but
+  with little to spare.
 - The helicopter on PX4 in the game (only in the test harness), in the FPV
   setup's hold mode, and in missions; autorotation on PX4 (disarming is its
   kill switch, which centres the servos too).

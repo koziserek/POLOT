@@ -338,13 +338,13 @@ impl Drone {
     fn betaflight_cannot_fly(&mut self) -> Option<GString> {
         if matches!(
             self.params.airframe,
-            Airframe::Racer | Airframe::Whoop | Airframe::Air75 | Airframe::Three | Airframe::LongRange
+            Airframe::Racer | Airframe::Whoop | Airframe::Air75 | Airframe::Kayoumini | Airframe::Three | Airframe::LongRange
         ) {
             return None;
         }
         self.start(None);
         Some(GString::from(
-            "Betaflight here flies the small quads only (the 5-inch racer, the 3-inch, the 7-inch and the whoops): pick the built-in controller, ArduPilot or PX4 for this airframe",
+            "Betaflight here flies the small quads only (the 5-inch racer, the 2.5-inch, the 3-inch, the 7-inch and the whoops): pick the built-in controller, ArduPilot or PX4 for this airframe",
         ))
     }
 
@@ -801,7 +801,7 @@ impl Drone {
         best
     }
 
-    /// Which airframe to fly: "racer", "whoop", "air75", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane" or
+    /// Which airframe to fly: "racer", "whoop", "air75", "kayoumini", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane" or
     /// "heli". Best
     /// called before the node enters the tree; later it restarts the flight
     /// on the built-in controller. False if there is no such airframe.

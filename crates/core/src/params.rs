@@ -121,6 +121,9 @@ pub struct DroneParams {
     // --- Battery ---
     /// Cells in series.
     pub cells: u32,
+    /// A full cell's resting voltage: 4.20, or 4.35 for a high-voltage
+    /// (LiHV) one charged as such.
+    pub full_cell_voltage: f32,
     /// Capacity, amp-hours.
     pub capacity_ah: f32,
     /// Internal resistance of the whole pack plus wiring, ohms.
@@ -215,6 +218,8 @@ impl Default for DroneParams {
             rotor_friction: 4.0e-6,
 
             cells: 6,
+
+            full_cell_voltage: 4.20,
             capacity_ah: 1.3,
             battery_resistance: 0.030,
 
@@ -273,7 +278,10 @@ impl DroneParams {
             .unwrap_or(0)
             .min(CURVE.len() - 2);
         let ((f0, v0), (f1, v1)) = (CURVE[i], CURVE[i + 1]);
-        self.cells as f32 * (v0 + (v1 - v0) * (left - f0) / (f1 - f0))
+        // A high-voltage cell's lead is greatest when full and gone by the
+        // last fifth: estimated, not measured.
+        let lead = (self.full_cell_voltage - 4.20) * ((left - 0.2) / 0.8).max(0.0);
+        self.cells as f32 * (v0 + (v1 - v0) * (left - f0) / (f1 - f0) + lead)
     }
 
     /// Rotor speed (rad/s) a motor settles at in still air for an ESC signal
@@ -374,5 +382,22 @@ impl DroneParams {
         let electrical = self.motor_kt() / (self.motor_kv * self.motor_resistance);
         let aerodynamic = 2.0 * self.torque_coeff * self.thrust_coeff * w;
         self.rotor_inertia / (electrical + self.rotor_friction + aerodynamic)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Airframe;
+
+    #[test]
+    fn a_high_voltage_pack_starts_higher_and_ends_the_same() {
+        let hv = Airframe::Air75.params();
+        let plain = super::DroneParams { full_cell_voltage: 4.20, ..hv.clone() };
+        let at = |p: &super::DroneParams, used: f32| p.open_circuit_voltage(used * p.capacity_ah);
+        assert!((at(&hv, 0.0) - 4.35).abs() < 1e-4 && (at(&plain, 0.0) - 4.20).abs() < 1e-4);
+        assert!(at(&hv, 0.5) > at(&plain, 0.5));
+        assert_eq!(at(&hv, 0.9), at(&plain, 0.9));
+        // Never rising as it empties.
+        assert!((0..100).all(|i| at(&hv, i as f32 * 0.01) >= at(&hv, (i + 1) as f32 * 0.01)));
     }
 }

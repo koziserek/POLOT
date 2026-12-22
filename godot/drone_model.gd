@@ -40,8 +40,9 @@ var size := 1.0
 
 ## `layout` is `Drone.get_rotor_layout()`: hub position in x, y, z and the
 ## turning direction in w, per rotor. `stance` is how high the centre of
-## mass stands above the ground.
-func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> void:
+## mass stands above the ground. `lens_tilt`, if any, is the camera's own, deg,
+## and it then looks out from where the lens is drawn.
+func setup(layout: PackedVector4Array, prop_radius: float, stance: float, lens_tilt := 0.0) -> void:
 	var carbon := _mat(Color(0.035, 0.035, 0.04), 0.55, 0.3)
 	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
 	var reach := 0.0
@@ -86,6 +87,9 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> voi
 	if size > 1.5:
 		camera_at = Vector3(0.0, deck - 0.02 * body.scale.y, -0.09 * body.scale.z)
 		camera_tilt = 10.0
+	if lens_tilt > 0.0:
+		camera_at = body.position + Vector3(0.0, hub_y + 0.004, -0.092) * body.scale.x
+		camera_tilt = lens_tilt
 	_box(Vector3(0.042, 0.004, 0.16), Vector3(0.0, hub_y - 0.021, 0.0), carbon)
 	_box(Vector3(0.038, 0.003, 0.14), Vector3(0.0, hub_y + 0.012, 0.0), carbon)
 	_box(Vector3(0.030, 0.022, 0.030), Vector3(0.0, hub_y - 0.006, 0.005), _mat(Color(0.05, 0.16, 0.10), 0.6, 0.0))
@@ -97,9 +101,9 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> voi
 	_box(Vector3(0.038, 0.032, 0.078), Vector3(0.0, hub_y + 0.030, 0.005), _mat(Color(0.85, 0.65, 0.08), 0.5, 0.0))
 	_box(Vector3(0.040, 0.034, 0.016), Vector3(0.0, hub_y + 0.030, 0.005), carbon)
 	var camera := _box(Vector3(0.020, 0.020, 0.018), Vector3(0.0, hub_y - 0.004, -0.072), _mat(Color(0.08, 0.08, 0.09), 0.5, 0.2))
-	camera.rotation_degrees.x = 25.0
+	camera.rotation_degrees.x = lens_tilt if lens_tilt > 0.0 else 25.0
 	var lens := _cylinder(0.007, 0.008, Vector3(0.0, hub_y + 0.001, -0.083), _mat(Color(0.02, 0.02, 0.05), 0.05, 0.6))
-	lens.rotation_degrees.x = 90.0 - 25.0
+	lens.rotation_degrees.x = 90.0 - camera.rotation_degrees.x
 	var antenna := _cylinder(0.0015, 0.07, Vector3(0.0, hub_y + 0.035, 0.085), carbon)
 	antenna.rotation_degrees.x = 30.0
 	var light := StandardMaterial3D.new()

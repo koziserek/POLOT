@@ -12,6 +12,7 @@ const DRONES := {
 	"racer": "5\" racer, 6S, 0.65 kg",
 	"whoop": "Tiny whoop, 65 mm, 1S, 23 g",
 	"air75": "BetaFPV Air75 whoop, 75 mm, 1S, 35 g",
+	"kayoumini": "Kayoumini 2.5\", 2S, 84 g",
 	"three": "3\" quad, 4S, 0.22 kg",
 	"longrange": "7\" long range, 6S, 0.95 kg",
 	"heavy": "Heavy quad, 15\" props, 8 kg",
@@ -98,7 +99,7 @@ static func px4_dir() -> String:
 ## controller).
 static func controller_flies(id: String, drone_id: String) -> bool:
 	if id == "betaflight" or id == "betaflight-sitl" or id == "betaflight-hitl":
-		return drone_id in ["racer", "whoop", "air75", "three", "longrange"]
+		return drone_id in ["racer", "whoop", "air75", "kayoumini", "three", "longrange"]
 	if id == "px4-sitl" or id == "px4-autonomy":
 		# The autonomy setup's modes and failsafes are for multirotors and
 		# the helicopter, not the plane.
