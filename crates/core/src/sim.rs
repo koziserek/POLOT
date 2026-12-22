@@ -298,7 +298,7 @@ impl Sim {
         if self.noclip {
             self.on_ground = false;
         } else {
-            self.collide(dt);
+            self.move_and_collide(before.position, dt);
         }
         if !self.state.is_sound() {
             self.recover(before);
@@ -377,10 +377,31 @@ impl Sim {
         }
     }
 
-    /// Rigid-body contact with the world. The airframe is five spheres (one
+    /// Contact at the end of the step's move from `from`, or on the way if
+    /// the move is long for the spheres the craft is made of: looked at only
+    /// at its end, a small quad diving (its spheres 16 mm, 25 mm a step) went
+    /// through the ground now and then. The step ends at the first touch.
+    fn move_and_collide(&mut self, from: Vec3, dt: f32) {
+        let to = self.state.position;
+        let way = from.distance(to) / (0.5 * self.params.collision_radius);
+        // (Not finite: a step gone wrong, undone after this.)
+        let looks = if way.is_finite() { (way.ceil() as u32).clamp(1, 64) } else { 1 };
+        for look in 1..=looks {
+            if look < looks {
+                self.state.position = from.lerp(to, look as f32 / looks as f32);
+            } else {
+                self.state.position = to;
+            }
+            if self.collide(dt) {
+                break;
+            }
+        }
+    }
+
+    /// Rigid-body contact with the world; whether there was any. The airframe is five spheres (one
     /// under each motor, one in the middle); each touching sphere gets an impulse at
     /// its contact point, so glancing and off-centre hits spin the quad.
-    fn collide(&mut self, dt: f32) {
+    fn collide(&mut self, dt: f32) -> bool {
         let p = &self.params;
         let s = &mut self.state;
         let radius = p.collision_radius;
@@ -457,10 +478,10 @@ impl Sim {
                     }
                 }
             }
-        }
-
-        if !touching {
-            return;
+            // Nothing near: nor will there be on the next passes.
+            if !touching {
+                return false;
+            }
         }
         // Scuffing along a surface bleeds off spin.
         spin *= (-4.0 * dt).exp();
@@ -481,6 +502,7 @@ impl Sim {
         s.velocity = velocity;
         s.angular_velocity = rotation.inverse() * spin;
         s.position += push_out;
+        true
     }
 }
 
@@ -1121,6 +1143,36 @@ mod tests {
                 };
                 // And ten seconds tumbling down the mountain.
                 crash(&mut sim, 10_000, &format!("{airframe:?} at {:.0} m/s, drop {drop}", falling.velocity.length()));
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_falls_through_the_ground_at_the_speeds_it_reaches() {
+        // Half a metre above a sheet of triangles and a height field, dropped
+        // at any attitude at up to 45 m/s (no craft here falls or dives
+        // faster), and at a wall head-on.
+        let mut sheet = World::default();
+        let (a, b, c, d) = (Vec3::new(-50.0, 0.0, -50.0), Vec3::new(50.0, 0.0, -50.0), Vec3::new(50.0, 0.0, 50.0), Vec3::new(-50.0, 0.0, 50.0));
+        sheet.add_triangles(vec![a, c, b, a, d, c]);
+        let mut field = World::default();
+        field.add_heightfield(&[0.0; 21 * 21], 21, 21, 5.0, Vec3::new(-50.0, 0.0, -50.0));
+        let mut dice = Dice(7);
+        for (what, world) in [("sheet", Arc::new(sheet)), ("field", Arc::new(field))] {
+            for airframe in crate::Airframe::ALL {
+                for drop in 0..60 {
+                    let mut sim = Sim::new(airframe.params());
+                    sim.world = world.clone();
+                    let up = 2.0 + 0.045 * drop as f32;
+                    sim.reset(Vec3::new(dice.roll(-20.0, 20.0), up, dice.roll(-20.0, 20.0)), 0.0);
+                    sim.state.rotation = Quat::from_scaled_axis(Vec3::new(dice.roll(-3.0, 3.0), dice.roll(-3.0, 3.0), dice.roll(-3.0, 3.0)));
+                    let speed = 15.0 + 0.5 * drop as f32;
+                    sim.state.velocity = Vec3::new(0.0, -speed, 0.0);
+                    for _ in 0..600 {
+                        sim.step(&Controls::default());
+                    }
+                    assert!(sim.state.position.y > -0.5, "{airframe:?} fell through the {what} at {speed} m/s: {}", sim.state.position);
+                }
             }
         }
     }

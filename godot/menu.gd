@@ -655,7 +655,7 @@ func _open_pad() -> void:
 		_pad_reading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(_pad_reading)
 		_pad_custom = CheckBox.new()
-		_pad_custom.text = "My own mapping (off: the device's usual layout, a gamepad in mode 2, a radio's channels as AETR with arm on 5)"
+		_pad_custom.text = "My own mapping (off: the device's usual layout, a gamepad in mode 2, a radio's channels as AETR with arm on 5, or a Boxer's on 9)"
 		_pad_custom.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_pad_custom.toggled.connect(func(_on: bool) -> void: _pad_changed())
 		box.add_child(_pad_custom)

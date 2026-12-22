@@ -384,7 +384,7 @@ func _ready() -> void:
 	if Settings.from_menu and player != 2:
 		Settings.apply_input(drone)
 	else:
-		drone.set_usual_arm_channel(9 if Settings.radio_layout == "boxer" else 5)
+		Settings.set_arm_channel(drone, "")
 	# The pilot's stick curves for the built-in controller; the school's
 	# first lessons are judged with its own.
 	if Settings.from_menu and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5:

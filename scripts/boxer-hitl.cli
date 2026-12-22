@@ -4,8 +4,8 @@
 # high horizon; FLIP OVER AFTER CRASH (turtle mode) on SA (AUX1, channel 5),
 # which also lets it arm upside down. Paste into Betaflight's CLI after
 # flashing, or:
-#   python3 scripts/fc_cli.py <port> - $(grep -v '^#' scripts/boxer-hitl.cli)
-# (with each line as one argument). The sim does the rest of the switches
+#   grep -v '^#' scripts/boxer-hitl.cli | tr '\n' '\0' | xargs -0 python3 scripts/fc_cli.py <port> -
+# The sim does the rest of the switches
 # itself (reset, readout, camera). `feature GPS` takes the sim's GPS (the
 # board reads the sim's barometer and GPS, not its own), for altitude and
 # position hold, GPS rescue and the home arrow.

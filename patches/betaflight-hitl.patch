@@ -129,7 +129,7 @@ index 93f65e5..493fc34 100644
              drivers/vtx_rtc6705.c \
              drivers/vtx_rtc6705_soft_spi.c
 diff --git a/src/main/cli/cli.c b/src/main/cli/cli.c
-index 26299d7..b6a012b 100644
+index 26299d7..f81bb8a 100644
 --- a/src/main/cli/cli.c
 +++ b/src/main/cli/cli.c
 @@ -102,6 +102,7 @@ bool cliMode = false;
@@ -140,7 +140,7 @@ index 26299d7..b6a012b 100644
  #include "fc/rc.h"
  #include "fc/rc_adjustments.h"
  #include "fc/rc_controls.h"
-@@ -6826,6 +6827,14 @@ static void printVersion(bool printBoardInfo)
+@@ -6826,6 +6827,17 @@ static void printVersion(bool printBoardInfo)
  #if defined(__CONFIG_REVISION__)
      cliPrintLinef("# config rev: %s", shortConfigGitRevision);
  #endif
@@ -148,6 +148,9 @@ index 26299d7..b6a012b 100644
 +#ifdef USE_HITL_FLIGHT
 +    if (!hitlMode()) {
 +        cliPrintLine("# POLOT hardware in the loop on request: flying now, with its own sensors and motors");
++        if (hitlOnDesk()) {
++            cliPrintLine("# (it has been in the loop: it arms again once its power, USB and battery, has been cut)");
++        }
 +    } else
 +#endif
 +    cliPrintLine("# POLOT hardware in the loop: flies a simulator, never its motors");
@@ -286,7 +289,7 @@ index 1ba96f4..d8bb75d 100644
      PERSISTENT_OBJECT_COUNT,
  } persistentObjectId_e;
 diff --git a/src/main/fc/core.c b/src/main/fc/core.c
-index 56c7210..2a74fbc 100644
+index 56c7210..0c68ebe 100644
 --- a/src/main/fc/core.c
 +++ b/src/main/fc/core.c
 @@ -53,6 +53,7 @@
@@ -323,11 +326,17 @@ index 56c7210..2a74fbc 100644
  
      if (ARMING_FLAG(ARMED)) {
          LED0_ON;
-@@ -508,6 +521,17 @@ if (crashFlipModeActive) {
+@@ -508,6 +521,23 @@ if (crashFlipModeActive) {
          }
  #endif
  
 +#ifdef USE_HITL
++#ifdef USE_HITL_FLIGHT
++        if (hitlOnDesk()) {
++            // Never unset: only cutting the power ends it.
++            setArmingDisabled(ARMING_DISABLED_REBOOT_REQUIRED);
++        }
++#endif
 +        // Nothing to fly without the simulator's sensors, or while it holds.
 +        if (hitlMode()) {
 +            if (!hitlActive()) {
@@ -341,7 +350,7 @@ index 56c7210..2a74fbc 100644
  #ifdef USE_DSHOT_BITBANG
          if (isDshotBitbangActive(&motorConfig()->dev) && dshotBitbangGetStatus() != DSHOT_BITBANG_STATUS_OK) {
              setArmingDisabled(ARMING_DISABLED_DSHOT_BITBANG);
-@@ -1595,6 +1619,12 @@ FAST_CODE void taskFiltering(timeUs_t currentTimeUs)
+@@ -1595,6 +1625,12 @@ FAST_CODE void taskFiltering(timeUs_t currentTimeUs)
  // Function for loop trigger
  FAST_CODE void taskMainPidLoop(timeUs_t currentTimeUs)
  {
@@ -356,10 +365,10 @@ index 56c7210..2a74fbc 100644
      if (lockMainPID() != 0) return;
 diff --git a/src/main/fc/hitl.c b/src/main/fc/hitl.c
 new file mode 100644
-index 0000000..5828e4f
+index 0000000..c94571f
 --- /dev/null
 +++ b/src/main/fc/hitl.c
-@@ -0,0 +1,596 @@
+@@ -0,0 +1,615 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -478,8 +487,11 @@ index 0000000..5828e4f
 +
 +#ifdef USE_HITL_FLIGHT
 +#define HITL_BOOT_REQUEST 0x4C544948U // "HITL"
++// Left while in hardware in the loop, and until the power is cut.
++#define HITL_BEEN_THERE   0x4B534544U // "DESK"
 +
 +static bool mode = false;
++static bool onDesk = false;
 +
 +bool hitlMode(void)
 +{
@@ -488,9 +500,19 @@ index 0000000..5828e4f
 +
 +void hitlBoot(void)
 +{
-+    // Good for this run only: the next reset, of whatever kind, flies.
-+    mode = persistentObjectRead(PERSISTENT_OBJECT_HITL) == HITL_BOOT_REQUEST;
-+    persistentObjectWrite(PERSISTENT_OBJECT_HITL, 0);
++    // Good for this run only: the next reset, of whatever kind, flies. But a
++    // board that was in the loop and has only been restarted since (by a
++    // save, say) is still on the desk, its pilot at the radio: it is not to
++    // arm until its power has been cut, which clears this.
++    const uint32_t kept = persistentObjectRead(PERSISTENT_OBJECT_HITL);
++    mode = kept == HITL_BOOT_REQUEST;
++    onDesk = mode || kept == HITL_BEEN_THERE;
++    persistentObjectWrite(PERSISTENT_OBJECT_HITL, onDesk ? HITL_BEEN_THERE : 0);
++}
++
++bool hitlOnDesk(void)
++{
++    return onDesk && !mode;
 +}
 +
 +void hitlRestart(void)
@@ -902,6 +924,12 @@ index 0000000..5828e4f
 +    }
 +    const timeUs_t now = micros();
 +    static typeof(in) frame;
++#ifdef USE_HITL_FLIGHT
++    if (!hitlMode() && !ARMING_FLAG(ARMED)) {
++        // A simulator talks to it: on a desk, whatever came before.
++        onDesk = true;
++    }
++#endif
 +    // Nothing at all is taken from a simulator by a board that flies.
 +    const bool taken = hitlMode() && readRequest(src, &frame);
 +    if (taken) {
@@ -958,10 +986,10 @@ index 0000000..5828e4f
 +#endif // USE_HITL
 diff --git a/src/main/fc/hitl.h b/src/main/fc/hitl.h
 new file mode 100644
-index 0000000..3ccec72
+index 0000000..d58faa6
 --- /dev/null
 +++ b/src/main/fc/hitl.h
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,186 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -1085,7 +1113,8 @@ index 0000000..3ccec72
 + *       before this)
 + * Version 0 followed by the four letters HITL asks a build that flies to
 + * restart into hardware in the loop. It is answered likewise, and does so if
-+ * it is flying now (1), disarmed, and connected by USB.
++ * it is flying now (1), disarmed, and asked over USB. After that it does not
++ * arm to fly until its power has been cut (hitlOnDesk).
 + */
 +
 +#pragma once
@@ -1117,6 +1146,9 @@ index 0000000..3ccec72
 +// settled by hitlBoot, once, before anything is set up.
 +bool hitlMode(void);
 +void hitlBoot(void);
++// Set up to fly, but in the loop since it was last powered up, or spoken to
++// by a simulator as if it were: it must not arm.
++bool hitlOnDesk(void);
 +#else
 +static inline bool hitlMode(void) { return true; }
 +static inline void hitlBoot(void) {}
@@ -1433,7 +1465,7 @@ index 6c5ef88..2edec00 100644
      return settings;
  }
 diff --git a/src/main/msp/msp.c b/src/main/msp/msp.c
-index ec64dd9..60b1b4f 100644
+index ec64dd9..d4e7efa 100644
 --- a/src/main/msp/msp.c
 +++ b/src/main/msp/msp.c
 @@ -78,6 +78,7 @@
@@ -1477,7 +1509,7 @@ index ec64dd9..60b1b4f 100644
      switch (cmdMSP) {
 +#ifdef USE_HITL
 +    case MSP2_POLOT_HITL:
-+        if (hitlProcessMsp(src, dst) && mspPostProcessFn) {
++        if (hitlProcessMsp(src, dst) && mspPostProcessFn && srcDesc == getMspSerialPortDescriptor(SERIAL_PORT_USB_VCP)) {
 +            *mspPostProcessFn = mspHitlRestartFn;
 +        }
 +        break;

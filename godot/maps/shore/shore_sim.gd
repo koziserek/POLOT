@@ -86,6 +86,8 @@ func start(cells: int, cell_size: float, corners: PackedFloat32Array) -> void:
 ## Simulate `seconds` of sea at once, before the first picture: the swell
 ## needs a minute to cross from the edge to the shores.
 func run_ahead(seconds: float) -> void:
+	if not _ready_to_run:
+		return
 	var left := int(seconds / step)
 	while left > 0:
 		var steps := mini(left, 64)

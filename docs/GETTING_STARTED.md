@@ -38,12 +38,12 @@ flies, if roughly.
 | Throttle, yaw | left stick | left stick (mode 2) | W / S, A / D |
 | Pitch, roll | right stick | right stick | arrow keys |
 | Arm | A | its arm switch | Space |
-| Back to the start | B | see below | R |
+| Back to the start | B | SF on a Boxer, else the R key | R |
 
 - **Radio:** set it to USB joystick mode. The start screen's *Radio switches*
-  says which switch arms: channel 9 with the RadioMaster Boxer's layout (the
-  default), channel 5 with the usual one. If yours arms on channel 5, choose
-  the usual one.
+  says which switch arms: a RadioMaster Boxer plugged in by USB is known by
+  its name and arms on SE (channel 9); any other radio arms on channel 5. If
+  yours does not, set it under *Controller map*.
 - **Linux:** if the game says "keyboard" with a stick plugged in, add
   yourself to the `input` group (`sudo usermod -aG input $USER`) and log in
   again.
@@ -64,7 +64,9 @@ view from outside, `F3` the racing line, `Esc` then `Q` quit.
 ## 4. If it is slow
 
 On the start screen choose *Citadel Simple* rather than the other citadels,
-and lower the picture settings. `O` shows the frame rate.
+or a smaller map (*Flat*, *Valley*), and a lower setting under *Picture:
+smoothing*. The frame rate stands in the lines at the bottom left (`O` hides
+and shows them).
 
 ## Later: your own flight controller
 

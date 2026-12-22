@@ -49,7 +49,7 @@ All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
 - **Sensors:** the gyro and accelerometer the flight controller sees carry
   broadband noise and vibration at each rotor's turning frequency.
 - **Wind:** a steady wind, chosen on the start screen.
-- **Radio switches:** with the RadioMaster Boxer layout (the default; the
+- **Radio switches:** with the RadioMaster Boxer layout (by itself for a Boxer by USB; the
   start screen's Radio switches, or the usual one, arm on channel 5):
 
   | Switch | Channel | Does |
@@ -1434,7 +1434,7 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
 | Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
 | Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics, its gyro at 8 kHz, flying DShot with the sim's motor speeds as telemetry (RPM filter, dynamic idle) and the sim's battery on its meters. Deterministic. | none |
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP (gyro at 1 kHz, no DShot, so no RPM filter). | 1 ms |
-| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux and Windows; macOS built for, not tried. | 1 ms |
+| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Tried on Linux and a Mac; on Windows built for, not tried. | 1 ms |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
 | PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors and the helicopter. | 1 ms, loop at 250 Hz |
@@ -1548,7 +1548,7 @@ back the board up byte for byte and put it back exactly:
 ```sh
 scripts/fc-image.sh backup                        # the board's firmware and settings, byte for byte
 scripts/build-betaflight-hitl.sh FLYWOOF405S_AIO  # your board's board_name (several may be named)
-scripts/fc-image.sh flash third_party/build/betaflight_hitl_FLYWOOF405S_AIO.hex
+scripts/fc-image.sh flash third_party/build/betaflight_hitl_FLYWOOF405S_AIO.hex --backup fc-backups/<the backup>
 ```
 
 On Windows the sim's loop runs at time-critical priority under the
@@ -1560,6 +1560,10 @@ back into Betaflight's command line, and set up arming on your radio's arm switc
 telemetry, as for a real craft. `scripts/fc-image.sh restore
 fc-backups/<the backup>` puts back the board exactly as it was.
 
+- `scripts/fc-image.sh` touches one device: the board it has itself sent to
+  its bootloader. If something is there already (a radio that is off but
+  plugged in may be), it stops. It flashes only a file named for the board,
+  and wants the board's backup named.
 - `scripts/fc-image.sh` reads and writes the whole flash through the
   board's bootloader (USB DFU), which on Linux needs access to USB device
   `0483:df11` (a udev rule; the script says which). If the board does not
@@ -1599,6 +1603,9 @@ not set up at all.
 - The mode is settled as the board starts and never changes while it runs.
   It restarts into hardware in the loop only when asked to over USB while
   disarmed, and for that one run: any restart after it is into flight.
+- Once it has been in the loop it does not arm to fly (`REBOOT_REQD`) until
+  its power has been cut: a restart alone, by a `save` say, leaves it on the
+  desk with its pilot at the radio. Any simulator frame does the same.
 - When the USB cable is pulled out in hardware in the loop the board disarms
   and will not arm. With a battery on it stays so: take the battery off too,
   and it flies again when next powered up.
@@ -2025,6 +2032,10 @@ shell with cargo, Godot and what `scripts/build-release.sh` needs.
 
     scripts/build-release.sh
 
+first runs `scripts/check.sh` (tests, real Betaflight in process, every map
+and craft started headless, the board scripts against pretend devices; some
+six minutes; `--no-check` leaves it out), then
+
 writes `dist/POLOT-linux/` and `dist/POLOT-linux.tar.gz`: the game as a
 folder that runs on an x86-64 Linux with a Vulkan graphics card, without
 Godot, Rust or this repository. In it are the game's own maps, the Bistro
@@ -2153,7 +2164,7 @@ sudo usermod -aG input $USER
 
 On NixOS, add `"input"` to your user's `extraGroups` instead.
 
-Elsewhere (Windows) the game passes on Godot's own joystick input every
+Elsewhere (Windows, macOS) the game passes on Godot's own joystick input every
 frame (`Settings.feed_joypads`, `Drone.feed_joystick`,
 `crates/runtime/src/host_input.rs`), mapped the same way: a joystick Godot
 does not know as a gamepad, or one named like a radio, is taken as a radio
@@ -2173,7 +2184,8 @@ the sim (`crates/runtime/src/crsf_input.rs`). The sim finds the board under
 and gives the command `serialpassthrough`, which joins that UART to the USB
 port until the board is next powered up. Then it reads the receiver's own
 CRSF stream: channels in AETR order at the receiver's full 11 bits and at
-the radio link's packet rate, channel 5 to arm. When the link is lost for
+the radio link's packet rate, channel 5 to arm (9 with the Boxer's layout
+chosen). When the link is lost for
 0.3 s the sticks go to failsafe, as when a cable is pulled.
 
 - Nothing is saved on the board. Unplug it and plug it in again to get
@@ -2897,8 +2909,10 @@ That covers the program and what this repository holds, except the parts
 named below, which keep their own licences (all of them allow being passed
 on with a GPL program):
 
-Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` is a modification
-of Betaflight and is under the same licence. Loading the in-process library
+Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` and
+`patches/betaflight-hitl.patch` are modifications of Betaflight and are under
+the same licence, as are the `betaflight_hitl_*.hex` files built with the
+second ([where their source is](docs/FIRMWARE_SOURCE.txt)). Loading the in-process library
 makes Betaflight part of the running program, which POLOT's own licence
 allows. ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as
 separate programs that POLOT only talks to.

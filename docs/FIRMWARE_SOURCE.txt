@@ -1,0 +1,17 @@
+The betaflight_hitl_*.hex files are Betaflight (https://betaflight.com),
+release 2026.12.2, changed by POLOT for hardware in the loop.
+
+They are free software under the GNU General Public License, version 3 or (at
+your option) any later version, without any warranty. The source of exactly
+these files:
+
+  Betaflight   https://github.com/betaflight/betaflight, tag 2026.12.2
+  its boards   https://github.com/betaflight/config, at the commit that the
+               firmware's `version` command gives as "config rev"
+  the changes  patches/betaflight-hitl.patch in
+               https://github.com/koziserek/POLOT, at the tag of the release
+               the file came with
+  how to build scripts/build-betaflight-hitl.sh there
+
+The copyright of Betaflight is its authors'. They have no part in this
+version: please bring its faults to POLOT, not to them.

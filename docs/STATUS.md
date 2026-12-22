@@ -76,20 +76,21 @@ pilot on the sticks.
 
 ```sh
 ./run.sh                                         # start screen
-./run.sh --drone=x12 --fc=ardupilot-sitl         # skip it
+./run.sh --map=res://maps/valley.tscn --drone=x12 --fc=ardupilot-sitl  # skip it (--map= does)
 ./run.sh --drone=plane --fc=px4-sitl --map=res://maps/flat.tscn
 POLOT_WINDOW=960x540 POLOT_FPS=60 ./run.sh # 1920x1080 window for recording (200 % desktop)
 POLOT_DISPLAY=x11 ./run.sh                    # XWayland instead of Wayland
 ```
 
 Controllers: `builtin`, `betaflight` (in-process), `betaflight-sitl`,
+`betaflight-hitl` (a board of your own),
 `ardupilot-sitl`, `px4-sitl`, `px4-autonomy`, `rotorflight-sitl` (heli
 only). F2 cycles them in flight.
 `--gps=ideal|realistic` (PX4 and ArduPilot), `--video[=udp://host:port]`
 (H.264 to QGroundControl, needs GStreamer), `--video-range=low|stock|long`
 (the video link's radios: 1.5, 6.5 and 20 km in the open). Other switches:
 `--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
-`--aa=off|smaa|2x|4x|8x` (default `2x`), `--hud=0..3` (flight display:
+`--aa=off|smaa|2x|4x|8x|taa|fsr2[-scale]` (default `fsr2-0.77`), `--hud=0..3` (flight display:
 text, analog, digital, glass cockpit).
 
 Keys added last: `F6` the video link ideal or as its budget has it, `F7`
@@ -875,6 +876,28 @@ culling; with it, streets 108 -> 114 fps, walls even.
   status) and 14562 (the realistic GPS's parameters, and the optical flow); PX4 TCP 4560, UDP 13280
   (its status), offboard programs UDP 14540; ground stations UDP 14550;
   video UDP 5600.
+
+## Reviewed before 1.0 (2026-12-22, by Fable)
+
+Its blockers, fixed: a small quad could fall through the ground at speed
+(contact is now looked at along the way); a flyable board restarted out of the
+loop could arm on the desk (not now, until its power is cut; built, not yet
+run on a board); `fc-image.sh` could have written to another STM32 in its
+bootloader; the Boxer's switch layout was every radio's; nothing checked a
+release (`scripts/check.sh`); the firmware went out without its licence. Its
+other findings, open, the first ones first:
+
+- a low picture setting, full screen and a frame cap: nothing for a weak
+  graphics card, and an M3 Air runs flat out;
+- on a Mac and Windows "Betaflight on your flight controller" speaks to every
+  serial port there is, somebody's 3D printer too; on Linux the receiver
+  bridge takes any Betaflight board without being asked;
+- the plane does not taxi below 55 % throttle; a stray joystick locks out the
+  keyboard; the islands work out their sea before the first picture; the
+  Linux build runs through XWayland; flight logs are never deleted; Godot's
+  own licence notice is not in the builds;
+- the README wants splitting; features players would look for: stick
+  calibration, a ghost of the best lap, replay.
 
 ## Open
 

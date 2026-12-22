@@ -46,6 +46,7 @@ const GPS_KINDS := {
 ## RadioMaster Boxer's layout (arm on SE, channel 9, and the switches and
 ## knobs set out there), or the usual one (arm on channel 5, nothing else).
 const RADIO_LAYOUTS := {
+	"auto": "Automatic: the Boxer's for a RadioMaster Boxer by USB, else the usual one",
 	"boxer": "RadioMaster Boxer: arm SE (ch 9), modes SB, turtle SA, readout SC, camera SD, reset SF, camera angle S1, view S2",
 	"usual": "Usual: arm on channel 5, the other switches unused",
 }
@@ -141,7 +142,7 @@ static var gps := "ideal"
 ## One of `BATTERY_MODES`.
 static var battery := "emptying"
 ## One of `RADIO_LAYOUTS`.
-static var radio_layout := "boxer"
+static var radio_layout := "auto"
 ## The pilot's own pack for each drone (keys of `DRONES`), mAh; a drone not
 ## here flies with the pack it comes with.
 static var battery_mah := {}
@@ -199,7 +200,7 @@ static func load_saved() -> void:
 	battery_mah = file.get_value("flight", "battery_mah", battery_mah)
 	radio_layout = file.get_value("flight", "radio_layout", radio_layout)
 	if not RADIO_LAYOUTS.has(radio_layout):
-		radio_layout = "boxer"
+		radio_layout = "auto"
 	if not BATTERY_MODES.has(battery):
 		battery = "emptying"
 	if not GPS_KINDS.has(gps):
@@ -253,10 +254,27 @@ static func _whole_input(kept: Variant) -> Dictionary:
 	return whole
 
 
+## Whether the switches of `device`, the radio flown with, are laid out as
+## the Boxer's (`RADIO_LAYOUTS`). Another radio's channel 5 is its arm switch,
+## not turtle mode, and its channel 8 is nobody's camera.
+static func boxer_layout(device: String) -> bool:
+	return radio_layout == "boxer" or (radio_layout == "auto" and "boxer" in device.to_lower())
+
+
+## Where a radio with no mapping of the pilot's own arms: `device`, or before
+## there is one, whatever is plugged in.
+static func set_arm_channel(drone: Object, device: String) -> void:
+	var boxer := boxer_layout(device)
+	if device.is_empty():
+		for name in stick_devices(drone):
+			boxer = boxer or boxer_layout(name)
+	drone.set_usual_arm_channel(9 if boxer else 5)
+
+
 ## Tell `drone` which device to read and how.
 static func apply_input(drone: Object) -> void:
 	# Where the radio arms when there is no mapping of the pilot's own.
-	drone.set_usual_arm_channel(9 if radio_layout == "boxer" else 5)
+	set_arm_channel(drone, "")
 	drone.set_input_map(String(input["device"]), bool(input["custom"]), PackedInt32Array(input["axes"]),
 			PackedInt32Array(input["inverted"]), float(input["deadzone"]), int(input["arm_kind"]),
 			int(input["arm_index"]), int(input["reset_button"]), int(input["hold_kind"]), int(input["hold_index"]))

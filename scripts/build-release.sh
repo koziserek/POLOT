@@ -1,7 +1,8 @@
 #!/bin/sh
 # Make a build of POLOT to hand out: a folder that runs on an x86-64 Linux
 # without Godot, Rust or this repository.
-#   scripts/build-release.sh [--windows | --macos]
+#   scripts/build-release.sh [--windows | --macos] [--no-check]
+# Runs scripts/check.sh first (some minutes) and stops if anything is wrong.
 # Writes dist/POLOT-linux/ and dist/POLOT-linux.tar.gz; with --windows,
 # dist/POLOT-windows/ and dist/POLOT-windows.zip, for 64-bit Windows 10 and
 # 11, built here: the library cross-compiled (a Rust toolchain of its own
@@ -37,8 +38,15 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WINDOWS=0
 MACOS=0
-[ "${1:-}" = --windows ] && WINDOWS=1
-[ "${1:-}" = --macos ] && MACOS=1
+CHECK=1
+for arg in "$@"; do
+	case "$arg" in
+	--windows) WINDOWS=1 ;;
+	--macos) MACOS=1 ;;
+	--no-check) CHECK=0 ;;
+	*) echo "usage: $0 [--windows | --macos] [--no-check]"; exit 2 ;;
+	esac
+done
 if [ $WINDOWS = 1 ]; then
 	OUT=$ROOT/dist/POLOT-windows
 	PRESET=Windows
@@ -74,13 +82,13 @@ if [ $WINDOWS = 1 ]; then
 		nix shell nixpkgs#rustup -c sh -c "rustup toolchain uninstall $RUST >/dev/null 2>&1; rustup toolchain install $RUST --profile minimal --target x86_64-pc-windows-gnu"
 	fi
 	nix shell nixpkgs#rustup nixpkgs#cargo-zigbuild nixpkgs#zig nixpkgs#gcc -c \
-		cargo +$RUST zigbuild -q --release -p polot-godot --target x86_64-pc-windows-gnu --target-dir target/windows
+		cargo +$RUST zigbuild -q --release --locked -p polot-godot --target x86_64-pc-windows-gnu --target-dir target/windows
 elif [ $MACOS = 1 ]; then
 	nix develop "$ROOT#macos" -c \
 		cargo zigbuild -q --release --locked -p polot-godot --target aarch64-apple-darwin --target-dir target/macos
 else
 	nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#cargo-zigbuild nixpkgs#zig -c \
-		cargo zigbuild -q --release -p polot-godot --target x86_64-unknown-linux-gnu.2.31 --target-dir target/portable
+		cargo zigbuild -q --release --locked -p polot-godot --target x86_64-unknown-linux-gnu.2.31 --target-dir target/portable
 fi
 
 # Godot looks for its export templates in the user's data folder, under its
@@ -140,6 +148,11 @@ cp godot/project.godot "$ROOT/dist/project.godot.keep"
 godot --headless --path godot --export-release $PRESET "$OUT/$EXE" >"$ROOT/dist/export.log" 2>&1 || true
 cp "$ROOT/dist/project.godot.keep" godot/project.godot
 rm -f "$ROOT/dist/project.godot.keep"
+# (Its exit code says little: a warning is enough for a failure.)
+if grep -E "SCRIPT ERROR|Parse Error|^ERROR" "$ROOT/dist/export.log"; then
+	echo "The export had errors: see dist/export.log"
+	exit 1
+fi
 if [ $MACOS = 1 ]; then
 	[ -s "$OUT/$EXE" ] || { echo "The export failed: see dist/export.log"; tail -20 "$ROOT/dist/export.log"; exit 1; }
 	nix develop "$ROOT#macos" -c sh -eu -c '
@@ -188,9 +201,12 @@ cp godot/addons/terrain_3d/LICENSE.txt "$OUT/credits/Terrain3D-LICENSE.txt"
 if [ $WINDOWS = 1 ]; then
 	RUN="Run POLOT.exe. It needs 64-bit Windows 10 or 11 and a graphics card
 with Vulkan. Windows may warn that it does not know the program (it is not
-signed): \"More info\", then \"Run anyway\". On Windows the built-in
-flight controller flies; Betaflight, ArduPilot, PX4 and Rotorflight need
-the Linux version."
+signed): \"More info\", then \"Run anyway\". Nobody has checked this build on
+a real Windows computer yet, only under Wine: please report what does not
+work. The built-in flight controller flies, and Betaflight on a flight
+controller of your own, plugged in by USB with POLOT's firmware on it.
+ArduPilot, PX4, Rotorflight and Betaflight without a board need the Linux
+version."
 elif [ $MACOS = 1 ]; then
 	RUN="Open POLOT.app. It needs a Mac with Apple Silicon (M1 or later). It is not
 signed with an Apple certificate, so macOS blocks a downloaded copy at
@@ -202,17 +218,19 @@ a board need the Linux version."
 else
 	RUN="Run ./POLOT.x86_64. It needs a graphics card with Vulkan."
 fi
+STATIONS="Music/ here"
+[ $MACOS = 0 ] || STATIONS="POLOT.app/Contents/Resources/Music (Show Package Contents)"
 cat >"$OUT/README.txt" <<TXT
 POLOT: a flight simulator for FPV drones
 
 $RUN
 
 Fly with a gamepad or a radio in USB joystick mode; the start screen has
-"Controller and its mapping" if the sticks come out wrong. Without either,
+"Controller map" if the sticks come out wrong. Without either,
 W and S are the throttle, the arrow keys roll and pitch, A and D yaw, and
 Space arms. F1 in flight lists every key.
 
-Folders of music put into Music/ here are the radio's stations.
+Folders of music put into $STATIONS are the radio's stations.
 
 The folder credits/ names what in here is other people's work.
 

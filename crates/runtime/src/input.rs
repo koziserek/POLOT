@@ -51,7 +51,7 @@ pub struct InputMap {
     /// receiver before a radio's USB joystick before a gamepad).
     pub device: String,
     /// False: the device's usual layout, as it has always been guessed
-    /// (a gamepad in mode 2, a radio's channels as AETR with arm on 5).
+    /// (a gamepad in mode 2, a radio's channels as AETR with arm on `usual_arm_channel`).
     /// True: what follows.
     pub custom: bool,
     /// For throttle, roll, pitch and yaw: which of the device's axes (in the

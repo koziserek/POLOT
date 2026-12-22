@@ -33,6 +33,7 @@ var main: Node
 var _switch := {}
 var _knob := {}
 var _tilt_centre := -1.0
+var _device := ""
 
 
 func _init(owner: Node) -> void:
@@ -47,7 +48,12 @@ static func is_radio(device: String) -> bool:
 
 
 func update() -> void:
-	if Settings.radio_layout != "boxer" or not is_radio(main.drone.get_stick_device()):
+	var device: String = main.drone.get_stick_device()
+	if device != _device:
+		_device = device
+		if is_radio(device):
+			Settings.set_arm_channel(main.drone, device)
+	if not Settings.boxer_layout(device) or not is_radio(device):
 		_switch.clear()
 		_knob.clear()
 		return
