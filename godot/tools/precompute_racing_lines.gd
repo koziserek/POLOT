@@ -35,6 +35,11 @@ extends SceneTree
 ##                    is found in it ("kits", or "nokits" with POLOT_NO_KITS set)
 ##   --pack[=FILE]    no planning: pack the lines found into FILE
 ##                    (res://racing_lines.res)
+##   --add            start from the lines shipped now: they count as found
+##                    (each is checked on the maps built this run, and planned
+##                    again where it is no longer clear), and --pack keeps
+##                    those not looked at. For a new airframe or a changed
+##                    map without doing everything again.
 ##
 ## The citadel is built from bought kits where they are installed and drawn
 ## by itself where they are not, which is another world: run it twice, the
@@ -68,6 +73,7 @@ var _world := "kits"
 var _pack := ""
 var _retry := false
 var _verify := false
+var _add := false
 
 ## Plans waiting to start: {drone, airframe, openings, key, label, try}.
 var _queue: Array[Dictionary] = []
@@ -105,6 +111,8 @@ func _initialize() -> void:
 			_world = value
 		elif arg == "--verify":
 			_verify = true
+		elif arg == "--add":
+			_add = true
 		elif arg == "--retry":
 			_retry = true
 		elif arg == "--pack":
@@ -128,6 +136,8 @@ func _run() -> void:
 		quit(0)
 		return
 	_began = Time.get_ticks_msec()
+	if _add:
+		_take_shipped()
 	_log("racing line planner version %d, budget %d s, %d at a time, world '%s'" % [Drone.racing_line_version(), _budget, _jobs, _world])
 	for airframe in _drones:
 		_log("  %s keeps %.2f m clear" % [airframe, Drone.racing_line_clearance(airframe)])
@@ -270,6 +280,12 @@ func _queue_openings(id: String, track: String, size: String, drone: Drone, open
 				_counts["verified"] += 1
 				_write(_seen_file(key, id), {"world": _world})
 				_log("SEEN %s %s: clear here too" % [label, key])
+			elif line.get("shipped", false) and not _verify:
+				# Shipped before the map (or another it is for) changed.
+				_log("STALE %s %s: the shipped line is not clear here, %d places, first at %s" % [label, key, stuck.size(), stuck[0]])
+				DirAccess.remove_absolute(_line_file(key))
+				_queue.append({"drone": drone, "map": id, "airframe": airframe, "openings": openings, "key": key, "label": label, "try": 0, "plan_s": 0.0})
+				queued = true
 			else:
 				_counts["conflict"] += 1
 				_write(_failed_file(key), {"why": "not clear on %s in world '%s' (%d places, first %s)" % [id, _world, stuck.size(), stuck[0]], "label": label})
@@ -421,8 +437,37 @@ func _add_colliders(drone: Drone, node: Node, texture := 1.0) -> void:
 
 # --- Packing ---------------------------------------------------------------------
 
+## The lines shipped now.
+func _shipped() -> Dictionary:
+	var data: Resource = load(RacingLine.SHIPPED) if ResourceLoader.exists(RacingLine.SHIPPED) else null
+	if data == null or data.get_meta("version", 0) != RacingLine.VERSION:
+		_log("no shipped lines of version %d to add to" % RacingLine.VERSION)
+		return {}
+	return data.get_meta("lines", {})
+
+
+## Put them among the lines found, once for a work folder.
+func _take_shipped() -> void:
+	var mark := _work.path_join("shipped_taken")
+	if FileAccess.file_exists(mark):
+		return
+	var shipped := _shipped()
+	for key: String in shipped:
+		if not FileAccess.file_exists(_line_file(key)):
+			var line: Array = RacingLine.decode(shipped[key])
+			_write(_line_file(key), {"points": line[0], "lap": line[1], "label": key, "shipped": true})
+	_write(mark, shipped.size())
+	_log("%d shipped lines taken" % shipped.size())
+
+
 func _pack_lines() -> void:
 	var lines := {}
+	if _add:
+		# As they are unless looked at and found wanting.
+		var shipped := _shipped()
+		for key: String in shipped:
+			if FileAccess.file_exists(_line_file(key)) and not FileAccess.file_exists(_failed_file(key)):
+				lines[key] = shipped[key]
 	var per_map := {}
 	var combos := {}
 	var file := FileAccess.open(_work.path_join("combos.tsv"), FileAccess.READ)
