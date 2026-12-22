@@ -52,14 +52,27 @@ index 93f65e5..493fc34 100644
              drivers/vtx_rtc6705.c \
              drivers/vtx_rtc6705_soft_spi.c
 diff --git a/src/main/cli/cli.c b/src/main/cli/cli.c
-index 26299d7..46ecd57 100644
+index 26299d7..b6a012b 100644
 --- a/src/main/cli/cli.c
 +++ b/src/main/cli/cli.c
-@@ -6826,6 +6826,9 @@ static void printVersion(bool printBoardInfo)
+@@ -102,6 +102,7 @@ bool cliMode = false;
+ #include "fc/board_info.h"
+ #include "fc/controlrate_profile.h"
+ #include "fc/core.h"
++#include "fc/hitl.h"
+ #include "fc/rc.h"
+ #include "fc/rc_adjustments.h"
+ #include "fc/rc_controls.h"
+@@ -6826,6 +6827,14 @@ static void printVersion(bool printBoardInfo)
  #if defined(__CONFIG_REVISION__)
      cliPrintLinef("# config rev: %s", shortConfigGitRevision);
  #endif
 +#ifdef USE_HITL
++#ifdef USE_HITL_FLIGHT
++    if (!hitlMode()) {
++        cliPrintLine("# POLOT hardware in the loop on request: flying now, with its own sensors and motors");
++    } else
++#endif
 +    cliPrintLine("# POLOT hardware in the loop: flies a simulator, never its motors");
 +#endif
  
@@ -113,7 +126,7 @@ index 63635ee..c360a61 100644
          if (value != DSHOT_TELEMETRY_INVALID) {
              dshotUpdateTelemetryData(k, type, value);
 diff --git a/src/main/drivers/motor.c b/src/main/drivers/motor.c
-index 85a8c37..81ced8d 100644
+index 85a8c37..2892d8f 100644
 --- a/src/main/drivers/motor.c
 +++ b/src/main/drivers/motor.c
 @@ -38,6 +38,7 @@
@@ -124,48 +137,52 @@ index 85a8c37..81ced8d 100644
  #include "fc/rc_controls.h" // for flight3DConfig_t
  
  #include "sensors/battery.h"
-@@ -78,6 +79,12 @@ void motorShutdown(void)
+@@ -78,6 +79,14 @@ void motorShutdown(void)
  
  void motorWriteAll(float *values)
  {
 +#ifdef USE_HITL
 +    // To the simulator only: a hardware-in-the-loop build never drives its
 +    // motors.
-+    hitlMotorsWritten(values, motorDevice.count);
-+    return;
++    if (hitlMode()) {
++        hitlMotorsWritten(values, motorDevice.count);
++        return;
++    }
 +#endif
  #ifdef USE_PWM_OUTPUT
      if (motorDevice.enabled) {
  #ifdef USE_DSHOT_BITBANG
-@@ -314,6 +321,18 @@ void motorDevInit(unsigned motorCount)
+@@ -314,6 +323,14 @@ void motorDevInit(unsigned motorCount)
  
      bool success = false;
      motorDevice.count = motorCount;
 +#ifdef USE_HITL
 +    // Virtual: no timer, DMA or pin is ever set up for the motors.
-+#if defined(USE_PWM_OUTPUT) || defined(USE_DSHOT)
-+    UNUSED(motorDevConfig);
++    if (hitlMode()) {
++        if (isMotorProtocolEnabled()) {
++            success = hitlMotorDevInit(&motorDevice, motorCount);
++        }
++    } else
 +#endif
-+#if defined(USE_PWM_OUTPUT)
-+    UNUSED(idlePulse);
-+#endif
-+    if (isMotorProtocolEnabled()) {
-+        success = hitlMotorDevInit(&motorDevice, motorCount);
-+    }
-+#else
      if (isMotorProtocolEnabled()) {
          do {
  #if ENABLE_DRONECAN_ESC
-@@ -339,6 +358,7 @@ void motorDevInit(unsigned motorCount)
+diff --git a/src/main/drivers/persistent.h b/src/main/drivers/persistent.h
+index 1ba96f4..d8bb75d 100644
+--- a/src/main/drivers/persistent.h
++++ b/src/main/drivers/persistent.h
+@@ -41,6 +41,9 @@ typedef enum {
+ #ifdef USE_SPRACING_PERSISTENT_RTC_WORKAROUND
+     // On SPRACING H7 firmware use this alternate location for all reset reasons interpreted by this firmware
+     PERSISTENT_OBJECT_RESET_REASON,
++#endif
++#ifdef USE_HITL_FLIGHT
++    PERSISTENT_OBJECT_HITL,               // restart into hardware in the loop (fc/hitl.c)
  #endif
-         } while(0);
-     }
-+#endif // USE_HITL
- 
-     // if the VTable has been populated, the device is initialized.
-     if (success) {
+     PERSISTENT_OBJECT_COUNT,
+ } persistentObjectId_e;
 diff --git a/src/main/fc/core.c b/src/main/fc/core.c
-index 56c7210..3b7da2c 100644
+index 56c7210..2a74fbc 100644
 --- a/src/main/fc/core.c
 +++ b/src/main/fc/core.c
 @@ -53,6 +53,7 @@
@@ -195,30 +212,32 @@ index 56c7210..3b7da2c 100644
  {
 +#ifdef USE_HITL
 +    // The simulator gone quiet: the board would fly on its own gyro.
-+    if (ARMING_FLAG(ARMED) && !hitlHeard()) {
++    if (hitlMode() && ARMING_FLAG(ARMED) && !hitlHeard()) {
 +        disarm(DISARM_REASON_FAILSAFE);
 +    }
 +#endif
  
      if (ARMING_FLAG(ARMED)) {
          LED0_ON;
-@@ -508,6 +521,15 @@ if (crashFlipModeActive) {
+@@ -508,6 +521,17 @@ if (crashFlipModeActive) {
          }
  #endif
  
 +#ifdef USE_HITL
 +        // Nothing to fly without the simulator's sensors, or while it holds.
-+        if (!hitlActive()) {
-+            setArmingDisabled(ARMING_DISABLED_NO_GYRO);
-+        } else {
-+            unsetArmingDisabled(ARMING_DISABLED_NO_GYRO);
++        if (hitlMode()) {
++            if (!hitlActive()) {
++                setArmingDisabled(ARMING_DISABLED_NO_GYRO);
++            } else {
++                unsetArmingDisabled(ARMING_DISABLED_NO_GYRO);
++            }
 +        }
 +#endif
 +
  #ifdef USE_DSHOT_BITBANG
          if (isDshotBitbangActive(&motorConfig()->dev) && dshotBitbangGetStatus() != DSHOT_BITBANG_STATUS_OK) {
              setArmingDisabled(ARMING_DISABLED_DSHOT_BITBANG);
-@@ -1595,6 +1617,12 @@ FAST_CODE void taskFiltering(timeUs_t currentTimeUs)
+@@ -1595,6 +1619,12 @@ FAST_CODE void taskFiltering(timeUs_t currentTimeUs)
  // Function for loop trigger
  FAST_CODE void taskMainPidLoop(timeUs_t currentTimeUs)
  {
@@ -233,10 +252,10 @@ index 56c7210..3b7da2c 100644
      if (lockMainPID() != 0) return;
 diff --git a/src/main/fc/hitl.c b/src/main/fc/hitl.c
 new file mode 100644
-index 0000000..23f3e3f
+index 0000000..b24da93
 --- /dev/null
 +++ b/src/main/fc/hitl.c
-@@ -0,0 +1,543 @@
+@@ -0,0 +1,596 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -268,6 +287,9 @@ index 0000000..23f3e3f
 +
 +#include "common/maths.h"
 +#include "drivers/motor.h"
++#include "drivers/persistent.h"
++#include "drivers/serial_usb_vcp.h"
++#include "drivers/system.h"
 +#include "drivers/time.h"
 +#include "fc/core.h"
 +#include "fc/runtime_config.h"
@@ -349,6 +371,45 @@ index 0000000..23f3e3f
 +static timeUs_t lastGyroUs;
 +static timeUs_t lastAccUs;
 +static uint32_t noiseState = 0x9E3779B9;
++
++#ifdef USE_HITL_FLIGHT
++#define HITL_BOOT_REQUEST 0x4C544948U // "HITL"
++
++static bool mode = false;
++
++bool hitlMode(void)
++{
++    return mode;
++}
++
++void hitlBoot(void)
++{
++    // Good for this run only: the next reset, of whatever kind, flies.
++    mode = persistentObjectRead(PERSISTENT_OBJECT_HITL) == HITL_BOOT_REQUEST;
++    persistentObjectWrite(PERSISTENT_OBJECT_HITL, 0);
++}
++
++void hitlRestart(void)
++{
++    if (ARMING_FLAG(ARMED)) {
++        return;
++    }
++    motorShutdown();
++    persistentObjectWrite(PERSISTENT_OBJECT_HITL, HITL_BOOT_REQUEST);
++    systemReset();
++}
++
++// Whether what is left of a request of version 0 asks for that, and it may be.
++static bool restartAsked(sbuf_t *src)
++{
++    return sbufBytesRemaining(src) >= 4 && sbufReadU32(src) == HITL_BOOT_REQUEST
++        && !hitlMode() && !ARMING_FLAG(ARMED) && usbVcpIsConnected();
++}
++#else
++void hitlRestart(void)
++{
++}
++#endif
 +
 +static bool fresh(void)
 +{
@@ -620,6 +681,11 @@ index 0000000..23f3e3f
 +    sbufWriteU16(dst, gyro.targetLooptime ? 1000000 / gyro.targetLooptime : 0);
 +    sbufWriteU8(dst, motorConfig()->motorPoleCount);
 +    sbufWriteU8(dst, mixerConfig()->yaw_motors_reversed);
++#ifdef USE_HITL_FLIGHT
++    sbufWriteU8(dst, hitlMode() ? 2 : 1);
++#else
++    sbufWriteU8(dst, 0);
++#endif
 +}
 +
 +// The request, into `frame`; false if it is short or not finite.
@@ -715,20 +781,25 @@ index 0000000..23f3e3f
 +    }
 +}
 +
-+void hitlProcessMsp(sbuf_t *src, sbuf_t *dst)
++bool hitlProcessMsp(sbuf_t *src, sbuf_t *dst)
 +{
 +    const uint8_t version = sbufReadU8(src);
 +    sbufWriteU8(dst, HITL_VERSION);
 +    if (version == 0) {
 +        writeSetup(dst);
-+        return;
++#ifdef USE_HITL_FLIGHT
++        return restartAsked(src);
++#else
++        return false;
++#endif
 +    }
 +    if (version != HITL_VERSION) {
-+        return;
++        return false;
 +    }
 +    const timeUs_t now = micros();
 +    static typeof(in) frame;
-+    const bool taken = readRequest(src, &frame);
++    // Nothing at all is taken from a simulator by a board that flies.
++    const bool taken = hitlMode() && readRequest(src, &frame);
 +    if (taken) {
 +        frame.receivedUs = now ? now : 1;
 +        in = frame;
@@ -777,15 +848,16 @@ index 0000000..23f3e3f
 +            sbufWriteU8(dst, (uint8_t)lrintf(constrainf((us - 1000) / 4, 0, 250)));
 +        }
 +    }
++    return false;
 +}
 +
 +#endif // USE_HITL
 diff --git a/src/main/fc/hitl.h b/src/main/fc/hitl.h
 new file mode 100644
-index 0000000..9442257
+index 0000000..3ecd4dd
 --- /dev/null
 +++ b/src/main/fc/hitl.h
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,181 @@
 +/*
 + * This file is part of Betaflight.
 + *
@@ -818,7 +890,17 @@ index 0000000..9442257
 + * Built only with USE_HITL. Such a build has no motor outputs at all (a
 + * virtual motor device: no timer, DMA or pin is set up for them, and no
 + * DShot command or ESC passthrough reaches them), so it cannot fly a real
-+ * craft. Until a simulator is heard (and when none has been for 100 ms)
++ * craft.
++ *
++ * With USE_HITL_FLIGHT as well, the build does either, never both. Powered
++ * up it is ordinary Betaflight, its own sensors and motors, and takes
++ * nothing from a simulator (its frames are refused). Asked to over USB while
++ * disarmed (below), it restarts into hardware in the loop, for that one run:
++ * the mode is settled before anything is set up and cannot change until the
++ * next reset, of whatever kind, which is into flight again. All that follows
++ * is about hardware in the loop.
++ *
++ * Until a simulator is heard (and when none has been for 100 ms)
 + * the board reads its own sensors and arming is disabled (NOGYRO); if that
 + * happens while armed, the board disarms. While the simulator holds
 + * (paused) the board stays armed but cannot be armed, sees a craft that
@@ -893,6 +975,12 @@ index 0000000..9442257
 + *   u16 PID loop rate, Hz
 + *   u8  motor poles
 + *   u8  1 if the motors turn the other way round (yaw_motors_reversed)
++ *   u8  0 a build for the simulator only, 1 one that flies, flying now, 2
++ *       one that flies, in hardware in the loop now (older builds end
++ *       before this)
++ * Version 0 followed by the four letters HITL asks a build that flies to
++ * restart into hardware in the loop. It is answered likewise, and does so if
++ * it is flying now (1), disarmed, and connected by USB.
 + */
 +
 +#pragma once
@@ -919,6 +1007,15 @@ index 0000000..9442257
 +#define HITL_FLAG_REFUSED (1 << 2)
 +#define HITL_FLAG_REVERSED (1 << 3)
 +
++#ifdef USE_HITL_FLIGHT
++// Whether this run is hardware in the loop (otherwise the board flies), as
++// settled by hitlBoot, once, before anything is set up.
++bool hitlMode(void);
++void hitlBoot(void);
++#else
++static inline bool hitlMode(void) { return true; }
++static inline void hitlBoot(void) {}
++#endif
 +// Whether a simulator has been heard within the last 100 ms (holding or not).
 +bool hitlHeard(void);
 +// Whether one is heard and holding (paused).
@@ -938,13 +1035,46 @@ index 0000000..9442257
 +void hitlMotorsWritten(const float *values, unsigned count);
 +// The motor device of a hardware-in-the-loop build: virtual.
 +bool hitlMotorDevInit(motorDevice_t *device, unsigned motorCount);
-+// MSP2_POLOT_HITL.
-+void hitlProcessMsp(sbuf_t *src, sbuf_t *dst);
++// MSP2_POLOT_HITL. True if the board is to restart into hardware in the loop
++// once the answer has gone (hitlRestart).
++bool hitlProcessMsp(sbuf_t *src, sbuf_t *dst);
++void hitlRestart(void);
+diff --git a/src/main/fc/init.c b/src/main/fc/init.c
+index 2e8ebc9..729821f 100644
+--- a/src/main/fc/init.c
++++ b/src/main/fc/init.c
+@@ -89,6 +89,7 @@
+ #include "fc/board_info.h"
+ #include "fc/dispatch.h"
+ #include "fc/gps_lap_timer.h"
++#include "fc/hitl.h"
+ #include "fc/init.h"
+ #include "fc/rc_controls.h"
+ #include "fc/runtime_config.h"
+@@ -298,6 +299,10 @@ static void sdCardAndFSInit(void)
+ 
+ void initPhase1(void)
+ {
++#ifdef USE_HITL
++    // Before anything that depends on it: fly, or hardware in the loop.
++    hitlBoot();
++#endif
+     // Initialize task data as soon as possible. Has to be done before tasksInit(),
+     // and any init code that may try to modify task behaviour before tasksInit().
+     tasksInitData();
 diff --git a/src/main/fc/tasks.c b/src/main/fc/tasks.c
-index 51107e3..d8674be 100644
+index 51107e3..fb43ef8 100644
 --- a/src/main/fc/tasks.c
 +++ b/src/main/fc/tasks.c
-@@ -577,7 +577,14 @@ void tasksInit(void)
+@@ -48,6 +48,7 @@
+ 
+ #include "config/config.h"
+ #include "fc/core.h"
++#include "fc/hitl.h"
+ #include "fc/rc.h"
+ #include "fc/dispatch.h"
+ #include "fc/rc_controls.h"
+@@ -577,6 +578,14 @@ void tasksInit(void)
      setTaskEnabled(TASK_MAIN, true);
  
      setTaskEnabled(TASK_SERIAL, true);
@@ -952,28 +1082,107 @@ index 51107e3..d8674be 100644
 +    // Hardware in the loop: the simulator's frame is taken up within a
 +    // quarter of a millisecond, its answer then catching the host's next
 +    // poll of the USB port more often (serial_update_rate_hz goes to 2000).
-+    rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(4000));
-+#else
-     rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(serialConfig()->serial_update_rate_hz));
++    if (hitlMode()) {
++        rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(4000));
++    } else
 +#endif
+     rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(serialConfig()->serial_update_rate_hz));
  
      const bool useBatteryVoltage = batteryConfig()->voltageMeterSource != VOLTAGE_METER_NONE;
-     setTaskEnabled(TASK_BATTERY_VOLTAGE, useBatteryVoltage);
 diff --git a/src/main/io/gps.c b/src/main/io/gps.c
-index b69a78b..3aeb913 100644
+index b69a78b..6340b3c 100644
 --- a/src/main/io/gps.c
 +++ b/src/main/io/gps.c
-@@ -419,6 +419,10 @@ uint8_t gnssGetMinSats(void)
+@@ -58,6 +58,7 @@
+ #include "config/config.h"
  
+ #include "fc/gps_lap_timer.h"
++#include "fc/hitl.h"
+ #include "fc/runtime_config.h"
+ 
+ #include "flight/gps_rescue.h"
+@@ -417,6 +418,18 @@ uint8_t gnssGetMinSats(void)
+ #endif
+ }
+ 
++// The simulator's GPS in hardware in the loop (fc/hitl.c), whatever the
++// settings say, which are left as they are.
++static uint8_t gpsProvider(void)
++{
++#ifdef USE_HITL
++    if (hitlMode()) {
++        return GPS_VIRTUAL;
++    }
++#endif
++    return gpsConfig()->provider;
++}
++
  void gpsInit(void)
  {
-+#ifdef USE_HITL
-+    // The simulator's GPS (fc/hitl.c), whatever the saved settings say.
-+    gpsConfigMutable()->provider = GPS_VIRTUAL;
-+#endif
      gpsDataIntervalSeconds = 0.1f;
-     gpsData.userBaudRateIndex = 0;
-     gpsData.timeouts = 0;
+@@ -439,7 +452,7 @@ void gpsInit(void)
+ 
+     // MSP / virtual / DroneCAN providers don't own a serial port — the
+     // frame source is another subsystem feeding gpsSol through updateXxxGPS().
+-    if (GPS_PROVIDER_REQUIRES_NO_SERIAL_PORT(gpsConfig()->provider)) {
++    if (GPS_PROVIDER_REQUIRES_NO_SERIAL_PORT(gpsProvider())) {
+         gpsSetState(GPS_STATE_INITIALIZED);
+         return;
+     }
+@@ -466,7 +479,7 @@ void gpsInit(void)
+     portOptions_e options = SERIAL_NOT_INVERTED;
+ 
+ #if defined(GPS_NMEA_TX_ONLY)
+-    if (gpsConfig()->provider == GPS_NMEA) {
++    if (gpsProvider() == GPS_NMEA) {
+         mode &= ~MODE_TX;
+     }
+ #endif
+@@ -1309,7 +1322,7 @@ static void gpsConfigureHardware(void)
+         return;
+     }
+ 
+-    switch (gpsConfig()->provider) {
++    switch (gpsProvider()) {
+     case GPS_NMEA:
+ #ifdef USE_GPS_NMEA
+         gpsConfigureNmea();
+@@ -1514,7 +1527,7 @@ void gpsUpdate(timeUs_t currentTimeUs)
+     uint32_t rxBytesWaiting = 0;
+     gpsData.now = millis();
+ 
+-    switch (gpsConfig()->provider) {
++    switch (gpsProvider()) {
+ #ifdef USE_GPS_UBLOX
+     case GPS_UBLOX:
+     {
+@@ -1629,7 +1642,7 @@ void gpsUpdate(timeUs_t currentTimeUs)
+ 
+     case GPS_STATE_RECEIVING_DATA:
+ #ifdef USE_GPS_UBLOX
+-        if (gpsConfig()->provider == GPS_UBLOX || gpsConfig()->provider == GPS_NMEA) {      // TODO  Send ublox message to nmea GPS?
++        if (gpsProvider() == GPS_UBLOX || gpsProvider() == GPS_NMEA) {      // TODO  Send ublox message to nmea GPS?
+             if (gpsConfig()->autoConfig == GPS_AUTOCONFIG_ON) {
+                 // when we are connected up, and get a 3D fix, enable the 'flight' fix model
+                 if (gpsPort && !gpsData.ubloxUsingFlightModel && STATE(GPS_FIX)) {
+@@ -1723,7 +1736,7 @@ static ubloxVersion_e ubloxParseVersion(const uint32_t version)
+ 
+ bool gpsNewFrame(uint8_t c)
+ {
+-    switch (gpsConfig()->provider) {
++    switch (gpsProvider()) {
+     case GPS_NMEA:          // NMEA
+ #ifdef USE_GPS_NMEA
+         return gpsNewFrameNMEA(c);
+@@ -3033,7 +3046,7 @@ void GPS_reset_home_position(void)
+ 
+ #ifdef USE_GPS_UBLOX
+     // disable Sat Info requests on arming
+-    if (gpsConfig()->provider == GPS_UBLOX) {
++    if (gpsProvider() == GPS_UBLOX) {
+         setSatInfoMessageRate(0);
+     }
+ #endif
 diff --git a/src/main/io/gps_virtual.c b/src/main/io/gps_virtual.c
 index ef0fd81..fae8446 100644
 --- a/src/main/io/gps_virtual.c
@@ -1003,14 +1212,14 @@ index 6ece7cf..3b30c26 100644
 +// How good the last fix is: satellites used, and accuracy across and up, mm.
 +void setVirtualGPSAccuracy(uint8_t numSat, uint32_t hAccMm, uint32_t vAccMm);
 diff --git a/src/main/io/serial.c b/src/main/io/serial.c
-index f5e4bfe..918c422 100644
+index f5e4bfe..fdcfdbb 100644
 --- a/src/main/io/serial.c
 +++ b/src/main/io/serial.c
 @@ -267,7 +267,12 @@ void pgResetFn_serialConfig(serialConfig_t *serialConfig)
      memset(serialConfig, 0, sizeof(serialConfig_t));
  
      serialConfig->reboot_character = 'R';
-+#ifdef USE_HITL
++#if defined(USE_HITL) && !defined(USE_HITL_FLIGHT)
 +    // The simulator's frames come once a millisecond: answered within half.
 +    serialConfig->serial_update_rate_hz = 2000;
 +#else
@@ -1020,7 +1229,7 @@ index f5e4bfe..918c422 100644
  
  baudRate_e lookupBaudRateIndex(uint32_t baudRate)
 diff --git a/src/main/msp/msp.c b/src/main/msp/msp.c
-index ec64dd9..f0a2032 100644
+index ec64dd9..60b1b4f 100644
 --- a/src/main/msp/msp.c
 +++ b/src/main/msp/msp.c
 @@ -78,6 +78,7 @@
@@ -1038,7 +1247,7 @@ index ec64dd9..f0a2032 100644
 +#ifdef USE_HITL
 +    // No ESCs to talk to: a hardware-in-the-loop build never reaches its
 +    // motor pins.
-+    if (mspPassthroughMode == MSP_PASSTHROUGH_ESC_4WAY) {
++    if (hitlMode() && mspPassthroughMode == MSP_PASSTHROUGH_ESC_4WAY) {
 +        sbufWriteU8(dst, 0);
 +        return;
 +    }
@@ -1046,13 +1255,27 @@ index ec64dd9..f0a2032 100644
  
      switch (mspPassthroughMode) {
  #ifdef USE_SERIAL_PASSTHROUGH
-@@ -2521,6 +2530,11 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
+@@ -2517,10 +2526,25 @@ RAM_CODE static void writePidfs(pidProfile_t* pidProfile, sbuf_t *dst)
+ 
+ static mspResult_e mspFcProcessOutCommand(mspDescriptor_t srcDesc, int16_t cmdMSP, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn);
+ 
++#ifdef USE_HITL
++static void mspHitlRestartFn(serialPort_t *serialPort)
++{
++    UNUSED(serialPort);
++    hitlRestart();
++}
++#endif
++
+ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDesc, int16_t cmdMSP, sbuf_t *src, sbuf_t *dst, mspPostProcessFnPtr *mspPostProcessFn)
  {
  
      switch (cmdMSP) {
 +#ifdef USE_HITL
 +    case MSP2_POLOT_HITL:
-+        hitlProcessMsp(src, dst);
++        if (hitlProcessMsp(src, dst) && mspPostProcessFn) {
++            *mspPostProcessFn = mspHitlRestartFn;
++        }
 +        break;
 +#endif
      case MSP_BOXNAMES:
@@ -1072,7 +1295,7 @@ index 3e05994..8935790 100644
  // MSP2_CLI_COMMAND response flags (byte following the u16 total-length header)
  #define MSP2_CLI_COMMAND_FLAG_TRUNCATED     (1 << 0) // output exceeded the pageable buffer
 diff --git a/src/main/msp/msp_serial.c b/src/main/msp/msp_serial.c
-index 3f68d82..e5a4fd0 100644
+index 3f68d82..d227457 100644
 --- a/src/main/msp/msp_serial.c
 +++ b/src/main/msp/msp_serial.c
 @@ -40,6 +40,7 @@
@@ -1114,7 +1337,7 @@ index 3f68d82..e5a4fd0 100644
              break;
          }
 +#ifdef USE_HITL
-+            if (mspPort->portState != PORT_IDLE || !serialRxBytesWaiting(mspPort->port)) {
++            if (!hitlMode() || mspPort->portState != PORT_IDLE || !serialRxBytesWaiting(mspPort->port)) {
 +                break;
 +            }
 +        }
@@ -1122,6 +1345,19 @@ index 3f68d82..e5a4fd0 100644
      }
  }
  
+diff --git a/src/main/pg/gps.c b/src/main/pg/gps.c
+index b589331..99c157e 100644
+--- a/src/main/pg/gps.c
++++ b/src/main/pg/gps.c
+@@ -33,7 +33,7 @@
+ PG_REGISTER_WITH_RESET_TEMPLATE(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 4);
+ 
+ PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
+-#if defined(USE_VIRTUAL_GPS)
++#if defined(USE_VIRTUAL_GPS) && !defined(USE_HITL_FLIGHT)
+     .provider = GPS_VIRTUAL,
+ #else
+     .provider = GPS_UBLOX,
 diff --git a/src/main/sensors/acceleration.c b/src/main/sensors/acceleration.c
 index 2208c56..1f337c4 100644
 --- a/src/main/sensors/acceleration.c
@@ -1152,10 +1388,30 @@ index 2208c56..1f337c4 100644
  
  #ifdef USE_CRSF_ACCGYRO_TELEMETRY
 diff --git a/src/main/sensors/barometer.c b/src/main/sensors/barometer.c
-index 5a739c0..0ab81f7 100644
+index 5a739c0..7f613bb 100644
 --- a/src/main/sensors/barometer.c
 +++ b/src/main/sensors/barometer.c
-@@ -225,6 +225,8 @@ static bool baroDetect(baroDev_t *baroDev, baroSensor_e baroHardwareToUse)
+@@ -52,6 +52,7 @@
+ #include "drivers/io.h"
+ #include "drivers/time.h"
+ 
++#include "fc/hitl.h"
+ #include "fc/runtime_config.h"
+ 
+ #include "sensors/sensors.h"
+@@ -200,7 +201,10 @@ static bool baroDetect(baroDev_t *baroDev, baroSensor_e baroHardwareToUse)
+     UNUSED(dev);
+ #endif
+ 
+-#ifndef USE_VIRTUAL_BARO
++#if !defined(USE_VIRTUAL_BARO) || defined(USE_HITL_FLIGHT)
++#ifdef USE_HITL_FLIGHT
++    if (!hitlMode()) // the simulator's is on no bus
++#endif
+     switch (barometerConfig()->baro_busType) {
+ #ifdef USE_I2C
+     case BUS_TYPE_I2C:
+@@ -225,6 +229,8 @@ static bool baroDetect(baroDev_t *baroDev, baroSensor_e baroHardwareToUse)
      default:
          return false;
      }
@@ -1164,6 +1420,30 @@ index 5a739c0..0ab81f7 100644
  #endif // USE_VIRTUAL_BARO
  
      switch (baroHardware) {
+@@ -357,7 +363,12 @@ static bool baroDetect(baroDev_t *baroDev, baroSensor_e baroHardwareToUse)
+ 
+     case BARO_VIRTUAL:
+ #ifdef USE_VIRTUAL_BARO
++#ifdef USE_HITL_FLIGHT
++        // Never found by a board that flies and has no barometer.
++        if (hitlMode() && virtualBaroDetect(baroDev)) {
++#else
+         if (virtualBaroDetect(baroDev)) {
++#endif
+             baroHardware = BARO_VIRTUAL;
+             break;
+         }
+@@ -386,7 +397,9 @@ void baroInit(void)
+ {
+     baro.lastDataTimeUs = 0;
+     baro.dataIntervalUs = 0;
+-#ifndef USE_VIRTUAL_BARO
++#ifdef USE_HITL_FLIGHT
++    baroReady = baroDetect(&baro.dev, hitlMode() ? BARO_VIRTUAL : barometerConfig()->baro_hardware);
++#elif !defined(USE_VIRTUAL_BARO)
+     baroReady = baroDetect(&baro.dev, barometerConfig()->baro_hardware);
+ #else
+     baroReady = baroDetect(&baro.dev, BARO_VIRTUAL);
 diff --git a/src/main/sensors/battery.c b/src/main/sensors/battery.c
 index 76ea196..18987f5 100644
 --- a/src/main/sensors/battery.c
@@ -1245,13 +1525,16 @@ index 251650d..d2f0bc3 100644
          // using gyro lowpass 2 filter for downsampling
          gyro.sampleSum[X] = gyro.lowpass2FilterApplyFn((filter_t *)&gyro.lowpass2Filter[X], gyro.gyroADC[X]);
 diff --git a/src/main/target/common_pre.h b/src/main/target/common_pre.h
-index b4e057f..b12e5ba 100644
+index b4e057f..616fdf7 100644
 --- a/src/main/target/common_pre.h
 +++ b/src/main/target/common_pre.h
-@@ -113,6 +113,19 @@
+@@ -113,6 +113,22 @@
  #define USE_DSHOT
  #endif
  
++#if defined(USE_HITL_FLIGHT) && !defined(USE_HITL)
++#error "USE_HITL_FLIGHT goes with USE_HITL"
++#endif
 +#ifdef USE_HITL
 +// Hardware in the loop (fc/hitl.c): the simulator's barometer and GPS, in
 +// place of any the board has.
@@ -1269,7 +1552,7 @@ index b4e057f..b12e5ba 100644
  #define USE_DSHOT_BITBANG
  #define USE_DSHOT_TELEMETRY
 diff --git a/src/platform/STM32/serial_usb_vcp.c b/src/platform/STM32/serial_usb_vcp.c
-index 5cb0faa..34f738d 100644
+index 5cb0faa..b4f511a 100644
 --- a/src/platform/STM32/serial_usb_vcp.c
 +++ b/src/platform/STM32/serial_usb_vcp.c
 @@ -207,11 +207,25 @@ static uint32_t usbTxBytesFree(const serialPort_t *instance)
@@ -1287,13 +1570,13 @@ index 5cb0faa..34f738d 100644
      usbVcpFlush(port);
 +#ifdef USE_HITL
 +    // A whole reply is in: off at once, not at the next frame.
-+#ifdef STM32F4
-+    usbd_cdc_SendNow(&USB_OTG_dev);
-+#else
 +    if (usbIsConnected() && usbIsConfigured()) {
++#ifdef STM32F4
++        usbd_cdc_SendNow(&USB_OTG_dev);
++#else
 +        CDC_SendNow();
-+    }
 +#endif
++    }
 +#endif
  }
  

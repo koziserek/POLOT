@@ -713,6 +713,15 @@ Tested against a pretend board on a pseudoterminal, passing and flying by
 turns three times over in the game's library; not yet with a real board, nor
 on a Mac or Windows.
 
+**Firmware that also flies** (`build-betaflight-hitl.sh --flyable`,
+`USE_HITL_FLIGHT`, 2026-12-22): builds for the BETAFPVG473 and the
+FLYWOOF405S_AIO; the sim restarts such a board into hardware in the loop
+before using it, tested against a pretend board. Not yet run on any board.
+To try, in this order, without propellers: it starts as ordinary Betaflight
+(sensors, `version`, receiver); motors turn from Configurator; the sim
+restarts it, flies it, and its motor pins stay still; it is ordinary again
+after a power cycle, its settings unchanged. Only then a hover.
+
 The radio or gamepad is read directly from Linux's input layer
 and needs read access to `/dev/input`. With a radio plugged in, scripted or
 keyboard sticks are ignored.

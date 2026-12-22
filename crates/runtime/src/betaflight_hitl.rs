@@ -39,6 +39,11 @@
 //! radio's receiver (`pass_sticks`): the sim then sends it nothing but
 //! frames that hold, so that it cannot arm, and flies with the channels in
 //! its answers. The same board and firmware does either, by turns.
+//!
+//! A build that can also fly a real craft (`USE_HITL_FLIGHT`) is powered up
+//! as ordinary Betaflight, its motors live. The sim never uses it like that,
+//! not even for its sticks: it first has the board restart into hardware in
+//! the loop (`restart`), where its motors are not set up at all.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -124,6 +129,9 @@ pub(crate) struct Setup {
     pub pid_hz: u16,
     pub poles: u8,
     pub reversed: bool,
+    /// It is a build that can fly a real craft, and is set up to now, its
+    /// motors live: to be restarted before anything else.
+    pub flying: bool,
 }
 
 pub(crate) fn parse_setup(p: &[u8]) -> Option<Setup> {
@@ -138,6 +146,8 @@ pub(crate) fn parse_setup(p: &[u8]) -> Option<Setup> {
         pid_hz: u16::from_le_bytes([p[6], p[7]]),
         poles: p[8],
         reversed: p[9] != 0,
+        // (Builds for the sim only say 0, or nothing.)
+        flying: p.get(10) == Some(&1),
     })
 }
 
@@ -243,14 +253,34 @@ impl BetaflightHitl {
     }
 
     fn open(path: &Path, rotors: usize) -> io::Result<Self> {
-        let port = {
+        let connect = || {
             let lock = board_lock(path);
             let _held = lock.lock().unwrap();
-            Port::open_exclusive(path).ok_or_else(|| {
+            let port = Port::open_exclusive(path).ok_or_else(|| {
                 io::Error::new(ErrorKind::PermissionDenied, format!("cannot open {} (in use?)", path.display()))
-            })?
+            })?;
+            identify(&port).map(|setup| (port, setup))
         };
-        let setup = identify(&port)?;
+        let (mut port, mut setup) = connect()?;
+        if setup.flying {
+            restart(&port);
+            drop(port);
+            // Its port goes, and comes back.
+            let until = Instant::now() + RESTART;
+            (port, setup) = loop {
+                std::thread::sleep(Duration::from_millis(300));
+                match connect() {
+                    Ok((port, setup)) if !setup.flying => break (port, setup),
+                    _ if Instant::now() < until => {}
+                    _ => {
+                        return Err(io::Error::new(
+                            ErrorKind::Other,
+                            "the flight controller did not restart into hardware in the loop: unplug it, plug it in again and try once more",
+                        ))
+                    }
+                }
+            };
+        }
         mark_known(path);
         let warning = check_setup(&setup, rotors).map_err(|why| io::Error::new(ErrorKind::Unsupported, why))?;
         Ok(Self {
@@ -659,6 +689,17 @@ fn identify(port: &Port) -> io::Result<Setup> {
     ))
 }
 
+/// How long a board may take to restart and be back on its port.
+const RESTART: Duration = Duration::from_secs(10);
+
+/// Have a board that flies restart into hardware in the loop, for that one
+/// run. It does so only if it is disarmed; no other build minds.
+pub(crate) fn restart(port: &Port) {
+    port.write(&msp2_frame(CMD_HITL, b"\0HITL"));
+    // Its answer first: closed at once, the port might drop the request.
+    port.gather(Duration::from_millis(100));
+}
+
 /// How often the GPS's report is sent, s.
 const GPS_EVERY_S: f32 = 0.05;
 
@@ -668,16 +709,17 @@ pub(crate) fn probe() -> Vec<u8> {
     msp2_frame(CMD_HITL, &[0])
 }
 
-/// Whether `data` holds a hardware-in-the-loop build's answer to [`probe`].
-pub(crate) fn answers_as_hitl(data: &[u8]) -> bool {
+/// A hardware-in-the-loop build's answer to [`probe`] in `data`: whether the
+/// board is flying (`Setup::flying`). `None` if there is no such answer.
+pub(crate) fn answers_as_hitl(data: &[u8]) -> Option<bool> {
     let mut at = 0;
     while let Some((reply, end)) = next_reply(&data[at..]) {
         at += end;
         if reply.v2 && reply.ok && reply.cmd == CMD_HITL {
-            return true;
+            return Some(parse_setup(reply.payload).is_some_and(|s| s.flying));
         }
     }
-    false
+    None
 }
 
 /// What a frame to the board carries, in the sim's terms.
@@ -1202,6 +1244,13 @@ mod tests {
         assert!(check_setup(&Setup { dshot: false, ..setup }, 4).is_err());
         assert!(check_setup(&Setup { reversed: true, ..setup }, 4).is_err());
         assert!(check_setup(&Setup { dshot_telemetry: false, ..setup }, 4).unwrap().is_some());
+        assert!(!setup.flying, "a build for the sim only that does not say");
+        for (said, flying) in [(0, false), (1, true), (2, false)] {
+            let p = [&p[..], &[said]].concat();
+            assert_eq!(parse_setup(&p).unwrap().flying, flying);
+            assert_eq!(answers_as_hitl(&reply_v2(CMD_HITL, &p)), Some(flying));
+        }
+        assert_eq!(answers_as_hitl(b"# "), None);
         // An older build answers with its version alone.
         assert_eq!(parse_setup(&[VERSION]), None);
     }

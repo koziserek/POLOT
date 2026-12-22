@@ -1554,6 +1554,27 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   at once (it waited for the next frame, and only every 16th frame at
   that), and the board look at its USB port 4000 times a second.
 
+#### A build that also flies (experimental)
+
+`scripts/build-betaflight-hitl.sh --flyable <BOARD>` builds firmware that
+does either: powered up, it is ordinary Betaflight with the board's own
+sensors and motors; when the sim wants it, for hardware in the loop or only
+for its sticks, it restarts into hardware in the loop, where its motors are
+not set up at all.
+
+- **It has not been flown, nor yet run on a board.** Until it has been
+  tried without propellers, do not fly with it.
+- The mode is settled as the board starts and never changes while it runs.
+  It restarts into hardware in the loop only when asked to over USB while
+  disarmed, and for that one run: any restart after it is into flight.
+- When the USB cable is pulled out in hardware in the loop the board disarms
+  and will not arm. With a battery on it stays so: take the battery off too,
+  and it flies again when next powered up.
+- While it is set up to fly it refuses the simulator's frames, and the sim
+  sends it none.
+- `version` in Betaflight's command line says which it is doing.
+- Take the propellers off before plugging a craft into the computer.
+
 ### Rotorflight (the helicopter)
 
 [Rotorflight](https://github.com/rotorflight/rotorflight-firmware), the

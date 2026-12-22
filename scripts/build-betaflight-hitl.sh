@@ -5,7 +5,12 @@
 # taking its motor outputs, which it never sends to its motor pins. Such a
 # build is for the sim only: it cannot fly a real craft.
 #
-#   scripts/build-betaflight-hitl.sh BOARD...   e.g. FLYWOOF405S_AIO
+#   scripts/build-betaflight-hitl.sh [--flyable] BOARD...   e.g. FLYWOOF405S_AIO
+#
+# With --flyable, a build that does either: ordinary Betaflight that flies a
+# real craft when powered up, restarting into hardware in the loop (its
+# motors then not set up at all) when the sim asks. EXPERIMENTAL: not flown.
+# Written as betaflight_hitl_flyable_<BOARD>.hex.
 #
 # BOARD is the board's name as Betaflight's `version` command gives it
 # (`board_name`); several are built one after another, and one that does
@@ -20,9 +25,17 @@
 # and its board configs (`make configs`). With Nix installed and no make
 # on PATH it re-runs itself inside `nix shell`.
 set -euo pipefail
+ARGS=("$@")
 
 TAG=2026.12.2
-[ $# -gt 0 ] || { echo "usage: $0 BOARD... (the board_name Betaflight's version command gives)"; exit 2; }
+KIND=hitl
+FLAGS=-DUSE_HITL
+if [ "${1:-}" = --flyable ]; then
+    KIND=hitl_flyable
+    FLAGS="-DUSE_HITL -DUSE_HITL_FLIGHT"
+    shift
+fi
+[ $# -gt 0 ] || { echo "usage: $0 [--flyable] BOARD... (the board_name Betaflight's version command gives)"; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
 SRC=$THIRD/betaflight-fc
@@ -31,7 +44,7 @@ JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
 if ! command -v make >/dev/null && command -v nix >/dev/null; then
     exec nix shell nixpkgs#gnumake nixpkgs#python3 nixpkgs#git nixpkgs#openssl nixpkgs#curl \
-        nixpkgs#gnutar nixpkgs#xz -c "$0" "$@"
+        nixpkgs#gnutar nixpkgs#xz -c "$0" ${ARGS[@]+"${ARGS[@]}"}
 fi
 
 if [ ! -d "$SRC/.git" ]; then
@@ -56,12 +69,12 @@ find obj -mindepth 2 -maxdepth 2 -type d -path 'obj/main/*' -exec rm -rf {} + 2>
 failed=""
 for BOARD in "$@"; do
     echo "== Building Betaflight $TAG for $BOARD with hardware in the loop"
-    if make -j"$JOBS" CONFIG="$BOARD" EXTRA_FLAGS=-DUSE_HITL >"$OUT/build-hitl-$BOARD.log" 2>&1; then
+    if make -j"$JOBS" CONFIG="$BOARD" EXTRA_FLAGS="$FLAGS" >"$OUT/build-$KIND-$BOARD.log" 2>&1; then
         hex=$(ls -t obj/betaflight_"$TAG"_*_"$BOARD".hex | head -n 1)
-        cp "$hex" "$OUT/betaflight_hitl_$BOARD.hex"
-        echo "Built $OUT/betaflight_hitl_$BOARD.hex"
+        cp "$hex" "$OUT/betaflight_${KIND}_$BOARD.hex"
+        echo "Built $OUT/betaflight_${KIND}_$BOARD.hex"
     else
-        tail -5 "$OUT/build-hitl-$BOARD.log"
+        tail -5 "$OUT/build-$KIND-$BOARD.log"
         failed="$failed $BOARD"
     fi
 done

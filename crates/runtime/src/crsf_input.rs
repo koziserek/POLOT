@@ -121,6 +121,9 @@ enum Way {
     Bridge,
     /// Through the hardware-in-the-loop build's answers.
     HardwareInTheLoop,
+    /// Likewise, once it has restarted: it is a build that can fly a real
+    /// craft, and is set up to, its motors live.
+    AfterRestart,
 }
 
 /// Put the board into passthrough to its receiver, unless it already is.
@@ -135,9 +138,9 @@ fn bridge(port: &Port, path: &std::path::Path) -> Option<Way> {
         // Still in passthrough from an earlier run.
         return Some(Way::Bridge);
     }
-    if crate::betaflight_hitl::answers_as_hitl(&answer) {
+    if let Some(flying) = crate::betaflight_hitl::answers_as_hitl(&answer) {
         crate::betaflight_hitl::mark_known(path);
-        return Some(Way::HardwareInTheLoop);
+        return Some(if flying { Way::AfterRestart } else { Way::HardwareInTheLoop });
     }
     // Nothing is typed at a board known to be one that was slow to answer,
     // nor at what may be no flight controller at all.
@@ -196,6 +199,14 @@ fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
     match bridge(&port, path) {
         Some(Way::Bridge) => {}
         Some(Way::HardwareInTheLoop) => return crate::betaflight_hitl::pass_sticks(&port, path, hub),
+        Some(Way::AfterRestart) => {
+            // Only for a pilot who may fly with it. Its port goes and comes
+            // back, and is then found again.
+            if hub.upgrade().is_some_and(|h| wanted(&h.map())) {
+                crate::betaflight_hitl::restart(&port);
+            }
+            return;
+        }
         None => return,
     }
     if std::env::var_os("POLOT_RECEIVER_BIND").is_some_and(|v| v != "0") {

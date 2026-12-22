@@ -9,7 +9,9 @@ how many replies and how late (from the frame sent to its reply), the
 board's flags and arming-disable reasons, and its motor outputs. With
 --nav, the barometer and GPS too: the craft 300 m north and 100 m east of
 the sim's home, climbing 20 m over the second half; Betaflight's GPS fix
-and its altitude are asked for halfway and at the end. Needs pyserial.
+and its altitude are asked for halfway and at the end. A board
+with the build that also flies is first restarted into hardware in the
+loop, its motors then dead until it is next powered up. Needs pyserial.
 """
 
 import argparse
@@ -102,6 +104,21 @@ def request(t_us, roll, rpm, climb=0.0, with_gps=False):
                 + (nav(climb, with_gps) if NAV else b""))
 
 
+def connect(name):
+    """The port, and what the board says of itself (version 0 changes nothing)."""
+    port = serial.Serial(name, 115200, timeout=0)
+    port.reset_input_buffer()
+    port.write(msp2(CMD, bytes([0])))
+    time.sleep(0.3)
+    got, _ = frames(port.read(4096))
+    return port, got
+
+
+def flying(got):
+    """Whether it is a build that can fly a real craft, and is set up to."""
+    return any(cmd == CMD and kind == b">" and len(p) >= 11 and p[10] == 1 for cmd, kind, p in got)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("port")
@@ -117,12 +134,21 @@ def main():
     FULL = a.full
     NAV = a.nav
 
-    port = serial.Serial(a.port, 115200, timeout=0)
-    port.reset_input_buffer()
-    # How the board is set up (version 0 changes nothing).
-    port.write(msp2(CMD, bytes([0])))
-    time.sleep(0.3)
-    got, _ = frames(port.read(4096))
+    port, got = connect(a.port)
+    if flying(got):
+        print("the board is set up to fly: restarting it into hardware in the loop")
+        port.write(msp2(CMD, b"\0HITL"))
+        time.sleep(0.2)
+        port.close()
+        until = time.time() + 10
+        while flying(got) and time.time() < until:
+            time.sleep(0.5)
+            try:
+                port, got = connect(a.port)
+            except (OSError, serial.SerialException):
+                continue
+        if flying(got):
+            sys.exit("it did not restart into hardware in the loop: unplug it, plug it in and try again")
     for cmd, kind, p in got:
         if cmd == CMD and kind == b">" and len(p) >= 10:
             dshot, motors, bidir, gyro_hz, pid_hz, poles, reversed_ = struct.unpack("<BBBHHBB", p[1:10])
