@@ -154,7 +154,65 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod imp {
+    /// `mach/thread_policy.h`: times in the units of `mach_absolute_time`.
+    #[repr(C)]
+    struct TimeConstraint {
+        period: u32,
+        computation: u32,
+        constraint: u32,
+        preemptible: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Timebase {
+        numer: u32,
+        denom: u32,
+    }
+
+    const THREAD_TIME_CONSTRAINT_POLICY: u32 = 2;
+
+    extern "C" {
+        fn pthread_mach_thread_np(thread: libc::pthread_t) -> u32;
+        fn mach_timebase_info(info: *mut Timebase) -> i32;
+        fn thread_policy_set(thread: u32, flavor: u32, policy: *mut i32, count: u32) -> i32;
+    }
+
+    pub fn make_process_responsive(_pid: u32) -> bool {
+        false
+    }
+
+    /// The thread told to the kernel as one that has work every millisecond
+    /// and must be done with it within that (as audio threads are): it runs
+    /// ahead of the ordinary ones, and its sleeps are not stretched to save
+    /// power. No privilege needed.
+    pub fn make_responsive() -> super::Scheduling {
+        let mut base = Timebase::default();
+        // SAFETY: plain calls with valid arguments; the policy is four
+        // 32-bit words, as its count says.
+        unsafe {
+            if mach_timebase_info(&mut base) != 0 || base.numer == 0 {
+                return super::Scheduling::Default;
+            }
+            let ticks = |ns: u64| (ns * base.denom as u64 / base.numer as u64) as u32;
+            let mut policy = TimeConstraint {
+                period: ticks(1_000_000),
+                computation: ticks(500_000),
+                constraint: ticks(900_000),
+                preemptible: 1,
+            };
+            let thread = pthread_mach_thread_np(libc::pthread_self());
+            if thread_policy_set(thread, THREAD_TIME_CONSTRAINT_POLICY, (&mut policy as *mut TimeConstraint).cast(), 4) == 0 {
+                return super::Scheduling::RealTime;
+            }
+        }
+        super::Scheduling::Default
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod imp {
     pub fn make_process_responsive(_pid: u32) -> bool {
         false

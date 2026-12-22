@@ -4,10 +4,12 @@
 # release, into godot/addons/terrain_3d/ where its .gdextension expects it.
 # Nothing of it is committed: run this once before opening a map that has a
 # Terrain3D node in it, and again when the pin below changes.
-#   scripts/build-terrain3d.sh [--windows]
+#   scripts/build-terrain3d.sh [--windows | --macos]
 # With --windows, its release library for 64-bit Windows instead, for the
 # Windows build (scripts/build-release.sh --windows), put beside the Linux
-# ones, built by MinGW's GCC.
+# ones, built by MinGW's GCC. With --macos, the release library for macOS
+# (Apple Silicon and Intel in one), which is not built but taken out of the
+# plugin's own release, checked against its hash.
 #
 # The library is built by zig as the C/C++ compiler, against glibc 2.31 and
 # with its C++ library linked in, as cargo-zigbuild builds ours for
@@ -24,9 +26,29 @@ REV=629bbd65526bbdc3d1aa371840c7028055c30b02
 GODOT_CPP=60b5a4196de8442b43b32ba68ebe1e79cfcb762f
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 THIRD=${POLOT_THIRD_PARTY:-$ROOT/third_party}
+RELEASE_SHA256=51b78bc758f5759cbc8eaaab14e5cf4e8661717e265fdd760f5abf945f15b243
 SRC=$THIRD/terrain3d
 ADDON=$ROOT/godot/addons/terrain_3d
 JOBS=${JOBS:-8}
+
+if [ "${1:-}" = --macos ]; then
+    [ -d "$ADDON/bin" ] || { echo "Build the Linux libraries first (scripts/build-terrain3d.sh)"; exit 1; }
+    ZIP=$THIRD/terrain3d-release/Terrain3D_$TAG.zip
+    mkdir -p "$(dirname "$ZIP")"
+    [ -s "$ZIP" ] || curl -fsSL -o "$ZIP" "https://github.com/TokisanGames/Terrain3D/releases/download/$TAG/Terrain3D_$TAG.zip"
+    echo "$RELEASE_SHA256  $ZIP" | sha256sum -c --quiet || { echo "$ZIP is not the release expected"; exit 1; }
+    UNPACKED=$(mktemp -d "$THIRD/terrain3d-release/unpacked.XXXXXX")
+    trap 'rm -rf "$UNPACKED"' EXIT
+    nix shell nixpkgs#unzip -c unzip -q "$ZIP" 'addons/terrain_3d/bin/libterrain.macos.release.framework/*' -d "$UNPACKED"
+    # Its label says macOS 26, the one it was built on, but it uses nothing
+    # newer than macOS 11 has: say so. (The app is signed after this.)
+    nix shell nixpkgs#python3 -c python3 -I "$ROOT/scripts/macos_min_version.py" \
+        "$UNPACKED/addons/terrain_3d/bin/libterrain.macos.release.framework/libterrain.macos.release" 11.0
+    rm -rf "$ADDON/bin/libterrain.macos.release.framework"
+    mv "$UNPACKED/addons/terrain_3d/bin/libterrain.macos.release.framework" "$ADDON/bin/"
+    ls -l "$ADDON/bin/libterrain.macos.release.framework"
+    exit 0
+fi
 
 if ! command -v scons >/dev/null || ! command -v zig >/dev/null; then
     command -v nix >/dev/null || { echo "Needs scons, zig and python3, or Nix to fetch them"; exit 1; }

@@ -1269,10 +1269,10 @@ index b4e057f..b12e5ba 100644
  #define USE_DSHOT_BITBANG
  #define USE_DSHOT_TELEMETRY
 diff --git a/src/platform/STM32/serial_usb_vcp.c b/src/platform/STM32/serial_usb_vcp.c
-index 5cb0faa..86ee5ec 100644
+index 5cb0faa..34f738d 100644
 --- a/src/platform/STM32/serial_usb_vcp.c
 +++ b/src/platform/STM32/serial_usb_vcp.c
-@@ -207,11 +207,19 @@ static uint32_t usbTxBytesFree(const serialPort_t *instance)
+@@ -207,11 +207,25 @@ static uint32_t usbTxBytesFree(const serialPort_t *instance)
      return CDC_Send_FreeBytes();
  }
  
@@ -1285,13 +1285,131 @@ index 5cb0faa..86ee5ec 100644
      vcpPort_t *port = container_of(instance, vcpPort_t, port);
      port->buffering = false;
      usbVcpFlush(port);
-+#if defined(USE_HITL) && defined(STM32F4)
++#ifdef USE_HITL
 +    // A whole reply is in: off at once, not at the next frame.
++#ifdef STM32F4
 +    usbd_cdc_SendNow(&USB_OTG_dev);
++#else
++    if (usbIsConnected() && usbIsConfigured()) {
++        CDC_SendNow();
++    }
++#endif
 +#endif
  }
  
  static const struct serialPortVTable usbVTable[] = {
+diff --git a/src/platform/STM32/vcp_hal/usbd_cdc_interface.c b/src/platform/STM32/vcp_hal/usbd_cdc_interface.c
+index b424278..2264b6e 100644
+--- a/src/platform/STM32/vcp_hal/usbd_cdc_interface.c
++++ b/src/platform/STM32/vcp_hal/usbd_cdc_interface.c
+@@ -95,6 +95,18 @@ volatile uint32_t UserTxBufPtrOut = 0; /* Increment this pointer or roll it back
+ uint32_t rxAvailable = 0;
+ uint8_t* rxBuffPtr = NULL;
+ 
++#ifdef USE_HITL
++// What has come in, packet after packet. Without it the host may send the
++// next packet only once the last has been read, and a simulator's frame, of
++// two or three packets, takes as many runs of the serial task.
++#define HITL_RX_SIZE 2048U  // a power of two
++#define HITL_RX_PACKET 512U // the longest packet there is (high speed)
++static volatile uint8_t hitlRx[HITL_RX_SIZE];
++static volatile uint32_t hitlRxIn = 0;
++static volatile uint32_t hitlRxOut = 0;
++static volatile bool hitlRxHeld = false; // no room: the host is held off
++#endif
++
+ /* TIM handler declaration */
+ TIM_HandleTypeDef  TimHandle;
+ 
+@@ -336,6 +348,19 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+   */
+ static int8_t CDC_Itf_Receive(uint8_t* Buf, uint32_t *Len)
+ {
++#ifdef USE_HITL
++    uint32_t in = hitlRxIn;
++    for (uint32_t i = 0; i < *Len; i++) {
++        hitlRx[in++ % HITL_RX_SIZE] = Buf[i];
++    }
++    hitlRxIn = in;
++    if (HITL_RX_SIZE - (in - hitlRxOut) >= HITL_RX_PACKET) {
++        USBD_CDC_ReceivePacket(&USBD_Device);
++    } else {
++        hitlRxHeld = true;
++    }
++    return (USBD_OK);
++#endif
+     rxAvailable = *Len;
+     rxBuffPtr = Buf;
+     if (!rxAvailable) {
+@@ -432,6 +457,18 @@ static void __attribute__((unused)) Error_Handler(void)
+ uint32_t CDC_Receive_DATA(uint8_t* recvBuf, uint32_t len)
+ {
+     uint32_t count = 0;
++#ifdef USE_HITL
++    uint32_t out = hitlRxOut;
++    while (count < len && out != hitlRxIn) {
++        recvBuf[count++] = hitlRx[out++ % HITL_RX_SIZE];
++    }
++    hitlRxOut = out;
++    if (hitlRxHeld && HITL_RX_SIZE - (hitlRxIn - out) >= HITL_RX_PACKET) {
++        hitlRxHeld = false;
++        USBD_CDC_ReceivePacket(&USBD_Device);
++    }
++    return count;
++#endif
+     if ( (rxBuffPtr != NULL))
+     {
+         while ((rxAvailable > 0) && count < len)
+@@ -449,9 +486,29 @@ uint32_t CDC_Receive_DATA(uint8_t* recvBuf, uint32_t len)
+ 
+ uint32_t CDC_Receive_BytesAvailable(void)
+ {
++#ifdef USE_HITL
++    return hitlRxIn - hitlRxOut;
++#endif
+     return rxAvailable;
+ }
+ 
++#ifdef USE_HITL
++/**
++  * @brief  CDC_SendNow
++  *         Start sending what is waiting now, rather than when the polling
++  *         timer next runs out. The timer's own interrupt does it, so that
++  *         the buffer is only ever sent from there.
++  */
++void CDC_SendNow(void)
++{
++#if defined(STM32C5)
++    LL_TIM_GenerateEvent_UPDATE(TIMusb);
++#else
++    TIMusb->EGR = TIM_EGR_UG;
++#endif
++}
++#endif
++
+ uint32_t CDC_Send_FreeBytes(void)
+ {
+     /*
+diff --git a/src/platform/STM32/vcp_hal/usbd_cdc_interface.h b/src/platform/STM32/vcp_hal/usbd_cdc_interface.h
+index 5a4308c..7b4f206 100644
+--- a/src/platform/STM32/vcp_hal/usbd_cdc_interface.h
++++ b/src/platform/STM32/vcp_hal/usbd_cdc_interface.h
+@@ -75,7 +75,15 @@
+ 
+ /* Periodically, the state of the buffer "UserTxBuffer" is checked.
+    The period depends on CDC_POLLING_INTERVAL */
++#ifdef USE_HITL
++// POLOT's hardware in the loop waits for each answer, one a millisecond:
++// they are sent off at once (CDC_SendNow), and this is for one that finds
++// the last still going out.
++#define CDC_POLLING_INTERVAL             1
++void CDC_SendNow(void);
++#else
+ #define CDC_POLLING_INTERVAL             5 /* in ms. The max is 65 and the min is 1 */
++#endif
+ 
+ /* Exported typef ------------------------------------------------------------*/
+ /* The following structures groups all needed parameters to be configured for the
 diff --git a/src/platform/STM32/vcpf4/usbd_conf.h b/src/platform/STM32/vcpf4/usbd_conf.h
 index e98b5d9..08068eb 100644
 --- a/src/platform/STM32/vcpf4/usbd_conf.h

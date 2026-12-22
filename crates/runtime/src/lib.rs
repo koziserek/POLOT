@@ -8,7 +8,7 @@
 pub mod ardupilot;
 mod ardupilot_gps;
 pub mod betaflight;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod betaflight_hitl;
 pub mod betaflight_inprocess;
 pub mod flight_log;
@@ -25,7 +25,7 @@ pub mod video;
 
 #[cfg(target_os = "linux")]
 mod crsf_input;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod serial;
 #[cfg(windows)]
 #[path = "serial_windows.rs"]
@@ -35,7 +35,7 @@ mod evdev_input;
 
 pub use ardupilot::{ArduPilotConfig, ArduPilotSitl};
 pub use betaflight::{BetaflightConfig, BetaflightSitl};
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use betaflight_hitl::BetaflightHitl;
 pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
 pub use input::{

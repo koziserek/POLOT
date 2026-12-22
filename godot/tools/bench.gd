@@ -9,6 +9,16 @@ extends SceneTree
 ##         [--render-scale=0.77] [--scaler=fsr2] [--toggle=sun_shadows,grass] \
 ##         [--hud=3] [--out=/some/file.json] [--label=text]
 ##
+## `--split=near` or `--split=apart` draws two views side by side, each half
+## the screen, as two players would have: the second camera 15 m behind the
+## first, or flying the path from its other end. CPU and GPU times and draw
+## calls are then the two views' together. (The map's trees, grass and
+## lanterns still follow the first camera only, and there is one flight
+## display.) `--split-fov=wide` gives each half the whole screen's
+## horizontal field of view instead of its vertical one. `--fisheye=0` or
+## `--fisheye=1` flies with the fisheye lens, occlusion culling off or on
+## in its view.
+##
 ## How the camera is moved: the drone itself is pinned. Every frame, after
 ## the drone has taken its pose from the sim and after main.gd has updated
 ## its displays, the drone node is put where the path says, so the picture
@@ -175,6 +185,11 @@ func _run() -> void:
 	var toggles: PackedStringArray = _args.get("toggle", "").split(",", false)
 	for name in toggles:
 		_switch_off(name)
+	_vps = [_vp]
+	if _args.has("fisheye"):
+		_lens()
+	if _args.has("split"):
+		_split()
 
 	if _args.has("inventory"):
 		_inventory()
@@ -195,6 +210,9 @@ func _run() -> void:
 		"render_scale": scale,
 		"scaler": _args.get("scaler", "fsr2") if scale < 0.999 else "none",
 		"toggles": toggles,
+		"split": _args.get("split", ""),
+		"split_fov": _args.get("split-fov", ""),
+		"fisheye": _args.get("fisheye", ""),
 		"msaa_3d": root.msaa_3d,
 		"godot": Engine.get_version_info()["string"],
 		"gpu": RenderingServer.get_video_adapter_name(),
@@ -209,7 +227,11 @@ func _run() -> void:
 	var pilot := Pilot.new()
 	pilot.drone = _drone
 	pilot.camera = _camera
-	pilot.vp = _vp
+	pilot.vps = _vps
+	pilot.views = _views
+	pilot.apart = _args.get("split", "") == "apart"
+	pilot.occluders = _map.find_child("Occluders", true, false)
+	pilot.cull = _args.get("fisheye", "1") != "0"
 	pilot.process_priority = 1000
 	pilot.clock = Clock.new()
 	pilot.clock.process_priority = -1000000
@@ -261,6 +283,56 @@ func _run() -> void:
 		file.close()
 		print("BENCH wrote ", out)
 	await _finish()
+
+
+## The views measured, and those of them drawn beside the window's own.
+var _vps: Array[RID] = []
+var _views: Array[SubViewport] = []
+
+
+## Two views side by side in place of the window's one, set up as it is.
+func _split() -> void:
+	var half := Vector2i(root.size.x / 2, root.size.y)
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	_main.add_child(layer)
+	for i in 2:
+		var view := SubViewport.new()
+		view.size = half
+		view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		for what in ["msaa_3d", "screen_space_aa", "use_taa", "scaling_3d_mode", "scaling_3d_scale", "fsr_sharpness", "texture_mipmap_bias",
+				"use_debanding", "use_hdr_2d", "mesh_lod_threshold", "positional_shadow_atlas_size", "positional_shadow_atlas_16_bits",
+				"positional_shadow_atlas_quad_0", "positional_shadow_atlas_quad_1", "positional_shadow_atlas_quad_2", "positional_shadow_atlas_quad_3"]:
+			view.set(what, root.get(what))
+		_main.add_child(view)
+		var eye := Camera3D.new()
+		for what in ["fov", "near", "far", "keep_aspect", "cull_mask", "attributes", "environment"]:
+			eye.set(what, _camera.get(what))
+		if _args.get("split-fov", "") == "wide":
+			var full := float(root.size.x) / root.size.y
+			eye.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(_camera.fov) / 2.0) * full / (float(half.x) / half.y)))
+		view.add_child(eye)
+		eye.make_current()
+		var screen := TextureRect.new()
+		screen.texture = view.get_texture()
+		screen.position = Vector2(half.x * i, 0)
+		layer.add_child(screen)
+		_views.append(view)
+		RenderingServer.viewport_set_measure_render_time(view.get_viewport_rid(), true)
+		_vps.append(view.get_viewport_rid())
+		print("BENCH view %d: %s, vertical field of view %.1f, same world %s" % [i, half, eye.fov, view.find_world_3d() == root.find_world_3d()])
+	root.disable_3d = true
+
+
+## The game's own fisheye lens, its view measured too.
+func _lens() -> void:
+	_main.set("fisheye", true)
+	_main.call("_apply_lens")
+	var view: SubViewport = _main.get("fisheye_view")
+	print("BENCH fisheye view: %s, occlusion culling as the game leaves it: %s" % [view.size, view.use_occlusion_culling])
+	_views.append(view)
+	RenderingServer.viewport_set_measure_render_time(view.get_viewport_rid(), true)
+	_vps.append(view.get_viewport_rid())
 
 
 func _finish() -> void:
@@ -479,7 +551,11 @@ class Pilot extends Node:
 	signal done
 	var drone: Node3D
 	var camera: Camera3D
-	var vp: RID
+	var vps: Array[RID] = []
+	var views: Array[SubViewport] = []
+	var apart := false
+	var cull := true
+	var occluders: Node
 	var path := {}
 	var measuring := false
 	var clock: Clock
@@ -551,19 +627,20 @@ class Pilot extends Node:
 
 	func _sample(frame_ms: float) -> Dictionary:
 		var R := RenderingServer
-		return {
+		var out := {
 			"frame": frame_ms,
 			"process": Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 			"setup": R.get_frame_setup_time_cpu(),
-			"render_cpu": R.viewport_get_measured_render_time_cpu(vp),
-			"gpu": R.viewport_get_measured_render_time_gpu(vp),
-			"draws": R.viewport_get_render_info(vp, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
-			"prims": R.viewport_get_render_info(vp, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
-			"objects": R.viewport_get_render_info(vp, R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, R.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME),
-			"sh_draws": R.viewport_get_render_info(vp, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
-			"sh_prims": R.viewport_get_render_info(vp, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
-			"sh_objects": R.viewport_get_render_info(vp, R.VIEWPORT_RENDER_INFO_TYPE_SHADOW, R.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME),
+			"render_cpu": 0.0, "gpu": 0.0, "draws": 0, "prims": 0, "objects": 0, "sh_draws": 0, "sh_prims": 0, "sh_objects": 0,
 		}
+		for vp in vps:
+			out["render_cpu"] += R.viewport_get_measured_render_time_cpu(vp)
+			out["gpu"] += R.viewport_get_measured_render_time_gpu(vp)
+			for kind in [["", R.VIEWPORT_RENDER_INFO_TYPE_VISIBLE], ["sh_", R.VIEWPORT_RENDER_INFO_TYPE_SHADOW]]:
+				out[kind[0] + "draws"] += R.viewport_get_render_info(vp, kind[1], R.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)
+				out[kind[0] + "prims"] += R.viewport_get_render_info(vp, kind[1], R.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)
+				out[kind[0] + "objects"] += R.viewport_get_render_info(vp, kind[1], R.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME)
+		return out
 
 	## CPU time used so far in clock ticks (1/100 s): x by this thread (the
 	## main thread), y by the whole process.
@@ -683,24 +760,34 @@ class Pilot extends Node:
 	var places: Array[Vector3] = []
 
 	func _place() -> void:
+		var d := _t * float(path.get("speed", 0.0))
+		var eye := _pose(d, 0.0)
+		_eye = eye.origin
+		# The camera hangs on the drone tilted up: the drone is pitched so
+		# that the camera looks where it should.
+		var body := eye.basis * camera.transform.basis.inverse()
+		drone.global_transform = Transform3D(body, eye.origin - body * camera.position)
+		if views.size() == 2:
+			views[0].get_camera_3d().global_transform = eye
+			views[1].get_camera_3d().global_transform = _pose(_length - d, PI) if apart else _pose(maxf(d - 15.0, 0.0), 0.0)
+		for view in views:
+			# As maps/occluder_switch.gd does for the window's own view.
+			var at := view.get_camera_3d().global_position
+			view.use_occlusion_culling = cull and occluders != null and (occluders.area as Rect2).has_point(Vector2(at.x, at.z)) and at.y < occluders.ceiling
+
+	## Where the camera is `d` metres along (a spin: `turn` further round).
+	func _pose(d: float, turn: float) -> Transform3D:
 		var eye: Vector3
 		var forward: Vector3
 		if path["mode"] == "spin":
 			eye = path["at"]
-			var yaw := deg_to_rad(float(path.get("from_yaw", 0.0))) + TAU * _t / float(path["seconds"])
+			var yaw := turn + deg_to_rad(float(path.get("from_yaw", 0.0))) + TAU * _t / float(path["seconds"])
 			forward = Vector3(cos(yaw), 0.0, -sin(yaw))
 		else:
-			var d := _t * float(path["speed"])
 			eye = _at(d)
 			var ahead := _at(d + 10.0) - eye
 			if ahead.length() < 0.5:
 				ahead = eye - _at(d - 10.0)
 			forward = Vector3(ahead.x, 0.0, ahead.z).normalized() if Vector2(ahead.x, ahead.z).length() > 0.01 else Vector3.FORWARD
-		_eye = eye
 		var down := deg_to_rad(float(path.get("look_down", 5.0)))
-		var look := Basis.looking_at(forward, Vector3.UP) * Basis(Vector3.RIGHT, -down)
-		# The camera hangs on the drone tilted up: the drone is pitched so
-		# that the camera looks where it should.
-		var body := look * camera.transform.basis.inverse()
-		drone.global_transform = Transform3D(body, eye - body * camera.position)
-
+		return Transform3D(Basis.looking_at(forward, Vector3.UP) * Basis(Vector3.RIGHT, -down), eye)

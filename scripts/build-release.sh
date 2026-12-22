@@ -1,7 +1,7 @@
 #!/bin/sh
 # Make a build of POLOT to hand out: a folder that runs on an x86-64 Linux
 # without Godot, Rust or this repository.
-#   scripts/build-release.sh [--windows]
+#   scripts/build-release.sh [--windows | --macos]
 # Writes dist/POLOT-linux/ and dist/POLOT-linux.tar.gz; with --windows,
 # dist/POLOT-windows/ and dist/POLOT-windows.zip, for 64-bit Windows 10 and
 # 11, built here: the library cross-compiled (a Rust toolchain of its own
@@ -10,6 +10,14 @@
 # Windows only the built-in flight controller flies (the firmwares are
 # Linux programs), and gamepads and radios are read through Godot rather
 # than straight from the system.
+#
+# With --macos, dist/POLOT-macos/POLOT.app and dist/POLOT-macos.zip, for
+# Macs with Apple Silicon, also built here: the library cross-compiled in
+# the flake's `macos` shell, Terrain3D's own Mac library, and Godot's Mac
+# template. The app is signed ad hoc, with no certificate: a Mac runs it,
+# but blocks a downloaded copy until its owner allows it. The built-in
+# flight controller, Betaflight on a board of the pilot's own, and no
+# Bistro, as on Windows.
 #
 # What goes in: the game with its own maps, the Bistro if it has been
 # fetched (scripts/fetch-bistro.sh; it more than doubles the size), the
@@ -28,13 +36,21 @@
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WINDOWS=0
+MACOS=0
 [ "${1:-}" = --windows ] && WINDOWS=1
+[ "${1:-}" = --macos ] && MACOS=1
 if [ $WINDOWS = 1 ]; then
 	OUT=$ROOT/dist/POLOT-windows
 	PRESET=Windows
 	EXE=POLOT.exe
 	LIB=polot_godot.dll
 	TERRAIN=libterrain.windows.release.x86_64.dll
+elif [ $MACOS = 1 ]; then
+	OUT=$ROOT/dist/POLOT-macos
+	PRESET=macOS
+	EXE=POLOT.zip
+	LIB=libpolot_godot.dylib
+	TERRAIN=libterrain.macos.release.framework
 else
 	OUT=$ROOT/dist/POLOT-linux
 	PRESET=Linux
@@ -59,6 +75,9 @@ if [ $WINDOWS = 1 ]; then
 	fi
 	nix shell nixpkgs#rustup nixpkgs#cargo-zigbuild nixpkgs#zig nixpkgs#gcc -c \
 		cargo +$RUST zigbuild -q --release -p polot-godot --target x86_64-pc-windows-gnu --target-dir target/windows
+elif [ $MACOS = 1 ]; then
+	nix develop "$ROOT#macos" -c \
+		cargo zigbuild -q --release --locked -p polot-godot --target aarch64-apple-darwin --target-dir target/macos
 else
 	nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#cargo-zigbuild nixpkgs#zig -c \
 		cargo zigbuild -q --release -p polot-godot --target x86_64-unknown-linux-gnu.2.31 --target-dir target/portable
@@ -90,28 +109,68 @@ if [ $WINDOWS = 1 ] && [ ! -e godot/addons/terrain_3d/bin/$TERRAIN ]; then
 	echo "Building the Terrain3D plugin for Windows..."
 	scripts/build-terrain3d.sh --windows
 fi
+if [ $MACOS = 1 ] && [ ! -e godot/addons/terrain_3d/bin/$TERRAIN ]; then
+	echo "Fetching the Terrain3D plugin for macOS..."
+	scripts/build-terrain3d.sh --macos
+fi
 
 echo "Exporting..."
 rm -rf "$OUT"
 mkdir -p "$OUT"
+if [ $MACOS = 1 ]; then
+	# Godot exports for Apple Silicon only with every texture imported a
+	# second time, as ASTC. Macs with Apple Silicon read the textures of the
+	# other desktops just as well: so the export is made as for an Intel Mac,
+	# from Godot's template with its program for both kinds of Mac under the
+	# name of the one for Intel.
+	nix develop "$ROOT#macos" -c sh -eu -c '
+		work=$(mktemp -d)
+		unzip -q "$1" -d "$work"
+		cd "$work/macos_template.app/Contents/MacOS"
+		mv godot_macos_release.universal godot_macos_release.x86_64
+		rm -f godot_macos_debug.universal
+		cd "$work"
+		rm -f "$2"
+		zip -qr1 "$2" macos_template.app
+		rm -rf "$work"
+	' sh "$TEMPLATES/macos.zip" "$ROOT/dist/macos-template.zip"
+fi
 # Headless runs reorder the project file: put it back afterwards.
 cp godot/project.godot "$ROOT/dist/project.godot.keep"
 godot --headless --path godot --export-release $PRESET "$OUT/$EXE" >"$ROOT/dist/export.log" 2>&1 || true
 cp "$ROOT/dist/project.godot.keep" godot/project.godot
 rm -f "$ROOT/dist/project.godot.keep"
+if [ $MACOS = 1 ]; then
+	[ -s "$OUT/$EXE" ] || { echo "The export failed: see dist/export.log"; tail -20 "$ROOT/dist/export.log"; exit 1; }
+	nix develop "$ROOT#macos" -c sh -eu -c '
+		cd "$1"
+		unzip -q POLOT.zip
+		rm POLOT.zip
+	' sh "$OUT"
+	APP=$OUT/POLOT.app/Contents
+	[ -s "$APP/Resources/POLOT.pck" ] || { echo "No POLOT.pck in the app: see dist/export.log"; exit 1; }
+	for lib in $LIB $TERRAIN; do
+		[ -e "$APP/Frameworks/$lib" ] || { echo "$lib was not exported: see dist/export.log"; exit 1; }
+	done
+else
 [ -s "$OUT/$EXE" ] && [ -s "$OUT/POLOT.pck" ] || { echo "The export failed: see dist/export.log"; tail -20 "$ROOT/dist/export.log"; exit 1; }
 for lib in $LIB $TERRAIN; do
 	[ -s "$OUT/$lib" ] || { echo "$lib was not exported: see dist/export.log"; exit 1; }
 done
+fi
 
 if [ -d Music ]; then
-	cp -r Music "$OUT/Music"
+	if [ $MACOS = 1 ]; then
+		cp -r Music "$OUT/POLOT.app/Contents/Resources/Music"
+	else
+		cp -r Music "$OUT/Music"
+	fi
 fi
 cp LICENSE "$OUT/LICENSE"
 # The missions for QGroundControl (see the README there).
 cp -r missions "$OUT/missions"
-# (Not in the Windows build, which leaves it out to stay under 2 GiB.)
-if [ $WINDOWS = 0 ] && [ -f godot/bistro/ATTRIBUTION ]; then
+# (Not in the Windows and Mac builds, which leave it out to stay under 2 GiB.)
+if [ $WINDOWS = 0 ] && [ $MACOS = 0 ] && [ -f godot/bistro/ATTRIBUTION ]; then
 	# The level is CC BY 4.0: its credits go wherever it goes.
 	if [ ! -f godot/bistro/Audio/silence.wav ] || [ "$(ls godot/bistro/Audio | grep -vc '^silence\.wav')" != 0 ]; then
 		echo "The Bistro was fetched with its sounds, one of which may not be sold: run scripts/fetch-bistro.sh --silence first"
@@ -132,6 +191,14 @@ with Vulkan. Windows may warn that it does not know the program (it is not
 signed): \"More info\", then \"Run anyway\". On Windows the built-in
 flight controller flies; Betaflight, ArduPilot, PX4 and Rotorflight need
 the Linux version."
+elif [ $MACOS = 1 ]; then
+	RUN="Open POLOT.app. It needs a Mac with Apple Silicon (M1 or later). It is not
+signed with an Apple certificate, so macOS blocks a downloaded copy at
+first: try to open it, then allow it in System Settings, Privacy &
+Security, \"Open Anyway\". The built-in flight controller flies, and
+Betaflight on a flight controller of your own, plugged in by USB with
+POLOT's firmware on it. ArduPilot, PX4, Rotorflight and Betaflight without
+a board need the Linux version."
 else
 	RUN="Run ./POLOT.x86_64. It needs a graphics card with Vulkan."
 fi
@@ -157,6 +224,13 @@ if [ $WINDOWS = 1 ]; then
 	rm -f "$ROOT/dist/POLOT-windows.zip"
 	(cd "$ROOT/dist" && nix shell nixpkgs#zip -c zip -qr POLOT-windows.zip POLOT-windows)
 	du -sh "$OUT" "$ROOT/dist/POLOT-windows.zip"
+elif [ $MACOS = 1 ]; then
+	# Signed last, when nothing in the app changes any more.
+	nix develop "$ROOT#macos" -c rcodesign sign "$OUT/POLOT.app" >"$ROOT/dist/codesign.log" 2>&1 \
+		|| { echo "Signing failed: see dist/codesign.log"; tail -20 "$ROOT/dist/codesign.log"; exit 1; }
+	rm -f "$ROOT/dist/POLOT-macos.zip"
+	(cd "$ROOT/dist" && nix shell nixpkgs#zip -c zip -qry POLOT-macos.zip POLOT-macos)
+	du -sh "$OUT" "$ROOT/dist/POLOT-macos.zip"
 else
 	tar -C "$ROOT/dist" -czf "$ROOT/dist/POLOT-linux.tar.gz" POLOT-linux
 	du -sh "$OUT" "$ROOT/dist/POLOT-linux.tar.gz"

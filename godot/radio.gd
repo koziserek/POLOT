@@ -233,7 +233,11 @@ func _find_stations() -> void:
 		places.append(ProjectSettings.globalize_path("res://").path_join("../Music").simplify_path())
 	else:
 		# A build handed out: beside its executable.
-		places.append(OS.get_executable_path().get_base_dir().path_join("Music"))
+		var here := OS.get_executable_path().get_base_dir()
+		places.append(here.path_join("Music"))
+		if OS.get_name() == "macOS":
+			# Inside the app (POLOT.app/Contents/MacOS is where the program is).
+			places.append(here.path_join("../Resources/Music").simplify_path())
 	places.append(OS.get_environment("HOME").path_join("Music"))
 	folder = places[0]
 	for place in places:

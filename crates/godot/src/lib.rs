@@ -890,11 +890,11 @@ impl Drone {
     /// hardware-in-the-loop build, is found out on starting it).
     #[func]
     fn flight_controller_port_present() -> bool {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             !polot_runtime::betaflight_hitl::board_ports().is_empty()
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             false
         }
@@ -911,15 +911,15 @@ impl Drone {
             return why;
         }
         self.runtime = None;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let fc = polot_runtime::BetaflightHitl::launch(None, Some(self.hub.clone()), self.params.rotors());
             self.start_or_fall_back(fc)
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             self.start(None);
-            GString::from("Betaflight on a flight controller (hardware in the loop) works on Linux and Windows only")
+            GString::from("Betaflight on a flight controller (hardware in the loop) works on Linux, macOS and Windows only")
         }
     }
 

@@ -86,8 +86,8 @@ static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static KNOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The serial ports a flight controller may be on (on Linux, those of
-/// Betaflight boards; on Windows, those of STM32 virtual COM ports first,
-/// then any).
+/// Betaflight boards; on a Mac, every USB serial device; on Windows, those
+/// of STM32 virtual COM ports first, then any).
 pub fn board_ports() -> Vec<String> {
     betaflight_boards().iter().map(|p| p.display().to_string()).collect()
 }
@@ -211,7 +211,7 @@ impl BetaflightHitl {
     pub fn launch(port: Option<PathBuf>, hub: Option<Arc<InputHub>>, rotors: usize) -> io::Result<Self> {
         let named = port.or_else(|| std::env::var_os("POLOT_HITL_PORT").map(PathBuf::from));
         // Named, or the first that answers as a hardware-in-the-loop build
-        // (on Windows the list may hold serial ports of other things).
+        // (on Windows and a Mac the list may hold ports of other things).
         let candidates = named.map_or_else(betaflight_boards, |p| vec![p]);
         let mut last = io::Error::new(ErrorKind::NotFound, "no Betaflight flight controller is plugged in");
         for path in candidates {

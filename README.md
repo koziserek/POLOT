@@ -1406,7 +1406,7 @@ missions, see [PX4 for autonomy](#px4-for-autonomy-offboard-programs)) or
 | Built-in | Simple acro rate PID in `crates/core`. No setup. | none |
 | Betaflight (in-process) | Real Betaflight, built as a library and stepped in lockstep with the physics, its gyro at 8 kHz, flying DShot with the sim's motor speeds as telemetry (RPM filter, dynamic idle) and the sim's battery on its meters. Deterministic. | none |
 | Betaflight SITL | Real, unmodified Betaflight as a separate process over UDP (gyro at 1 kHz, no DShot, so no RPM filter). | 1 ms |
-| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux and Windows. | 1 ms |
+| Betaflight on your flight controller | Real Betaflight on your own board over USB (hardware in the loop), the radio straight to the board's receiver. Linux and Windows; macOS built for, not tried. | 1 ms |
 | ArduPilot SITL | Real, unmodified ArduCopter as a separate process, flown in acro. | 1 ms, loop at 400 Hz |
 | PX4 SITL | Real, unmodified PX4 as a separate process, flown in acro. | 1 ms, loop at 250 Hz |
 | PX4 SITL, autonomy setup | The same PX4 with its stock modes and failsafes, for offboard programs and missions. Multirotors and the helicopter. | 1 ms, loop at 250 Hz |
@@ -1546,8 +1546,9 @@ fc-backups/<the backup>` puts back the board exactly as it was.
 - STM32F405 boards are what it has been tried on (one, the Flywoo
   F405S AIO; the others are built for, not tried). F411 boards should work
   too if built (`scripts/build-betaflight-hitl.sh`) and if it fits their
-  smaller flash; F7 and H7 boards work, but their USB is not yet made to
-  answer at once, so the motors lag more. Gyro alignment and the like do
+  smaller flash. G4, F7 and H7 boards are built for too (their USB is made
+  to answer at once as well, and to take in a frame's packets as they
+  come), but none has been tried. Gyro alignment and the like do
   not matter: the board's own sensors are not used. For the answer to come
   back within the millisecond the patch makes the F4's USB send an answer
   at once (it waited for the next frame, and only every 16th frame at
@@ -2000,6 +2001,24 @@ without real-time priority. It has been run under Wine (Vulkan on the
 RTX 5090, Citadel v2 by day and by night at 150 to 165 fps at 1920x1080,
 Terrain3D drawn), not yet on Windows itself, and the program is not
 signed, so Windows warns before running it the first time.
+
+    scripts/build-release.sh --macos
+
+writes `dist/POLOT-macos/POLOT.app` and `dist/POLOT-macos.zip`, for Macs
+with Apple Silicon and macOS 11 or later, also built here on Linux. The
+flake's `macos` shell brings Rust with macOS' standard library, zig as the
+linker, a macOS SDK (from a mirror of Apple's, whose licence is Apple's;
+`POLOT_MACOS_SDK` names another copy) and `rcodesign`. Terrain3D's Mac
+library is the plugin's own (`scripts/build-terrain3d.sh --macos`). Godot
+exports for Apple Silicon only with every texture imported again as ASTC;
+these Macs read the desktop formats as well, so the export is made as for
+an Intel Mac, with Godot's program for both kinds of Mac in it. The app is
+signed ad hoc, without Apple's certificate: macOS blocks a downloaded copy
+until it is allowed in System Settings, Privacy & Security. The built-in
+flight controller flies, and Betaflight on a board of your own; the Bistro
+is left out. It has been
+run on an M3 MacBook Air with a radio as a USB joystick; not tried yet:
+hardware in the loop from a Mac.
 
 `-- --shot=FILE [--shot-after=SECONDS]` on any build saves what the screen
 shows after that long (10 s by default) and quits: a build handed out
@@ -2692,6 +2711,10 @@ this run only, through a temporary `godot/override.cfg`, e.g.
 - `--render-scale=0.67` and `--scaler=fsr2|fsr|bilinear` (FSR 2 by default);
 - `--aa=` the smoothing, as in the game (`godot/picture.gd`): FSR 2 from 77 %
   unless told, `--aa=2x` for MSAA 2x + SMAA as before;
+- `--split=near|apart` two views side by side, as two players would have
+  (the second 15 m behind, or flying the path from its other end), their
+  times and draw calls together; `--fisheye=0|1` the fisheye lens, without
+  or with occlusion culling in its view;
 - `--toggle=a,b` switch things off to see what they cost: `sun_shadows`,
   `lights`, `light_shadows`, `kits` (everything from the bought packs),
   `houses`, `clutter`, `trees`, `grass`, `water`, `ssao`, `ssil`, `ssr`,

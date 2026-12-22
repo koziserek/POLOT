@@ -377,7 +377,8 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 - Connecting an actual configurator or ground station. For ArduPilot and PX4
   only that telemetry arrives on UDP 14550 was confirmed.
 - Landing the plane, flying it in wind, or anything beyond rate mode.
-- Any platform other than this Linux machine.
+- Any platform other than this Linux machine, but for a first run of the
+  Mac app on an M3 MacBook Air (2026-12-22).
 - Flying through the citadel's galleries and tower passages, flying with
   any of the drawn displays, or getting off its back with turtle mode in
   the game. `citadel_simple` on a weak graphics card.
@@ -729,8 +730,24 @@ and not signed. Sticks come through Godot's joystick input there (same
 mappings; checked in unit tests, not with a device on Windows); only the
 built-in flight controller; no real-time priority for the sim loop (under
 Wine its worst wake-up was 1.6 to 2.8 ms, 1.3 to 1.6 % of steps late).
-**Other platforms** (macOS, ARM Linux, Android): shelved; the code
-compiles for them, nothing was run.
+**macOS.** `scripts/build-release.sh --macos` builds an app for Apple
+Silicon here (`dist/POLOT-macos.zip`, 1.5 GB); run by the user on
+an M3 MacBook Air with the Boxer as a USB joystick, 2026-12-22; hardware in
+the loop from a Mac not tried.
+**Other platforms** (ARM Linux, Android): shelved; the code compiles for
+them, nothing was run.
+
+**Two players on a split screen** (not built; the design is Fable's, of
+2026-12-22): the speed of two views measured first, with `bench.gd
+--split`, at 3840x2160, FSR 2 from 77 %, two runs each (night's single
+view three). Average fps, one view / two near each other / two apart:
+Citadel v2 streets 153 / 105 / 102, walls 164 / 102 / 114, fields 349 /
+275 / 284; by night streets 147 / 94 / 104, walls 179 / 127 / 123, fields
+360 / 296 / 303; valley 383 / - / 344. The slowest 1 % of frames on the
+streets: 93 one view, 56 near, 70 apart. A little flattering when apart:
+the second view's grass, near trees and lanterns are not drawn for it yet,
+and there was one flight display. The fisheye lens' view has no occlusion
+culling; with it, streets 108 -> 114 fps, walls even.
 
 ## Things to remember when working on it
 

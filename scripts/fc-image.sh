@@ -1,7 +1,7 @@
 #!/bin/sh
 # Back up a flight controller's whole flash, and put it back: the firmware
 # and its settings together, byte for byte, as they were. For STM32 boards
-# (Betaflight's F4, F7 and H7) through their ROM bootloader (USB DFU).
+# (Betaflight's F4, F7, G4 and H7) through their ROM bootloader (USB DFU).
 #   scripts/fc-image.sh backup [DIR]   (default fc-backups/<board>-<date>/)
 #   scripts/fc-image.sh restore DIR
 #   scripts/fc-image.sh flash FIRMWARE.hex|.bin   (whole flash erased first)
@@ -29,21 +29,40 @@
 # "full chip erase"): paste the backup's diff_all.txt back in, by
 # fc_cli.py or by hand.
 #
-# Tools (dfu-util, pyserial, objcopy) come from Nix.
+# Tools (dfu-util, pyserial) come from Nix; without it, from the system. On
+# a Mac:
+#   brew install dfu-util
+#   python3 -m venv ~/.polot-fc && ~/.polot-fc/bin/pip install pyserial
+#   PATH=~/.polot-fc/bin:$PATH scripts/fc-image.sh backup
+# The board is there /dev/cu.usbmodem*; with several, name it.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 
-if [ -z "${FC_IMAGE_IN_NIX:-}" ]; then
+if [ -z "${FC_IMAGE_IN_NIX:-}" ] && command -v nix >/dev/null; then
 	FC_IMAGE_IN_NIX=1 exec nix shell --impure \
-		--expr 'with import <nixpkgs> {}; [ dfu-util binutils (python3.withPackages (p: [ p.pyserial ])) ]' \
+		--expr 'with import <nixpkgs> {}; [ dfu-util (python3.withPackages (p: [ p.pyserial ])) ]' \
 		-c sh "$0" "$@"
 fi
 
 die() {
 	echo "fc-image: $*" >&2
 	exit 1
+}
+
+for tool in dfu-util python3; do
+	command -v $tool >/dev/null || die "$tool is missing (see the top of $0)"
+done
+python3 -c 'import serial' 2>/dev/null || die "Python's pyserial is missing (see the top of $0)"
+
+size() {
+	wc -c <"$1" | tr -d ' '
+}
+
+# In the current folder: write, or check, sha256.txt.
+sha256() {
+	if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
 }
 
 usage() {
@@ -59,6 +78,13 @@ port() {
 	for p in /dev/serial/by-id/*Betaflight*; do
 		[ -e "$p" ] && { echo "$p"; return; }
 	done
+	# A Mac's name does not say what is on it: only if there is but one.
+	set -- /dev/cu.usbmodem*
+	if [ $# -gt 1 ]; then
+		echo "fc-image: several USB serial devices ($*): name the board's with POLOT_FC_PORT" >&2
+	elif [ -e "$1" ]; then
+		echo "$1"
+	fi
 }
 
 # The bootloader's line for alternate 0 (the internal flash), if one is
@@ -77,7 +103,7 @@ to_dfu() {
 		return
 	fi
 	p=$(port)
-	[ -n "$p" ] || die "no Betaflight board under /dev/serial/by-id and none in its bootloader"
+	[ -n "$p" ] || die "no Betaflight board found (under /dev/serial/by-id, or /dev/cu.usbmodem* on a Mac) and none in its bootloader"
 	echo "Rebooting $p into its bootloader"
 	python3 -I "$here/fc_cli.py" "$p" - bl
 	i=0
@@ -93,13 +119,48 @@ layout() {
 	dfu_flash | sed -n 's/.*name="@Internal Flash *\([^"]*\)".*/\1/p'
 }
 
-# Bytes in a layout: the sum of count*size over its sector groups.
+# Bytes in a layout: the sum of count*size over its sector groups. A flash
+# of two banks may be given in two parts, each with its address: they must
+# follow on from one another.
 layout_bytes() {
-	echo "$1" | cut -d/ -f3 | tr ',' '\n' | awk -F'*' '
-		{ n = $1 + 0; s = $2; k = s + 0
-		  if (s ~ /K/) k *= 1024; else if (s ~ /M/) k *= 1048576
-		  t += n * k }
-		END { print t }'
+	python3 -I -c '
+import re, sys
+parts = sys.argv[1].strip("/ ").split("/")
+total = 0
+for address, groups in zip(parts[::2], parts[1::2]):
+    if int(address, 16) != 0x08000000 + total:
+        sys.exit("fc-image: the flash is in parts that do not join: " + sys.argv[1])
+    for group in groups.split(","):
+        count, size, unit = re.match(r" *(\d+)\*(\d+)([ KM])", group).groups()
+        total += int(count) * int(size) * {"K": 1024, "M": 1048576, " ": 1}[unit]
+print(total)' "$1"
+}
+
+# An Intel hex file as the bytes to write from 0x08000000 on, gaps 0xff.
+hex_to_bin() {
+	python3 -I -c '
+import sys
+base, out = 0, {}
+for line in open(sys.argv[1]):
+    rec = bytes.fromhex(line.strip()[1:])
+    if sum(rec) & 0xff or len(rec) != rec[0] + 5:
+        sys.exit("fc-image: a damaged line in " + sys.argv[1])
+    address, kind, data = rec[1] << 8 | rec[2], rec[3], rec[4:-1]
+    if kind == 0:
+        out[base + address] = data
+    elif kind == 2:
+        base = int.from_bytes(data, "big") << 4
+    elif kind == 4:
+        base = int.from_bytes(data, "big") << 16
+    elif kind == 1:
+        break
+start = min(out)
+if start != 0x08000000:
+    sys.exit("fc-image: %s starts at 0x%08x, not 0x08000000" % (sys.argv[1], start))
+image = bytearray(b"\xff" * (max(a + len(d) for a, d in out.items()) - start))
+for a, d in out.items():
+    image[a - start:a - start + len(d)] = d
+open(sys.argv[2], "wb").write(image)' "$1" "$2"
 }
 
 # Back to the firmware: DfuSe's "leave", after a read of a few bytes (one
@@ -135,9 +196,9 @@ backup() {
 	echo "Reading $n bytes of flash ($l), twice"
 	dfu-util -d 0483:df11 -a 0 -s "0x08000000:$n" -U "$dir/image.bin" >"$tmp/log" 2>&1 || { cat "$tmp/log"; die "reading the flash failed"; }
 	dfu-util -d 0483:df11 -a 0 -s "0x08000000:$n" -U "$tmp/again.bin" >"$tmp/log" 2>&1 || { cat "$tmp/log"; die "reading the flash failed"; }
-	[ "$(stat -c %s "$dir/image.bin")" = "$n" ] || die "read $(stat -c %s "$dir/image.bin") bytes, not $n"
+	[ "$(size "$dir/image.bin")" = "$n" ] || die "read $(size "$dir/image.bin") bytes, not $n"
 	cmp -s "$dir/image.bin" "$tmp/again.bin" || die "two readings of the flash differ"
-	(cd "$dir" && sha256sum image.bin >sha256.txt)
+	(cd "$dir" && sha256 image.bin >sha256.txt)
 	leave
 	echo "Backed up to $dir"
 }
@@ -145,7 +206,7 @@ backup() {
 restore() {
 	dir=${1:-}
 	[ -n "$dir" ] && [ -f "$dir/image.bin" ] || usage
-	(cd "$dir" && sha256sum -c --quiet sha256.txt) || die "$dir/image.bin does not match its sha256.txt"
+	(cd "$dir" && sha256 -c sha256.txt >/dev/null) || die "$dir/image.bin does not match its sha256.txt"
 	to_dfu
 	l=$(layout)
 	[ "$l" = "$(cat "$dir/layout.txt")" ] ||
@@ -163,19 +224,16 @@ flash() {
 	fw=${1:-}
 	[ -n "$fw" ] && [ -f "$fw" ] || usage
 	case "$fw" in
-	*.hex) objcopy -I ihex -O binary --gap-fill 0xff "$fw" "$tmp/fw.bin" ;;
+	*.hex) hex_to_bin "$fw" "$tmp/fw.bin" ;;
 	*.bin) cp "$fw" "$tmp/fw.bin" ;;
 	*) die "$fw: a .hex or .bin, please" ;;
 	esac
-	case "$fw" in
-	*.hex) head -n 1 "$fw" | grep -q '^:020000040800' || die "$fw does not start at 0x08000000" ;;
-	esac
 	to_dfu
 	n=$(layout_bytes "$(layout)")
-	[ "$(stat -c %s "$tmp/fw.bin")" -le "$n" ] || die "$fw is bigger than the flash"
-	echo "Erasing the flash and writing $(stat -c %s "$tmp/fw.bin") bytes from $fw"
+	[ "$(size "$tmp/fw.bin")" -le "$n" ] || die "$fw is bigger than the flash"
+	echo "Erasing the flash and writing $(size "$tmp/fw.bin") bytes from $fw"
 	dfu-util -d 0483:df11 -a 0 -s 0x08000000:mass-erase:force -D "$tmp/fw.bin" >"$tmp/log" 2>&1 || { cat "$tmp/log"; die "flashing failed (the board stays in its bootloader: flash again, or restore)"; }
-	dfu-util -d 0483:df11 -a 0 -s "0x08000000:$(stat -c %s "$tmp/fw.bin")" -U "$tmp/check.bin" >"$tmp/log" 2>&1 || { cat "$tmp/log"; die "reading the flash back failed"; }
+	dfu-util -d 0483:df11 -a 0 -s "0x08000000:$(size "$tmp/fw.bin")" -U "$tmp/check.bin" >"$tmp/log" 2>&1 || { cat "$tmp/log"; die "reading the flash back failed"; }
 	cmp -s "$tmp/fw.bin" "$tmp/check.bin" || die "the flash does not read back as the firmware (the board stays in its bootloader: flash again, or restore)"
 	leave
 	echo "Flashed $fw"

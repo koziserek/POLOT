@@ -172,8 +172,78 @@
       };
 
       # For working on it: cargo, Godot and what the release build needs.
-      devShells.${system}.default = pkgs.mkShell {
-        packages = with pkgs; [ cargo rustc gcc godot cargo-zigbuild zig ];
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          packages = with pkgs; [ cargo rustc gcc godot cargo-zigbuild zig ];
+        };
+
+        # For the macOS build (scripts/build-release.sh --macos), made on
+        # Linux for Apple Silicon. Fetched for it, each pinned by its hash:
+        #  - Rust as rust-lang.org publishes it, since its standard library
+        #    for macOS only fits the very compiler it was built with, and
+        #    nixpkgs has neither for macOS on Linux.
+        #  - The macOS SDK, for the system's frameworks; zig is the linker.
+        #    POLOT_MACOS_SDK names another copy to use instead, such as a
+        #    Mac's own (`xcrun --show-sdk-path` prints its place).
+        #  - rcodesign, which signs the app as codesign does on a Mac.
+        macos =
+          let
+            rustVersion = "1.99.1";
+            part = name: sha256: pkgs.fetchurl {
+              url = "https://static.rust-lang.org/dist/${name}.tar.xz";
+              inherit sha256;
+            };
+            rust = pkgs.stdenv.mkDerivation {
+              pname = "rust-for-macos";
+              version = rustVersion;
+              srcs = [
+                (part "rustc-${rustVersion}-x86_64-unknown-linux-gnu" "2ff05ff9c08a90861e7f6e4065b40a8b87463b4576186fd613871c3e37f2091f")
+                (part "cargo-${rustVersion}-x86_64-unknown-linux-gnu" "53f3521949404d595efb06a55c12c5658d4ed1c75566f33d3d514eaebe70bd8a")
+                (part "rust-std-${rustVersion}-x86_64-unknown-linux-gnu" "109b074225bf5b9ea3820890876bfdf4ed161adbfaf94b2b4b5984c85ee5d958")
+                (part "rust-std-${rustVersion}-aarch64-apple-darwin" "fe79d6ab5a0321de26463999d8c112b8ad3eafbcbcf822d66a2300b45dde1031")
+              ];
+              sourceRoot = ".";
+              nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+              buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
+              dontConfigure = true;
+              dontBuild = true;
+              dontStrip = true;
+              installPhase = ''
+                for dir in */; do
+                  patchShebangs "$dir/install.sh"
+                  "$dir/install.sh" --prefix=$out --disable-ldconfig --without=rust-docs
+                done
+              '';
+            };
+            # The one in this nixpkgs passes zig arguments it does not know when
+            # it links for macOS.
+            cargo-zigbuild = pkgs.cargo-zigbuild.overrideAttrs (old: rec {
+              version = "0.24.1";
+              src = pkgs.fetchFromGitHub {
+                owner = "rust-cross";
+                repo = "cargo-zigbuild";
+                tag = "v${version}";
+                hash = "sha256-8kwrI0pPCfFoA9tEsle5X/BBtrHFcfw8cMvStHTYaz4=";
+              };
+              cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+                inherit src;
+                hash = "sha256-pq09R4V0o99HvcnddaAkY4/0PUtMXL+BRg/nWvO+/GU=";
+              };
+              preCheck = (old.preCheck or "") + "export HOME=$TMPDIR\n";
+            });
+            sdk = pkgs.fetchzip {
+              url = "https://github.com/joseluisq/macosx-sdks/releases/download/14.5/MacOSX14.5.sdk.tar.xz";
+              hash = "sha256-YABLNOdte3WE8mnUm32zSlQ3lyDFQNnxXTW9gj51MX0=";
+            };
+          in
+          pkgs.mkShell {
+            packages = [ rust cargo-zigbuild ] ++ (with pkgs; [ gcc zig rcodesign godot unzip zip ]);
+            shellHook = ''
+              export SDKROOT="''${POLOT_MACOS_SDK:-${sdk}}"
+            '';
+            # The oldest macOS it starts on (Godot's own templates want 11).
+            MACOSX_DEPLOYMENT_TARGET = "11.0";
+          };
       };
     };
 }

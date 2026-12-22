@@ -16,3 +16,5 @@ windows.release.x86_64 = "res://../target/release/polot_godot.dll"
 windows.release.x86_64.portable = "res://../target/windows/x86_64-pc-windows-gnu/release/polot_godot.dll"
 macos.debug = "res://../target/debug/libpolot_godot.dylib"
 macos.release = "res://../target/release/libpolot_godot.dylib"
+; The Mac build to hand out, cross-built here (scripts/build-release.sh --macos).
+macos.release.portable = "res://../target/macos/aarch64-apple-darwin/release/libpolot_godot.dylib"

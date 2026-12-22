@@ -1,6 +1,6 @@
 //! A flight controller's USB serial port, opened raw: for the radio
 //! receiver bridged through it (`crsf_input`) and for hardware in the loop
-//! (`betaflight_hitl`). Linux only for now.
+//! (`betaflight_hitl`, on a Mac too). `serial_windows.rs` is the Windows one.
 
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -25,6 +25,7 @@ pub(crate) fn board_lock(path: &Path) -> Arc<Mutex<()>> {
 
 /// The flight controllers running Betaflight that are plugged in, in a
 /// steady order.
+#[cfg(target_os = "linux")]
 pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir("/dev/serial/by-id")
         .map(|dir| {
@@ -35,6 +36,23 @@ pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
                         .and_then(|n| n.to_str())
                         .is_some_and(|n| n.to_lowercase().contains("betaflight"))
                 })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// The USB serial devices plugged in, in a steady order: a flight controller
+/// is one of them, but macOS does not say which by name (whoever opens one
+/// asks it). The `cu` devices, which open without waiting for a carrier.
+#[cfg(target_os = "macos")]
+pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir("/dev")
+        .map(|dir| {
+            dir.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("cu.usbmodem")))
                 .collect()
         })
         .unwrap_or_default();
@@ -71,7 +89,7 @@ impl Port {
             if fd < 0 {
                 return None;
             }
-            if exclusive && libc::ioctl(fd, libc::TIOCEXCL) != 0 {
+            if exclusive && libc::ioctl(fd, libc::TIOCEXCL as _) != 0 {
                 libc::close(fd);
                 return None;
             }
@@ -131,6 +149,28 @@ impl Port {
     /// Whether something comes to be read within `limit` (to the
     /// microsecond: `ppoll`, where a port's own read timeout is rounded to
     /// tenths of a second).
+    #[cfg(target_os = "macos")]
+    pub(crate) fn wait_readable(&self, limit: Duration) -> bool {
+        // No `ppoll` there: `select` takes microseconds, for descriptors
+        // that fit its set.
+        if self.fd as usize >= libc::FD_SETSIZE {
+            return false;
+        }
+        let mut timeout = libc::timeval { tv_sec: limit.as_secs() as _, tv_usec: limit.subsec_micros() as _ };
+        // SAFETY: a set initialised here, with a descriptor that fits it,
+        // and a valid timeout.
+        unsafe {
+            let mut set: libc::fd_set = std::mem::zeroed();
+            libc::FD_ZERO(&mut set);
+            libc::FD_SET(self.fd, &mut set);
+            libc::select(self.fd + 1, &mut set, std::ptr::null_mut(), std::ptr::null_mut(), &mut timeout) > 0
+        }
+    }
+
+    /// Whether something comes to be read within `limit` (to the
+    /// microsecond: `ppoll`, where a port's own read timeout is rounded to
+    /// tenths of a second).
+    #[cfg(target_os = "linux")]
     pub(crate) fn wait_readable(&self, limit: Duration) -> bool {
         let mut fd = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
         let timeout = libc::timespec { tv_sec: limit.as_secs() as _, tv_nsec: limit.subsec_nanos() as _ };
