@@ -43,7 +43,8 @@ enum Layout {
     /// Two self-centring sticks, mode 2: left = throttle/yaw, right = pitch/roll.
     Gamepad,
     /// RC transmitter over USB: axes are channels in AETR order. Channel 5
-    /// arms, and so does the radio's first button (where OpenTX and EdgeTX
+    /// arms, or the one the radio layout chosen has
+    /// (`InputMap::usual_arm_channel`), and so does the radio's first button (where OpenTX and EdgeTX
     /// put a switch that is not on one of the axis channels).
     Radio,
 }
@@ -323,11 +324,13 @@ fn publish(
         ),
         Layout::Radio => {
             hub.set_sticks((channel(2) + 1.0) * 0.5, channel(0), channel(1), channel(3));
-            // Only meaningful if the radio has a fifth channel. Acts when
-            // the channel changes, not continuously, so that a radio with
-            // nothing on channel 5 can still be armed from the keyboard.
-            if axes.len() > 4 {
-                let on = channel(4) > 0.0;
+            // The channel the radio layout arms on, if the radio has it as
+            // an axis (EdgeTX has eight; its channel 9 is the first button,
+            // see `read`). Acts when the channel changes, not continuously,
+            // so that a radio with nothing on it can still be armed from
+            // the keyboard.
+            if axes.len() > map.usual_arm_channel {
+                let on = channel(map.usual_arm_channel) > 0.0;
                 if *arm_channel != Some(on) {
                     *arm_channel = Some(on);
                     hub.set_arm_switch(on);

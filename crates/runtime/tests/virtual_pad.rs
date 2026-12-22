@@ -2,13 +2,13 @@
 //! /dev/uinput, so it is opt-in: `cargo test -p polot-runtime -- --ignored`
 #![cfg(target_os = "linux")]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
 use polot_core::Sim;
-use polot_runtime::{spawn_device_reader, InputHub, Runtime};
+use polot_runtime::{spawn_device_reader, InputHub, InputMap, Runtime};
 use evdev::uinput::VirtualDevice;
 use evdev::{
     AbsInfo, AbsoluteAxisCode as Abs, AttributeSet, EventType, InputEvent, KeyCode, UinputAbsSetup,
@@ -22,9 +22,25 @@ fn key(code: KeyCode, value: i32) -> InputEvent {
     InputEvent::new(EventType::KEY.0, code.0, value)
 }
 
+/// A radio as EdgeTX shows itself: channels 1 to 8 as axes, 9 as a button.
+fn virtual_radio(name: &str) -> VirtualDevice {
+    let mut keys = AttributeSet::<KeyCode>::new();
+    keys.insert(KeyCode::BTN_TRIGGER);
+    let mut builder = VirtualDevice::builder().unwrap().name(name).with_keys(&keys).unwrap();
+    for code in 0..8 {
+        let setup = UinputAbsSetup::new(Abs(code), AbsInfo::new(1024, 0, 2047, 0, 0, 0));
+        builder = builder.with_absolute_axis(&setup).unwrap();
+    }
+    builder.build().unwrap()
+}
+
+/// The two tests' pads must not be found by one another's readers.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 #[test]
 #[ignore = "needs /dev/uinput"]
 fn gamepad_arms_and_flies() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut keys = AttributeSet::<KeyCode>::new();
     keys.insert(KeyCode::BTN_SOUTH);
     keys.insert(KeyCode::BTN_EAST);
@@ -83,4 +99,44 @@ fn gamepad_arms_and_flies() {
     sleep(Duration::from_millis(50));
     let s = rt.snapshot();
     assert!(!s.armed && s.state.position.y < 0.1);
+}
+
+/// With the Boxer's layout channel 9 arms (its switch SE, the radio's first
+/// button) and channel 5 (SA) does not; with the usual one channel 5 does.
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn a_radio_arms_on_its_layouts_channel() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut radio = virtual_radio("EdgeTX polot test radio");
+    let channel_5 = Abs(4);
+    for (usual_arm_channel, arms_on_5) in [(8, false), (4, true)] {
+        radio.emit(&[abs(channel_5, 0), key(KeyCode::BTN_TRIGGER, 0)]).unwrap();
+        let hub = Arc::new(InputHub::default());
+        hub.set_map(InputMap { usual_arm_channel, ..InputMap::default() });
+        spawn_device_reader(&hub);
+        let until = Instant::now() + Duration::from_secs(5);
+        while hub.device().is_none() {
+            assert!(Instant::now() < until, "the radio was never picked up");
+            sleep(Duration::from_millis(20));
+        }
+        assert_eq!(hub.device().as_deref(), Some("EdgeTX polot test radio"));
+        let armed = || {
+            sleep(Duration::from_millis(50));
+            hub.latest().0.arm_switch
+        };
+        assert!(!armed());
+        radio.emit(&[abs(channel_5, 2047)]).unwrap();
+        assert_eq!(armed(), arms_on_5, "channel 5 high, arming on channel {}", usual_arm_channel + 1);
+        radio.emit(&[abs(channel_5, 0)]).unwrap();
+        assert!(!armed());
+        radio.emit(&[key(KeyCode::BTN_TRIGGER, 1)]).unwrap();
+        assert!(armed(), "channel 9 arms");
+        if !arms_on_5 {
+            radio.emit(&[abs(channel_5, 2047)]).unwrap();
+            radio.emit(&[abs(channel_5, 0)]).unwrap();
+            assert!(armed(), "channel 5 leaves it armed");
+        }
+        radio.emit(&[key(KeyCode::BTN_TRIGGER, 0)]).unwrap();
+        assert!(!armed());
+    }
 }

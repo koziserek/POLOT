@@ -8,7 +8,7 @@ extends Node3D
 ##
 ## A gamepad or radio is read directly by the Drone node on its own thread
 ## (mode 2: left stick = throttle + yaw, right stick = pitch + roll,
-## A = arm, B = reset; on a radio, channel 5 arms).
+## A = arm, B = reset; on a radio, the channel its layout arms on).
 ## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
 ## arrow keys pitch + roll.
 ## Always: Space = arm / disarm, R = reset, T = catapult the plane into the air

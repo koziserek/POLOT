@@ -2097,7 +2097,8 @@ Elsewhere (Windows) the game passes on Godot's own joystick input every
 frame (`Settings.feed_joypads`, `Drone.feed_joystick`,
 `crates/runtime/src/host_input.rs`), mapped the same way: a joystick Godot
 does not know as a gamepad, or one named like a radio, is taken as a radio
-with its channels as AETR and arming on channel 5; a gamepad flies mode 2
+with its channels as AETR and arming on the channel its layout has (Radio switches on the
+start screen: 9, the Boxer's SE, or 5 with the usual one); a gamepad flies mode 2
 with A to arm and B to reset; and a mapping of the pilot's own works as on
 Linux. The radio's receiver over a flight controller's USB port is Linux
 only. The sticks reach the sim once a frame rather than as each report
@@ -2434,7 +2435,7 @@ not to fly by.
 | Throttle | left stick Y, bottom = 0 | channel 3 | W / S |
 | Yaw | left stick X | channel 4 | A / D |
 | Pitch / roll | right stick | channels 2 / 1 | arrow keys |
-| Arm | A toggles | channel 5 high, or the radio's first button | Space toggles |
+| Arm | A toggles | channel 9 high (Boxer layout) or 5 (usual), or the radio's first button | Space toggles |
 | Reset | B | R key | R |
 | Catapult (plane) | T key | T key | T |
 | Music on / off, next station | M, N keys | M, N keys | M, N |
