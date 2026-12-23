@@ -9,6 +9,10 @@ render_mode cull_disabled, skip_vertex_transform;
 uniform sampler2D cover : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float wind = 1.0;
 uniform vec2 wind_to = vec2(-0.74, -0.67);
+// The quality level (quality.gd): every tuft's reach times this, and this
+// share of the tufts drawn at all.
+uniform float reach_scale = 1.0;
+uniform float density = 1.0;
 
 #include "clouds.gdshaderinc"
 varying float height;
@@ -16,11 +20,12 @@ varying float sunlit;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
-	float reach = INSTANCE_CUSTOM.z;
+	float reach = INSTANCE_CUSTOM.z * reach_scale;
 	sunlit = cloud_light(origin);
 	// Tufts sink into the ground with distance, the smallest first, so
 	// the cover thins out rather than ending at a line.
 	float grown = 1.0 - smoothstep(0.7 * reach, reach, distance(origin, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
+	grown *= step(fract(INSTANCE_CUSTOM.y * 7.31), density);
 	height = 1.0 - UV.y;
 	float tile = INSTANCE_CUSTOM.x;
 	UV = (vec2(mod(tile, 4.0), floor(tile / 4.0)) + 0.01 + UV * 0.98) / vec2(4.0, 2.0);

@@ -55,7 +55,7 @@ const Settings := preload("res://settings.gd")
 const Daylight := preload("res://maps/daylight.gd")
 const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
-const Picture := preload("res://picture.gd")
+const Quality := preload("res://quality.gd")
 const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
 const CAMERA_TILT_STEP_DEG := 5.0
@@ -308,7 +308,10 @@ func _ready() -> void:
 				if other.begins_with("--shot-after="):
 					after = float(other.trim_prefix("--shot-after="))
 			_shoot_and_quit.call_deferred(arg.trim_prefix("--shot="), after)
-	Picture.apply(get_viewport(), Picture.chosen(args))
+	# The quality level (quality.gd, `--quality=high`, `medium`, `low`,
+	# `air`): what the maps read of it as they are built, before the map;
+	# the rest, and the smoothing, once the map is there.
+	Quality.choose(Quality.chosen(args))
 	var map: Node
 	if first:
 		map = first.map_node
@@ -330,6 +333,7 @@ func _ready() -> void:
 		Daylight.apply(map, time)
 		cloud_shade = Daylight.cloud_shadows(map, time)
 		RenderingServer.global_shader_parameter_set("cloud_shade", cloud_shade)
+	Quality.apply(self, Quality.level, args)
 	# The clouds' texture is set here, not in project.godot: a texture named
 	# there is loaded by the render thread as it starts, which with
 	# `--render-thread separate` waits for the main thread while the main
@@ -829,6 +833,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_gps()
 			KEY_F8:
 				_toggle_director()
+			KEY_F9:
+				_set_quality(Quality.next(Quality.level))
+				Radio.say("picture quality: " + Quality.level)
 			KEY_J:
 				_tilt_camera(-CAMERA_TILT_STEP_DEG)
 			KEY_K:
@@ -979,6 +986,7 @@ const HELP := [
 		["B", "the look of a small camera"],
 		["G", "gimbal view: the camera keeps level; the arrows aim it"],
 		["E", "richer light (costs frame rate)"],
+		["F9", "next picture quality: high, medium, low, MacBook Air"],
 		["Mouse", "chase view: drag to look round, wheel for distance"],
 	]],
 	["Sound", [
@@ -1117,6 +1125,21 @@ func _set_fisheye(on: bool) -> void:
 	_apply_lens()
 
 
+## The fisheye's view smoothed and detailed as the flight's own.
+func _match_fisheye() -> void:
+	if fisheye_view == null:
+		return
+	for what: String in ["msaa_3d", "screen_space_aa", "use_taa", "scaling_3d_mode", "scaling_3d_scale", "mesh_lod_threshold",
+			"anisotropic_filtering_level"]:
+		fisheye_view.set(what, get_viewport().get(what))
+
+
+## Quality level `key` (quality.gd) from now on.
+func _set_quality(key: String) -> void:
+	Quality.apply(self, key, OS.get_cmdline_user_args())
+	_match_fisheye()
+
+
 ## The fisheye lens belongs to the on-board camera: outside views are flat.
 func _lens_on() -> bool:
 	return fisheye and view == VIEW_ON_BOARD
@@ -1128,11 +1151,7 @@ func _apply_lens() -> void:
 	if on and fisheye_view == null:
 		var root := get_viewport()
 		fisheye_view = SubViewport.new()
-		fisheye_view.msaa_3d = root.msaa_3d
-		fisheye_view.screen_space_aa = root.screen_space_aa
-		fisheye_view.use_taa = root.use_taa
-		fisheye_view.scaling_3d_mode = root.scaling_3d_mode
-		fisheye_view.scaling_3d_scale = root.scaling_3d_scale
+		_match_fisheye()
 		fisheye_view.use_debanding = root.use_debanding
 		fisheye_view.positional_shadow_atlas_size = root.positional_shadow_atlas_size
 		add_child(fisheye_view)
@@ -1598,7 +1617,7 @@ func _update_hud() -> void:
 		var loop := drone.get_loop_stats()
 		_info_numbers = [loop.x, drone.get_loop_scheduling(), loop.y, drone.get_late_step_fraction() * 100.0, Engine.get_frames_per_second()]
 	var wind_text := "calm" if air.length() < 0.05 else "wind %d km/h from %03d" % [roundi(air.length() * 3.6), posmod(roundi(rad_to_deg(atan2(-air.x, air.z))), 360)]
-	hud_info.text = "camera %s %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (E), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc then Q quit, F1 or ? all keys  |  radio: %s (M)" % [
+	hud_info.text = "camera %s %d deg (J / K), field of view %d deg (H / L), %s (F), camera look %s (B), rich light %s (E), view: %s (V)\n%s  |  FC: %s (F2)  |  %s\nsim %4.0f Hz (%s), worst wake-up %3.0f us, %.1f%% late  |  %d fps, quality %s (F9)\nreadouts: U flight, I race, O this  |  P pause, R reset, Esc then Q quit, F1 or ? all keys  |  radio: %s (M)" % [
 		"on its gimbal (G, arrows)," if gimbal else "tilt",
 		roundi(gimbal_tilt if gimbal else camera.rotation_degrees.x),
 		roundi(camera.fov),
@@ -1614,6 +1633,7 @@ func _update_hud() -> void:
 		_info_numbers[2],
 		_info_numbers[3],
 		_info_numbers[4],
+		Quality.level,
 		Radio.status(),
 	]
 

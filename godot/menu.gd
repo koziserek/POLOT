@@ -12,6 +12,7 @@ const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
 const School := preload("res://maps/school.gd")
 const Picture := preload("res://picture.gd")
+const Quality := preload("res://quality.gd")
 ## Maps built with a course of their own, and what it is.
 const CLASSIC := {
 	"valley": "The valley's own course: 14 gates round the lake, with a dive tower.",
@@ -124,8 +125,15 @@ var _wanted_track := ""
 
 
 func _ready() -> void:
+	# `--bench`: the frame-rate benchmark in place of the game (bench_app.gd).
+	if "--bench" in OS.get_cmdline_user_args():
+		get_tree().root.add_child.call_deferred(preload("res://bench_app.gd").new())
+		queue_free()
+		return
 	if "--borderless" in OS.get_cmdline_user_args():
 		Settings.borderless(get_window())
+	elif Quality.full_screen():
+		Quality.fill(get_window(), true)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--map="):
 			Settings.from_menu = false
@@ -331,7 +339,21 @@ func _ready() -> void:
 	# How edges are smoothed and at what resolution the world is drawn
 	# (picture.gd); the on-board camera's picture to a ground station
 	# (video_feed.gd) and how far the link reaches.
-	var out := _pair(right, "Picture: smoothing", "Video to QGroundControl")
+	var out := _pair(right, "Picture: quality, smoothing", "Video to QGroundControl")
+	# How much the picture costs (quality.gd).
+	var quality := _choice(out[0])
+	var levels: Array = Quality.CHOICES.keys()
+	for key: String in levels:
+		quality.add_item(Quality.CHOICES[key])
+	quality.select(maxi(0, levels.find(Quality.saved())))
+	quality.item_selected.connect(func(i: int) -> void: Quality.keep(levels[i]))
+	var screen := _choice(out[0])
+	screen.add_item("In a window")
+	screen.add_item("Full screen")
+	screen.select(1 if Quality.full_screen() else 0)
+	screen.item_selected.connect(func(i: int) -> void:
+		Quality.keep_full_screen(i == 1)
+		Quality.fill(get_window(), i == 1))
 	var smoothing := _choice(out[0])
 	var choices: Array = Picture.CHOICES.keys()
 	for key: String in choices:

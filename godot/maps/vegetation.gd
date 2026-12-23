@@ -25,6 +25,7 @@ extends Node3D
 ## through the `collision_faces` metadata that main.gd reads.
 
 const Eyes := preload("res://maps/eyes.gd")
+const Quality := preload("res://quality.gd")
 const LEAVES: Texture2D = preload("res://maps/vegetation/leaves.png")
 const COVER: Texture2D = preload("res://maps/vegetation/cover.png")
 const LEAF_SHADER: Shader = preload("res://maps/shaders/veg_leaf.gdshader")
@@ -176,6 +177,7 @@ var _materials: Array[ShaderMaterial] = []
 var _bush_mat: ShaderMaterial
 var _hedge_mat: ShaderMaterial
 var _cover_mat: ShaderMaterial
+var _cover_reach := 1.0
 var _bush_mesh: ArrayMesh
 var _tuft_mesh: ArrayMesh
 ## Average colour of each tile of leaves.png, and of cover.png, linear.
@@ -991,7 +993,14 @@ func _process(_delta: float) -> void:
 	if eyes.is_empty():
 		return
 	_collect()
-	_stream(0, eyes, FINE_CELL, FINE_REACH)
+	# The quality level (quality.gd) draws the ground cover less far and
+	# thinner: the shader shrinks each tuft away sooner and leaves some out.
+	var reach: float = Quality.now["cover_reach"]
+	if reach != _cover_reach:
+		_cover_reach = reach
+		_cover_mat.set_shader_parameter("reach_scale", reach)
+		_cover_mat.set_shader_parameter("density", float(Quality.now["cover_density"]))
+	_stream(0, eyes, FINE_CELL, FINE_REACH * reach)
 	_stream(1, eyes, COARSE_CELL, COARSE_REACH)
 
 

@@ -20,6 +20,7 @@ extends Node
 
 const Settings := preload("res://settings.gd")
 const Eyes := preload("res://maps/eyes.gd")
+const Quality := preload("res://quality.gd")
 const FLIGHT := preload("res://main.tscn")
 ## Of the line between the halves, px on a screen 1080 high.
 const SEAM := 4.0
@@ -228,6 +229,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				flight._unhandled_input(event)
 		KEY_E:
 			flights[0]._unhandled_input(event)
+		KEY_F9:
+			# One quality for both views.
+			var level := Quality.next(Quality.level)
+			for flight in flights:
+				flight._set_quality(level)
+			Radio.say("picture quality: " + level)
 		KEY_SPACE:
 			var pilot := keyboard_pilot()
 			flights[pilot if pilot >= 0 else _keys_on]._unhandled_input(event)

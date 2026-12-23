@@ -19,6 +19,7 @@ extends Node3D
 ## and glass (on render layer `OWN_LAYER`, see citadel_v2_night.gd) cast no
 ## shadow from their own light.
 
+const Quality := preload("res://quality.gd")
 const POOL := 64
 const SHADOWED := 16
 ## How long a shadow takes to fade in or out (s).
@@ -49,7 +50,9 @@ var _lights: Array[OmniLight3D] = []
 ## its shadow should be shown.
 var _held: Array[Vector3] = []
 var _shadow_wanted: Array[bool] = []
-var _shadowed := SHADOWED
+## How many cast shadows, if POLOT_LANTERN_SHADOWS says; else (-1) as the
+## quality level has it (quality.gd; `SHADOWED` on High).
+var _shadowed := -1
 var _frame := 0
 var _last_eye := Vector3(INF, INF, INF)
 var _last_frame := -1000
@@ -185,24 +188,27 @@ func _process(delta: float) -> void:
 	# Where there are more lanterns near than lights, the furthest given one
 	# sets the reach, and every light is faded out by it, so that none is
 	# seen to come on as the nearest change.
+	# (As many of the pool as the quality level allows, quality.gd.)
+	var most := mini(POOL, int(Quality.now["lanterns"]))
 	var cut := limit
-	if dists.size() > POOL:
+	if dists.size() > most:
 		var sorted := dists.duplicate()
 		sorted.sort()
-		cut = sorted[POOL - 1]
-	# And the nearest `_shadowed` cast shadows.
+		cut = sorted[most - 1]
+	# And the nearest `shadowed` cast shadows.
+	var shadowed := _shadowed if _shadowed >= 0 else int(Quality.now["lantern_shadows"])
 	var shadow_cut := -1.0
-	if _shadowed > 0:
+	if shadowed > 0:
 		var near := dists.duplicate()
 		near.sort()
-		shadow_cut = near[mini(_shadowed, near.size()) - 1] if near.size() > 0 else -1.0
+		shadow_cut = near[mini(shadowed, near.size()) - 1] if near.size() > 0 else -1.0
 	var reach := minf(REACH, sqrt(cut))
 	var begin := maxf(reach - FADE - 2.0, 4.0)
 	var length := maxf(reach - 2.0 - begin, 2.0)
 	# Which lanterns get a light: those a light is on already keep it.
 	var wanted := {}
 	for k in dists.size():
-		if dists[k] <= cut and wanted.size() < POOL:
+		if dists[k] <= cut and wanted.size() < most:
 			wanted[places[k]] = k
 	var free: Array[int] = []
 	for i in POOL:

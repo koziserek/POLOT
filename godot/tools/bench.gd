@@ -166,6 +166,8 @@ func _run() -> void:
 	_main = load(MAIN).instantiate()
 	_main.set("scripted", true)
 	root.add_child(_main)
+	# (A quality level may have capped the frame rate, quality.gd.)
+	Engine.max_fps = 0
 	_drone = _main.get("drone")
 	_camera = _main.get("camera")
 	_map = _find_map()
