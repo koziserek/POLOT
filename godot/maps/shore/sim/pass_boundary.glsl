@@ -82,6 +82,11 @@ void main() {
 		if (pc.mode < 0.5) {
 			return;
 		}
+		// Only the strips along the edges are changed below: the open sea
+		// between them (seven cells in eight) is left without being read.
+		if (id.x >= 2 + RELAX_W && !(pc.mode > 1.5 && min(N - 3 - id.x, min(id.y - 2, N - 3 - id.y)) < 60)) {
+			return;
+		}
 		vec4 q = imageLoad(img_state, id);
 		float B = imageLoad(img_bottom, id).r;
 		bool touched = false;

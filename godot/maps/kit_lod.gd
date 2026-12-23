@@ -27,6 +27,9 @@ extends RefCounted
 ##   a wall), and baked ones only when bigger than `PROP_FAR_SHADOW_SIZE`.
 ## - Trees (`Kit_trees`): as they were, but faded out at their reach.
 ##
+## The whole houses' heaviest pieces also get plainer forms of their own
+## (kit_spare.gd).
+##
 ## POLOT_NO_KIT_LOD=1 leaves everything as it was saved, to compare.
 
 ## Houses: whole within this (m, to the middle of a square of pieces), then
@@ -79,6 +82,7 @@ const PIXEL_PER_M := 2.0 * 1.94 / 3840.0
 
 
 const DitherFade := preload("res://maps/dither_fade.gd")
+const KitSpare := preload("res://maps/kit_spare.gd")
 const NightWindows := preload("res://maps/night_windows.gd")
 
 ## By night (citadel_v2_night.gd sets it before v2 loads its kits): window
@@ -232,7 +236,14 @@ static func _houses(group: Node) -> void:
 		DitherFade.setup(baked, DitherFade.in_at(HOUSE_NEAR, HOUSE_FADE))
 	# Faded out from the middle of their square, as the baked squares fade
 	# in; after baking, which reads their materials as the kits made them.
+	# Plainer forms in the whole pieces' own meshes, for further off.
+	var spare := {}
 	for mmi in near:
+		var whole := mmi.multimesh.mesh as ArrayMesh
+		if whole != null and not OS.has_environment("POLOT_NO_KIT_SPARE"):
+			if not spare.has(whole):
+				spare[whole] = KitSpare.of(whole)
+			mmi.multimesh.mesh = spare[whole]
 		DitherFade.setup(mmi, DitherFade.out_at(HOUSE_NEAR, HOUSE_FADE))
 
 
