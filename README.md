@@ -386,10 +386,22 @@ To skip it, name the map on the command line:
 it blows from), `--battery=sagging` (or `infinite`, `emptying`),
 `--battery-mah=650` (a pack of your own) and `--fc=betaflight` as wanted.
 
-How edges are smoothed, and at what resolution the world is drawn, is
-chosen on the start screen ("Picture: smoothing", kept in
+How much the picture costs is one choice on the start screen ("Picture:
+quality", `godot/quality.gd`), `--quality=` on the command line, or F9 in
+flight: `high` (everything), `medium`, `low`, and `air`, made for an M3
+MacBook Air: 1080 lines brought up to the screen by Apple's MetalFX, two
+simpler shadow ranges at half the reach, no ambient occlusion, thinner ground
+cover, fewer lanterns lit, and at most 60 frames a second, all its screen
+shows, to stay cool. Automatic takes `air` on Apple's plain M chips, `medium`
+or `low` on the bigger ones and on graphics built into a processor, else
+`high`. `--quality-set=ssao=true,max_fps=0` changes single values. The game
+fills the screen if told so there (on a Mac unless told not to), or with
+`--full-screen`; `--windowed` holds it in a window.
+
+How edges are smoothed, and at what resolution the world is drawn, goes with
+that level unless chosen by itself ("Picture: smoothing", kept in
 `user://picture.cfg`, see `godot/picture.gd`) or with `--aa=` on the
-command line, which holds from the start screen too. By default (`--aa=fsr2-0.77`)
+command line, which holds from the start screen too. On High (`--aa=fsr2-0.77`)
 the world is drawn at 77 % of the window's resolution and FSR 2 brings it
 up to full size, smoothing edges over the frames as it goes: the leaves'
 cut-out edges and thin lines (cornices, branches, gate frames) come out
@@ -876,7 +888,9 @@ are saved, edits included; nothing is written back) and on the generated
 citadels. Each piece the kits place is one instance of a multimesh per piece
 and square of ground, some fifteen thousand multimeshes in all, each drawn
 once per material of its piece. Within 180 to 200 m of a square its houses
-are drawn so, whole; beyond, the pared-down pieces of the square (no ironwork,
+are drawn so, whole, though a tile's 7 mm front edge goes at some 30 m and
+each tile or bevelled stone is a flat face or a plain block from some 70 m
+(`maps/kit_spare.gd`, further forms in the pieces' own meshes); beyond, the pared-down pieces of the square (no ironwork,
 flat roof slopes, of each piece the simplest of the forms Godot simplified it
 to that still keeps its size, to within 0.8 m: Godot wears some shapes
 away, the gothic spire cone to a ring 1.6 m high) are baked into one mesh with
@@ -2076,7 +2090,7 @@ signed, so Windows warns before running it the first time.
     scripts/build-release.sh --macos
 
 writes `dist/POLOT-macos/POLOT.app` and `dist/POLOT-macos.zip`, for Macs
-with Apple Silicon and macOS 11 or later, also built here on Linux. The
+with Apple Silicon and macOS 13 or later (MetalFX needs it), also built here on Linux. The
 flake's `macos` shell brings Rust with macOS' standard library, zig as the
 linker, a macOS SDK (from a mirror of Apple's, whose licence is Apple's;
 `POLOT_MACOS_SDK` names another copy) and `rcodesign`. Terrain3D's Mac
