@@ -1617,7 +1617,9 @@ fc-backups/<the backup>` puts back the board exactly as it was.
 does either: powered up, it is ordinary Betaflight with the board's own
 sensors and motors; when the sim wants it, for hardware in the loop or only
 for its sticks, it restarts into hardware in the loop, where its motors are
-not set up at all.
+not set up at all. Ready-made files of it, `betaflight_hitl_flyable_<BOARD>.hex`,
+are at [POLOT-HITLfirmwares](https://github.com/koziserek/POLOT-HITLfirmwares)
+beside the ones for the sim only.
 
 - **It has not been flown.** It has run on two boards, a BetaFPV Air75's
   (BETAFPVG473) and an HDZero AIO15, without propellers: it starts as ordinary Betaflight,
