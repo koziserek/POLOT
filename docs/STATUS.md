@@ -741,8 +741,31 @@ flight controller than it chosen, the sim reads its receiver's channels from
 its answers (`betaflight_hitl::pass_sticks`, 2026-12-22; also on Mac and
 Windows, there only when the receiver is chosen under Controller map).
 Tested against a pretend board on a pseudoterminal, passing and flying by
-turns three times over in the game's library; not yet with a real board, nor
-on a Mac or Windows.
+turns three times over in the game's library, and by the user with the
+Flywoo on a Mac (2026-12-24); not on Windows. There and on a Mac a board that
+has flown the craft is read afterwards without being chosen.
+
+**The Kayoumini shaking** (reported 2026-12-24, 0.9.2 on the M3; from its
+flight logs, two faults). On the user's board, with their own high tune and
+the battery that never sags: 33 Hz in roll, growing with the throttle. Shown
+in process with the outputs 2 ms late; gone, up to 3 ms and with uneven
+delays, once the gyro is sent ahead by the delay (`BetaflightHitl::lead`).
+Not yet flown on the board again. On the built-in controller: 1 Hz in roll
+from half throttle up, its gains having been turned down for slow motors; the
+light quads now keep the racer's (`the_light_quads_do_not_wobble_with_the_throttle_up`).
+Flat out the 3" still sways there after a turn, by some 65 deg/s.
+
+**The Kayoumini hanging with the throttle shut** (reported 2026-12-24): from a
+hover it sank at 2.5 m/s, on the built-in controller and on Betaflight alike,
+its motors swinging between idle and half, where the racer fell at 19 m/s
+after four seconds. The wake's turbulence, at 12 Hz for every craft, rang its
+controller, and the swings added up to nearly its weight. Now a swing takes
+35 turns of the rotor (about 6 Hz there), smoothed twice: it falls at 13.6
+m/s after six seconds on the built-in controller and 15.9 on Betaflight's
+stock tune. On its owner's tune it still hangs by turns (4 to 10 m/s). In a
+steady descent at nine tenths of the downwash the wobble is much as it was
+(racer on Betaflight 19 deg/s RMS against 25, the 3" 24 against 35, the
+Air75 49 against 50). How the real ones fall was not measured.
 
 **Firmware that also flies** (`build-betaflight-hitl.sh --flyable`,
 `USE_HITL_FLIGHT`, 2026-12-22): builds for the BETAFPVG473 and the

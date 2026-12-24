@@ -360,8 +360,19 @@ impl InputHub {
 
     /// Whether a radio receiver on a flight controller is flying the craft,
     /// or is the only thing chosen to: joysticks are then left alone.
+    /// So they are while the sticks come through a board that flies the craft.
     pub fn flies_by_receiver(&self) -> bool {
-        !self.map().takes_joystick() || self.receiver_flies()
+        !self.map().takes_joystick() || self.receiver_flies() || self.board_flies()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn board_flies(&self) -> bool {
+        self.device().as_deref() == Some(crate::betaflight_hitl::DEVICE)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    fn board_flies(&self) -> bool {
+        false
     }
 
     /// Whether a radio receiver on a flight controller is flying the craft.

@@ -176,7 +176,7 @@ impl Runtime {
     pub fn record_to(&self, path: std::path::PathBuf) {
         let old = self.shared.log.lock().unwrap().take();
         drop(old);
-        let log = FlightLog::new(path, self.rotors);
+        let log = FlightLog::new(path, self.rotors, &self.fc_name);
         *self.shared.log.lock().unwrap() = Some(log);
     }
 

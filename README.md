@@ -43,7 +43,9 @@ All in `crates/core/src/dynamics.rs`, with parameters in `params.rs`.
   little with airflow across it; a spinning rotor moving edge-on drags;
   reaction, spin-up and gyroscopic torques act on the frame.
 - **Own wake:** sinking at about the speed of the downwash costs thrust and
-  makes it fluctuate independently per rotor (propwash wobble). This part is
+  makes it fluctuate independently per rotor (propwash wobble), a swing
+  every 35 turns of the rotor or so, as measured on model rotors (20 to 50:
+  Stack, Caradonna and Savas, 2005): some 6 Hz on a small quad. This part is
   an empirical approximation, not derived from fluid dynamics.
 - **Ground effect:** thrust rises within about two prop diameters of a surface.
 - **Sensors:** the gyro and accelerometer the flight controller sees carry
@@ -1509,7 +1511,11 @@ speeds as its ESCs' RPM telemetry and the sim's battery on its meters (sag,
 warnings and cell count), and answers with its motor outputs, which the
 sim flies. The answer comes back in about 0.6 ms, so the motors always lag
 the sensors by one step, 1 ms (the flight readout's settings lines, O,
-say so).
+say so), and by more when the computer or the USB is late. A real craft has
+no such delay, and a high tune that is steady in the air shakes with 2 or
+3 ms of it. So the sim measures the delay and sends the craft's turning as
+far ahead (up to 4 ms), from its true acceleration: in simulation, with the
+Kayoumini's own tune, that stops the shaking.
 
 When the sim pauses, the board stays armed but sees a craft standing
 still, and keeps its PID's I-term at nothing, so the flight goes on when
@@ -2236,7 +2242,8 @@ says that it has lost the radio, the craft disarms.
 - On **Linux** it is found by itself, as above.
 - On a **Mac** and on **Windows** choose "Radio receiver on a flight
   controller's USB port" under Controller map: the system does not say which
-  port is a flight controller's, so none is tried until then.
+  port is a flight controller's, so none is tried until then, or until the
+  board has flown the craft (the game says so if it finds no radio).
 - It needs the firmware of 0.9.1 or later, and one program at a time can
   have the port: close Configurator.
 - Tested against a board played by a test, not yet with a real one.
@@ -2599,11 +2606,12 @@ that the sim never waits for the disk: time, armed, flight mode, the
 sticks, position (east, north, up from the map's origin), height over the
 ground, speed and velocity, bank, pitch and heading, rates of turn, each
 motor's command and speed, the battery, the GPS's fix, satellites and
-position, whether on the ground, and the mark. Some 90 MB an hour of
+position, whether on the ground, the mark, and which flight controller flew
+the craft. Some 90 MB an hour of
 flying; nothing is deleted.
 
-**`.` (full stop) marks a moment**: its row has the mark's number (1, 2, 3...) in the
-last column, every other row 0, and the file is written out to the disk
+**`.` (full stop) marks a moment**: its row has the mark's number (1, 2, 3...) in its
+column, every other row 0, and the file is written out to the disk
 at once. The first mark says on screen where the file is.
 
 ## Text size

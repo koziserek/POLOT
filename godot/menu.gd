@@ -879,7 +879,7 @@ func _process(_delta: float) -> void:
 		return
 	Settings.feed_joypads(_pad)
 	var device: String = _pad.get_stick_device()
-	_pad_reading.text = ("Reading: " + device) if device != "" else "No gamepad or radio is being read. Plug one in; a radio must be on, with its USB mode set to joystick."
+	_pad_reading.text = ("Reading: " + device) if device != "" else "No gamepad or radio is being read. Plug one in; a radio must be on, with its USB mode set to joystick. For the receiver on a flight controller choose it above, with the radio on."
 	var axes: PackedFloat32Array = _pad.get_raw_axes()
 	var buttons: int = _pad.get_raw_buttons()
 	var said := "axes  "

@@ -71,7 +71,7 @@ pub fn spawn(hub: &Arc<InputHub>) {
                 for path in found {
                     // Only listened to if it may be flown with. (Ordinary
                     // Betaflight on Linux always is: it stays bridged.)
-                    let wanted = hub.upgrade().is_some_and(|h| wanted(&h.map()));
+                    let wanted = hub.upgrade().is_some_and(|h| wanted(&h.map(), &path));
                     if !wanted && (!cfg!(target_os = "linux") || crate::betaflight_hitl::is_known(&path)) {
                         continue;
                     }
@@ -103,15 +103,16 @@ pub fn board_present() -> bool {
     }
 }
 
-/// Whether a receiver may be flown with. Elsewhere than on Linux the system
-/// does not say which serial port is a Betaflight board's, so none is
-/// written to unless the pilot has chosen the receiver.
-pub(crate) fn wanted(map: &InputMap) -> bool {
-    if cfg!(target_os = "linux") {
-        map.takes_receiver()
-    } else {
-        map.device == RECEIVER
-    }
+/// Whether the receiver of the board on `path` may be flown with. Elsewhere
+/// than on Linux the system does not say which serial port is a Betaflight
+/// board's, so none is written to unless the pilot has chosen the receiver,
+/// or it has been found to be a board (it has flown the craft, say).
+pub(crate) fn wanted(map: &InputMap, path: &std::path::Path) -> bool {
+    may_fly_with(map, cfg!(target_os = "linux") || crate::betaflight_hitl::is_known(path))
+}
+
+fn may_fly_with(map: &InputMap, a_board: bool) -> bool {
+    map.device == RECEIVER || (a_board && map.takes_receiver())
 }
 
 /// How a board's receiver is to be read.
@@ -202,7 +203,7 @@ fn read(port: Port, path: &std::path::Path, hub: &Weak<InputHub>) {
         Some(Way::AfterRestart) => {
             // Only for a pilot who may fly with it. Its port goes and comes
             // back, and is then found again.
-            if hub.upgrade().is_some_and(|h| wanted(&h.map())) {
+            if hub.upgrade().is_some_and(|h| wanted(&h.map(), path)) {
                 crate::betaflight_hitl::restart(&port);
             }
             return;
@@ -424,6 +425,15 @@ mod tests {
             parser.feed(piece, |kind, payload| seen.push((kind, payload.len())));
         }
         assert_eq!(seen, vec![(RC_CHANNELS, 22), (LINK_STATISTICS, 10)]);
+    }
+
+    #[test]
+    fn a_port_that_may_be_no_board_is_left_alone_until_chosen() {
+        let named = |device: &str| InputMap { device: device.into(), ..InputMap::default() };
+        assert!(!may_fly_with(&named(""), false));
+        assert!(may_fly_with(&named(""), true));
+        assert!(may_fly_with(&named(RECEIVER), false));
+        assert!(!may_fly_with(&named("Some Radio"), true));
     }
 
     #[test]

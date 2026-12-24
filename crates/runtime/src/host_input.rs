@@ -47,6 +47,11 @@ impl HostStick {
         if self.device.as_deref() != Some(name) {
             *self = Self { device: Some(name.to_owned()), buttons, ..Self::default() };
             hub.set_device(Some(name.to_owned()));
+        } else if hub.device().is_none() {
+            // Whatever had taken over from it (a board flying the craft) has
+            // let go: it flies again, its switches as they stand now.
+            *self = Self { device: Some(name.to_owned()), buttons, ..Self::default() };
+            hub.set_device(Some(name.to_owned()));
         }
         let buttons = buttons & ((1u64 << MAX_RAW_BUTTONS) - 1) as u32;
         let pressed = buttons & !self.buttons;
@@ -163,6 +168,30 @@ mod tests {
         // The host then passes on no joystick.
         pad.feed(&hub, None, true, &[], 0);
         assert_eq!(hub.device(), receiver);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_radio_by_cable_flies_again_after_a_board_did() {
+        let hub = InputHub::default();
+        let mut radio = HostStick::default();
+        let channels = [0.5, 0.0, 0.0, 0.0, 1.0];
+        radio.feed(&hub, Some("Radio"), true, &channels, 0);
+        // A board flies the craft: no joystick is asked for.
+        hub.set_device(Some(crate::betaflight_hitl::DEVICE.into()));
+        assert!(hub.flies_by_receiver());
+        // It lets go: the radio is the device again, its arm switch heard,
+        // whether or not it went on being fed meanwhile.
+        for asked in [true, false] {
+            if !asked {
+                radio.feed(&hub, None, true, &[], 0);
+            }
+            hub.set_device(None);
+            radio.feed(&hub, Some("Radio"), true, &channels, 0);
+            assert_eq!(hub.device().as_deref(), Some("Radio"));
+            let (input, _) = hub.latest();
+            assert!(input.arm_switch && input.roll == 0.5);
+        }
     }
 
     #[test]

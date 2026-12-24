@@ -15,8 +15,12 @@ const VIBRATION_REFERENCE_SPEED: f32 = 3400.0;
 /// The share of its rotors' full speed at which a faster-turning airframe
 /// shakes as much.
 const VIBRATION_REFERENCE_SHARE: f32 = 0.816;
-/// Time constant of wake turbulence, s (about 12 Hz).
-const TURBULENCE_TAU: f32 = 0.013;
+/// How many turns of a rotor one swing of its wake's turbulence takes: a
+/// rotor sinking into its own wake loses and regains thrust every 20 to 50
+/// turns, as measured on model rotors (Stack, Caradonna and Savas, 2005).
+const TURBULENCE_TURNS: f32 = 35.0;
+/// The slowest a rotor is taken to turn for that, rad/s.
+const TURBULENCE_SLOWEST: f32 = 60.0;
 
 /// How imperfect the sensors are.
 #[derive(Clone, Copy, Debug)]
@@ -117,6 +121,8 @@ pub struct Disturbances {
     /// Rotation angle of each rotor, rad: the phase of its vibration.
     rotor_angle: PerRotor,
     turbulence: PerRotor,
+    /// The same, smoothed once more: what the rotors feel.
+    turbulence_felt: PerRotor,
     /// Rotor speed at which vibration reaches its nominal amplitude, rad/s.
     vibration_reference: f32,
 }
@@ -127,6 +133,7 @@ impl Default for Disturbances {
             rng: Rng(0x9E37_79B9_7F4A_7C15),
             rotor_angle: [0.0; MAX_ROTORS],
             turbulence: [0.0; MAX_ROTORS],
+            turbulence_felt: [0.0; MAX_ROTORS],
             vibration_reference: VIBRATION_REFERENCE_SPEED,
         }
     }
@@ -178,14 +185,26 @@ impl Disturbances {
     }
 
     /// Advance the per-rotor wake turbulence: smooth random signals of
-    /// roughly unit variance.
-    pub fn turbulence(&mut self, dt: f32) -> PerRotor {
-        let keep = (-dt / TURBULENCE_TAU).exp();
-        let kick = (1.0 - keep * keep).sqrt();
-        for t in &mut self.turbulence {
-            *t = *t * keep + kick * self.rng.normal();
+    /// roughly unit variance, each as slow as its rotor (turning at
+    /// `rotor_speed`, rad/s) makes it: a swing every `TURBULENCE_TURNS`
+    /// turns, some 6 Hz for a small quad in the hover and 1 Hz for a
+    /// helicopter. Smoothed twice over, so that little is left above that.
+    /// (It was 12 Hz for all and smoothed once: a light quad's controller
+    /// rang with what was left near its own 20 Hz, and with the throttle
+    /// shut that alone held the craft up, sinking at 2.5 m/s.)
+    pub fn turbulence(&mut self, rotor_speed: &PerRotor, dt: f32) -> PerRotor {
+        let mut out = [0.0; MAX_ROTORS];
+        for i in 0..MAX_ROTORS {
+            // A swing of 2 pi * tau seconds.
+            let tau = TURBULENCE_TURNS / rotor_speed[i].max(TURBULENCE_SLOWEST);
+            let keep = (-dt / tau).exp();
+            let kick = (1.0 - keep * keep).sqrt();
+            self.turbulence[i] = self.turbulence[i] * keep + kick * self.rng.normal();
+            self.turbulence_felt[i] += (self.turbulence[i] - self.turbulence_felt[i]) * (1.0 - keep);
+            // Two equal stages leave half the variance.
+            out[i] = self.turbulence_felt[i] * std::f32::consts::SQRT_2;
         }
-        self.turbulence
+        out
     }
 }
 

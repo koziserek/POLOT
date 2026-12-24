@@ -9,7 +9,8 @@
 //! time stands still, and nothing is written.
 //!
 //! A mark (`FlightLog::mark`, a key in the game) numbers the moment: its
-//! row has the mark's number in the last column, every other row 0.
+//! row has the mark's number in its column, every other row 0. The last
+//! column names the flight controller that flew the craft.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -57,16 +58,19 @@ pub struct FlightLog {
 
 impl FlightLog {
     /// A log to be written to `path` (its folder made if need be) once the
-    /// craft first arms, for a craft of `rotors` rotors.
-    pub fn new(path: PathBuf, rotors: usize) -> Self {
+    /// craft first arms, for a craft of `rotors` rotors flown by
+    /// `controller`.
+    pub fn new(path: PathBuf, rotors: usize, controller: &str) -> Self {
         let (tx, rx) = sync_channel(QUEUE);
         let rotors = rotors.clamp(1, MAX_ROTORS);
         let writer = {
             let path = path.clone();
+            // (A comma would make two columns of it.)
+            let controller = controller.replace(',', ";");
             thread::Builder::new()
                 .name("polot-flight-log".into())
                 .spawn(move || {
-                    if let Err(e) = write_rows(&path, rotors, rx) {
+                    if let Err(e) = write_rows(&path, rotors, &controller, rx) {
                         eprintln!("flight log {}: {e}", path.display());
                     }
                 })
@@ -130,7 +134,7 @@ pub fn header(rotors: usize) -> String {
     columns.extend((1..=rotors).map(|i| format!("motor{i}")));
     columns.extend((1..=rotors).map(|i| format!("rpm{i}")));
     columns.extend(
-        ["battery_v", "battery_a", "used_mah", "gps_fix", "gps_sats", "gps_east_m", "gps_north_m", "gps_up_m", "on_ground", "mark"]
+        ["battery_v", "battery_a", "used_mah", "gps_fix", "gps_sats", "gps_east_m", "gps_north_m", "gps_up_m", "on_ground", "mark", "controller"]
             .iter()
             .map(|s| s.to_string()),
     );
@@ -152,7 +156,8 @@ pub fn attitude(state: &State) -> (f32, f32, f32) {
     (roll, pitch, heading)
 }
 
-/// One row as a line of the file (without its newline).
+/// One row as a line of the file (without the controller's name, which is
+/// the same in all of them, and its newline).
 pub fn line(row: &Row, rotors: usize) -> String {
     use std::fmt::Write as _;
     let s = &row.state;
@@ -218,7 +223,7 @@ pub fn line(row: &Row, rotors: usize) -> String {
     out
 }
 
-fn write_rows(path: &Path, rotors: usize, rows: Receiver<Row>) -> io::Result<()> {
+fn write_rows(path: &Path, rotors: usize, controller: &str, rows: Receiver<Row>) -> io::Result<()> {
     let mut file: Option<BufWriter<File>> = None;
     for row in rows {
         if file.is_none() {
@@ -233,7 +238,7 @@ fn write_rows(path: &Path, rotors: usize, rows: Receiver<Row>) -> io::Result<()>
             file = Some(f);
         }
         let f = file.as_mut().unwrap();
-        writeln!(f, "{}", line(&row, rotors))?;
+        writeln!(f, "{},{controller}", line(&row, rotors))?;
         // A mark is on disk at once, should the game go down after it.
         if row.mark != 0 {
             f.flush()?;
@@ -269,7 +274,7 @@ mod tests {
     fn a_line_has_a_value_for_every_column() {
         let columns = header(4).split(',').count();
         let l = line(&row(true, 7), 4);
-        assert_eq!(l.split(',').count(), columns);
+        assert_eq!(l.split(',').count() + 1, columns);
         assert!(l.starts_with("1.500,1,angle,0.500,"));
         // East 3, north 4, up 2.
         assert!(l.contains(",3.00,4.00,2.00,"));
@@ -296,12 +301,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("polot-flight-log-{}", std::process::id()));
         let path = dir.join("sub/flight.csv");
         {
-            let mut log = FlightLog::new(path.clone(), 4);
+            let mut log = FlightLog::new(path.clone(), 4, "built-in");
             log.push(row(false, 0));
         }
         assert!(!path.exists());
         {
-            let mut log = FlightLog::new(path.clone(), 4);
+            let mut log = FlightLog::new(path.clone(), 4, "built-in");
             log.push(row(false, 0));
             log.push(row(true, 0));
             log.push(row(false, 1));
@@ -309,7 +314,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3, "the header, then the armed row and what follows");
-        assert!(lines[2].ends_with(",1"));
+        assert!(lines[2].ends_with(",1,built-in"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

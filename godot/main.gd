@@ -111,6 +111,8 @@ var first: Node
 ## Whether the keyboard flies the craft when it has no stick device, and
 ## whether the arrows aim its gimbal: split.gd gives each to one player.
 var keys_fly := true
+## Seconds until `_hint_at_receiver` looks.
+var _receiver_hint_in := 5.0
 var keys_aim := true
 ## Room kept free at the bottom for split.gd's line, px, and how large the race
 ## readout is written (half a screen has less room).
@@ -548,9 +550,23 @@ func _use_fc(which: int) -> void:
 		Radio.say("built-in controller instead: " + fc_error)
 
 
+## Where the system does not say which USB port is a flight controller's (a
+## Mac, Windows), a board's receiver is only read once chosen: say so to a
+## pilot with nothing else to fly with. Once a flight, after a few seconds.
+func _hint_at_receiver(delta: float) -> void:
+	if _receiver_hint_in <= 0.0:
+		return
+	_receiver_hint_in -= delta
+	if _receiver_hint_in > 0.0 or player > 0 or drone.has_direct_input() or drone.has_stick_device():
+		return
+	if String(Settings.input["device"]).is_empty() and Drone.flight_controller_port_present():
+		Radio.say("no radio found. To fly with the receiver on your flight controller: start screen, Controller map, \"Radio receiver on a flight controller's USB port\"")
+
+
 func _process(delta: float) -> void:
 	if not scripted:
 		Settings.feed_joypads(drone, player)
+		_hint_at_receiver(delta)
 		if switches == null:
 			switches = preload("res://radio_switches.gd").new(self)
 		switches.update()

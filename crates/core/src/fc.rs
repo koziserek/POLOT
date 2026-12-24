@@ -167,6 +167,9 @@ pub struct BuiltinFc {
 /// Airspeed the plane's gains are right at, m/s: the surfaces bite with the
 /// square of the speed, so their throws go with its inverse.
 const PLANE_REFERENCE_SPEED: f32 = 15.0;
+/// Below this mass, kg, a multirotor's gains are not turned down for motors
+/// slower than the racer's.
+const LIGHT: f32 = 0.3;
 /// The plane self-levelling: bank and pitch at full stick, degrees.
 pub const PLANE_LEVEL_BANK: f32 = 45.0;
 pub const PLANE_LEVEL_PITCH: f32 = 25.0;
@@ -253,7 +256,11 @@ impl BuiltinFc {
             return Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false, heli: Default::default() };
         }
         let weaker = racer.authority() / params.authority();
-        let quicker = (racer.motor_lag() / params.motor_lag()).min(1.0);
+        // The light quads keep the racer's gains though their motors be slower:
+        // climbing fast, the air on their props tips them over, and turned
+        // down the controller could not hold that off (the Kayoumini rolled
+        // to and fro by 200 deg/s at half throttle, sticks centred).
+        let quicker = if params.mass < LIGHT { 1.0 } else { (racer.motor_lag() / params.motor_lag()).min(1.0) };
         for (gains, weaker) in pid.gains.iter_mut().zip(weaker.to_array()) {
             gains.p *= weaker * quicker;
             gains.i *= weaker * quicker * quicker;

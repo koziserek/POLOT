@@ -371,7 +371,7 @@ impl Sim {
         Surroundings {
             wind: self.wind,
             clearance,
-            turbulence: self.disturbances.turbulence(dt),
+            turbulence: self.disturbances.turbulence(&self.state.rotor_speed, dt),
             reversed: false,
             battery: self.battery,
         }

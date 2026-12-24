@@ -932,9 +932,7 @@ mod tests {
                 run(&mut sim, 0.6, &c);
                 let w = sim.state.angular_velocity;
                 // At rest, or as good as: the last few hundredths die out
-                // slower on slow motors, for which this controller's gains
-                // are turned down (the Kayoumini's 57 ms leave it a few
-                // degrees a second against the drag of its rotors).
+                // slower on slow motors (the Kayoumini's take 57 ms).
                 let left = if p.motor_lag() > 0.05 { 0.06 } else { 0.03 };
                 assert!(w.length() < 0.05f32.max(left * turning), "{key} after axis {axis}: {w} from {turning}");
                 // And back the way it came, to be level for the next stick:
@@ -944,6 +942,31 @@ mod tests {
                 run(&mut sim, 0.3, &c);
                 (c.roll, c.pitch, c.yaw) = (0.0, 0.0, 0.0);
                 run(&mut sim, 0.6, &c);
+            }
+        }
+    }
+
+    /// With the sticks centred again after a turn, none goes on turning by
+    /// itself, however much throttle it is given (the Kayoumini did, by 200
+    /// deg/s and more from half throttle up).
+    #[test]
+    fn the_light_quads_do_not_wobble_with_the_throttle_up() {
+        for airframe in [Airframe::Racer, Airframe::Air75, Airframe::Kayoumini, Airframe::Three] {
+            for throttle in [0.3, 0.57, 0.9] {
+                let mut sim = Sim::new(airframe.params());
+                sim.reset(Vec3::new(0.0, 60.0, 0.0), 0.0);
+                let mut c = Controls { armed: true, throttle, ..Controls::default() };
+                let mut worst = 0.0f32;
+                run(&mut sim, 1.0, &c, |_, _| {});
+                c.roll = 0.4;
+                run(&mut sim, 0.3, &c, |_, _| {});
+                c.roll = 0.0;
+                run(&mut sim, 1.5, &c, |_, _| {});
+                run(&mut sim, 3.0, &c, |s, _| worst = worst.max(s.state.angular_velocity.length().to_degrees()));
+                println!("{airframe:?} at {throttle}: {worst:.1} deg/s");
+                // (Flat out the 3" still sways, by some 65 deg/s.)
+                let most = if throttle < 0.6 { 15.0 } else { 80.0 };
+                assert!(worst < most, "{airframe:?} at throttle {throttle}: {worst} deg/s");
             }
         }
     }

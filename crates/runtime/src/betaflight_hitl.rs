@@ -82,6 +82,13 @@ const STANDARD_GRAVITY: f32 = 9.80665;
 /// deg/s/s) is a knock, a reset or a landing, not flight: the board is told
 /// none, rather than carry a jump on for a millisecond.
 const MAX_RATE_CHANGE: f32 = 1000.0;
+/// The most delay made up for by sending the craft's turning ahead, s.
+const MAX_LEAD: f32 = 0.004;
+/// The board's own share of the delay, s: it answers a frame at once, with
+/// what its last loop before it made of the frame before, carried on.
+const BOARD_LAG: f32 = 0.0005;
+/// How quickly the delay made up for follows the one measured, s.
+const LEAD_SETTLES: f32 = 0.1;
 /// How long a step waits for the answer to the step before's frame when it
 /// has not come. Half a step: the rest is left for the step's own work.
 const WAIT_FOR_ANSWER: Duration = Duration::from_micros(500);
@@ -190,6 +197,14 @@ pub struct BetaflightHitl {
     last_request: Vec<u8>,
     /// The time of the frame whose answer has not come yet.
     awaiting: Option<u32>,
+    /// The time of the frame the motors flown now answer.
+    answered: Option<u32>,
+    /// How far ahead the craft's turning is sent, s: as far as the readings
+    /// are old by the time their answer is flown. On a real craft they are
+    /// not, and a high tune, steady there, shakes with two or three
+    /// milliseconds more (the Kayoumini's owner's did, at 33 Hz in roll,
+    /// harder with more throttle). Further ahead than need be does no harm.
+    lead: f32,
     last_answer: Instant,
     armed: bool,
     disabled: u32,
@@ -294,6 +309,8 @@ impl BetaflightHitl {
             last_rates: None,
             last_request: Vec::new(),
             awaiting: None,
+            answered: None,
+            lead: 0.0,
             last_answer: Instant::now(),
             armed: false,
             disabled: 0,
@@ -345,6 +362,7 @@ impl BetaflightHitl {
                     if self.awaiting == Some(answer.time_us) {
                         self.awaiting = None;
                     }
+                    self.answered = Some(answer.time_us);
                     // How old the readings these outputs were made from are.
                     let age = (self.time_us as u32).wrapping_sub(answer.time_us);
                     if age < 1_000_000 {
@@ -391,6 +409,15 @@ impl BetaflightHitl {
         hub.set_arm_switch(self.armed);
         hub.set_raw(radio_order(channels).into_iter(), 0);
     }
+}
+
+/// How far ahead the craft's turning is to be sent on the next step, s, from
+/// how far it was and how old the readings are whose answer is flown now
+/// (us; none before the first). It follows slowly, so that a single late
+/// answer does not jerk the gyro.
+fn next_lead(lead: f32, age_us: Option<u32>, dt: f32) -> f32 {
+    let wanted = age_us.map_or(0.0, |us| (us as f32 * 1e-6 + BOARD_LAG).min(MAX_LEAD));
+    lead + (wanted - lead) * (dt / LEAD_SETTLES).min(1.0)
 }
 
 /// A board's channels (us) in the radio's order (roll, pitch, throttle, yaw:
@@ -475,7 +502,7 @@ pub(crate) fn pass_sticks(port: &Port, path: &Path, hub: &Weak<InputHub>) {
     while let Some(hub) = hub.upgrade() {
         let map = hub.map();
         let asked = Instant::now();
-        let mut going = !crate::readers_stopping() && !is_taken(path) && crate::crsf_input::wanted(&map);
+        let mut going = !crate::readers_stopping() && !is_taken(path) && crate::crsf_input::wanted(&map, path);
         if going {
             // A craft at rest, held: the board stays on the simulated
             // sensors and will not arm.
@@ -553,6 +580,7 @@ impl FlightController for BetaflightHitl {
             _ => Vec3::ZERO,
         };
         self.last_rates = Some(rates);
+        self.lead = next_lead(self.lead, self.answered.map(|t| (self.time_us as u32).wrapping_sub(t)), input.dt);
         let rpm: Vec<f32> = input.state.rotor_speed[..self.rotors.min(MAX_ROTORS)]
             .iter()
             .map(|w| w * 60.0 / std::f32::consts::TAU)
@@ -560,7 +588,7 @@ impl FlightController for BetaflightHitl {
         let request = request(&Request {
             time_us: self.time_us as u32,
             hold: false,
-            gyro: rates,
+            gyro: rates + change * self.lead,
             change,
             accel: input.state.accel_body,
             rpm: &rpm,
@@ -1276,6 +1304,16 @@ mod tests {
     /// 9 (the Boxer's arm switch) as given.
     fn held_sticks(arm: u16) -> [u16; 9] {
         [2000, 1250, 1000, 1250, 1000, 1000, 1000, 1000, arm]
+    }
+
+    #[test]
+    fn the_delay_made_up_for_follows_the_answers_and_is_bounded() {
+        let settle = |age: Option<u32>| (0..1000).fold(0.0, |lead, _| next_lead(lead, age, 0.001));
+        assert_eq!(settle(None), 0.0);
+        assert!((settle(Some(2000)) - 0.0025).abs() < 1e-5);
+        assert_eq!((settle(Some(90_000)) * 1e3).round(), 4.0);
+        // One late answer moves it by a hundredth.
+        assert!(next_lead(0.0015, Some(3000), 0.001) < 0.00153);
     }
 
     #[test]
