@@ -1,6 +1,11 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-23, with release
+Written 2026-12-13 and last brought up to date on 2026-12-24, with release
+0.10.1: the Kayoumini no longer shaking on a board in the loop (the sim makes
+up for the delay of the board's answers) nor wobbling on the built-in
+controller, the rotor wake's turbulence paced by the rotor's turns (a light
+quad sinks with the throttle shut), a cabled radio flying again after a
+board did, and the flight log naming the controller; on top of
 0.10.0: a Mac build, picture quality levels (High, Medium, Low, MacBook Air)
 and full screen, plainer far forms of the city's tiles and stones, two players
 on a split screen, a board with our firmware as the radio's receiver only,
