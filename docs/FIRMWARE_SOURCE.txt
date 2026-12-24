@@ -13,5 +13,8 @@ these files:
                the file came with
   how to build scripts/build-betaflight-hitl.sh there
 
+Ready-made files for some fifty boards, and the same changes as a commit
+on top of Betaflight, are at https://github.com/koziserek/POLOT-HITLfirmwares
+
 The copyright of Betaflight is its authors'. They have no part in this
 version: please bring its faults to POLOT, not to them.

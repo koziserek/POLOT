@@ -171,7 +171,7 @@ pub(crate) fn check_setup(setup: &Setup, rotors: usize) -> Result<Option<String>
         ));
     }
     if setup.reversed {
-        return Err("the flight controller has yaw_motors_reversed on, and the sim's propellers turn the usual way: flash it with this release's firmware, which sees to that (or, on a board that flies no real craft, set it OFF)".into());
+        return Err("the flight controller has yaw_motors_reversed on, and the sim's propellers turn the usual way: flash it with the newest firmware from github.com/koziserek/POLOT-HITLfirmwares, which sees to that (or, on a board that flies no real craft, set it OFF)".into());
     }
     if !setup.dshot_telemetry {
         return Ok(Some("bidirectional DShot is off: the RPM filter has no motor speeds (set dshot_bidir = ON)".into()));
@@ -692,13 +692,13 @@ fn identify(port: &Port) -> io::Result<Setup> {
                 if !reply.ok {
                     return Err(io::Error::new(
                         ErrorKind::Unsupported,
-                        "the flight controller runs Betaflight without hardware in the loop: flash it with betaflight_hitl_<your board>.hex from POLOT's release page (or one built from patches/betaflight-hitl.patch)",
+                        "the flight controller runs Betaflight without hardware in the loop: flash it with betaflight_hitl_<your board>.hex from github.com/koziserek/POLOT-HITLfirmwares (or one built from patches/betaflight-hitl.patch)",
                     ));
                 }
                 return parse_setup(reply.payload).ok_or_else(|| {
                     io::Error::new(
                         ErrorKind::Unsupported,
-                        "the flight controller's hardware-in-the-loop firmware is older than the sim's: flash it with this release's betaflight_hitl_<your board>.hex",
+                        "the flight controller's hardware-in-the-loop firmware is older than the sim's: flash it with the newest betaflight_hitl_<your board>.hex from github.com/koziserek/POLOT-HITLfirmwares",
                     )
                 });
             }

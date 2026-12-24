@@ -1536,17 +1536,20 @@ DShot and as many motors as the craft has (and, with firmware from before
 as the sim's propellers turn the usual way), and says if bidirectional DShot is off (the RPM filter then has nothing).
 
 It needs Betaflight built for your board with `patches/betaflight-hitl.patch`
-(on Betaflight 2026.12.2). Such a build **has no motor outputs**: no timer,
+(on Betaflight 2026.12.2; the same change is the one commit on the
+[`hitl-2026.12.2` branch of POLOT-HITLfirmwares](https://github.com/koziserek/POLOT-HITLfirmwares/compare/2026.12.2...hitl-2026.12.2)). Such a build **has no motor outputs**: no timer,
 DMA or pin is set up for them and no DShot command or ESC passthrough
 reaches them, so it is for the sim only and cannot fly a real craft. Take
 the board off a craft all the same, or at least take the propellers off.
 
-**Ready-made firmware** comes with each release, for some fifty common
+**Ready-made firmware** is in a repository of its own,
+[POLOT-HITLfirmwares](https://github.com/koziserek/POLOT-HITLfirmwares), for some fifty common
 STM32F405 flight controllers (SpeedyBee, Matek, Flywoo, BetaFPV, GEPRC,
 HGLRC, iFlight, Foxeer, T-Motor, SkyStars, HAKRC, JHEMCU, Aocoda, Axisflying):
-`betaflight_hitl_<BOARD>.hex` on the
-[release page](https://github.com/koziserek/POLOT/releases/latest), where the
-release notes list them. `<BOARD>` is your board's name as Betaflight gives
+`betaflight_hitl_<BOARD>.hex` on its
+[release page](https://github.com/koziserek/POLOT-HITLfirmwares/releases/latest); its front page
+lists the boards. The firmware changes only when the sim asks for a newer
+one, not with every release of the game. `<BOARD>` is your board's name as Betaflight gives
 it: in Configurator's CLI tab, `version` says `board_name ...` (as
 `FLYWOOF405S_AIO`). On Windows (or anywhere, without a source checkout):
 
@@ -1596,8 +1599,8 @@ fc-backups/<the backup>` puts back the board exactly as it was.
   the radio's receiver ([The radio without its cable](#the-radio-without-its-cable)).
 - Without the sim the board is ordinary Betaflight, and Configurator works
   on it as usual; it will not arm (`NOGYRO`) until the sim talks to it.
-- STM32F405 boards are what it has been tried on (one, the Flywoo
-  F405S AIO; the others are built for, not tried). F411 boards should work
+- Of the STM32F405 boards one has been tried, the Flywoo
+  F405S AIO; the others are built for, not tried. F411 boards should work
   too if built (`scripts/build-betaflight-hitl.sh`) and if it fits their
   smaller flash. G4, F7 and H7 boards are built for too (their USB is made
   to answer at once as well, and to take in a frame's packets as they
@@ -2934,7 +2937,8 @@ on with a GPL program):
 Betaflight is GPL-3.0. `patches/betaflight-inprocess.patch` and
 `patches/betaflight-hitl.patch` are modifications of Betaflight and are under
 the same licence, as are the `betaflight_hitl_*.hex` files built with the
-second ([where their source is](docs/FIRMWARE_SOURCE.txt)). Loading the in-process library
+second ([where their source is](docs/FIRMWARE_SOURCE.txt); the ready-made
+ones are at [POLOT-HITLfirmwares](https://github.com/koziserek/POLOT-HITLfirmwares)). Loading the in-process library
 makes Betaflight part of the running program, which POLOT's own licence
 allows. ArduPilot (GPL-3.0) and PX4 (BSD-3-Clause) run unmodified, as
 separate programs that POLOT only talks to.

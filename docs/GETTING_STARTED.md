@@ -74,5 +74,7 @@ The game can be flown by the real Betaflight on your own board, by USB. This
 erases the board's firmware: **take the propellers off**, save your settings
 first, and read
 [Betaflight on your own flight controller](../README.md#betaflight-on-your-own-flight-controller-hardware-in-the-loop).
+The firmware for it is at
+[POLOT-HITLfirmwares](https://github.com/koziserek/POLOT-HITLfirmwares).
 Three boards have been tried (Flywoo F405S AIO, BetaFPV G473, HDZero AIO15);
 the others are built the same way and never run.
