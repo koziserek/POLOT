@@ -25,8 +25,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use polot_core::{
-    DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, Layout, Outputs, PerRotor, Range, Surfaces,
-    AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER, SWASH_SERVOS, TAIL_SERVO,
+    DroneParams, FcInput, FcLinkStats, FcStatus, FlightController, Layout, Outputs, PerRotor, PlaneTune, Range, Surfaces,
+    AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER, SPOILER, SWASH_SERVOS, TAIL_SERVO,
 };
 
 use polot_core::glam::{EulerRot, Quat};
@@ -271,19 +271,91 @@ fn flow_settings(p: &DroneParams) -> String {
 /// The parameters for a plane: its rates and the speeds it flies at.
 fn plane_settings(p: &DroneParams) -> String {
     let mut s = String::from(PLANE_DEFAULTS);
+    if p.has_elevons() {
+        // A flying wing: outputs 1 and 2 are the left and the right elevon,
+        // which ArduPlane mixes from its aileron and elevator; there is no
+        // rudder.
+        s = s
+            .replace("# Aileron, elevator, throttle, rudder.", "# Left elevon, right elevon, throttle.")
+            .replace("SERVO1_FUNCTION 4\n", "SERVO1_FUNCTION 77\n")
+            .replace("SERVO2_FUNCTION 19\n", "SERVO2_FUNCTION 78\n")
+            .replace("SERVO4_FUNCTION 21\n", "SERVO4_FUNCTION 0\n");
+        let _ = writeln!(s, "MIXING_GAIN {ELEVON_MIXING}\nMIXING_OFFSET 0");
+    }
+    if p.is_glider() {
+        // A glider: no motor on output 3, and the throttle stick passed
+        // straight through to output 5 for the airbrakes.
+        s = s.replace("SERVO3_FUNCTION 70\n", "SERVO3_FUNCTION 0\n");
+        s.push_str("SERVO5_FUNCTION 53\nSERVO5_MIN 1000\nSERVO5_MAX 2000\nSERVO5_TRIM 1000\n");
+    }
     s.push_str(&rangefinder_settings(p));
     s.push_str(&flow_settings(p));
     let mut set = |name: &str, value: f32| {
         let _ = writeln!(s, "{name} {value}");
     };
     set("ACRO_ROLL_RATE", p.max_rate);
-    set("ACRO_PITCH_RATE", 0.5 * p.max_rate);
-    set("AIRSPEED_MIN", 9.0);
-    set("AIRSPEED_CRUISE", 15.0);
-    set("AIRSPEED_MAX", 24.0);
+    set("ACRO_PITCH_RATE", p.plane.pitch_share * p.max_rate);
+    // Round the speed the airframe's surfaces are set up for (the
+    // trainer's 15 m/s: 9, 15 and 24).
+    let cruise = p.plane.reference_speed;
+    set("AIRSPEED_MIN", cruise * 3.0 / 5.0);
+    set("AIRSPEED_CRUISE", cruise);
+    set("AIRSPEED_MAX", cruise * 8.0 / 5.0);
     // The speed its gains are right at; it scales them for others.
-    set("SCALING_SPEED", 15.0);
+    set("SCALING_SPEED", cruise);
+    // ArduPlane's own gains (its simulated plane's, `plane.parm`) fly the
+    // trainer. Another plane's go with how much surface it takes for the
+    // same rate of turn, as the built-in controller's do: more for the
+    // glider's small ailerons, less than half for the aerobatic plane
+    // (which, left with the trainer's, turned nearly twice as fast as it
+    // was asked and was lost).
+    let trainer = PlaneTune::default();
+    if p.plane != trainer {
+        let (roll, pitch) = (p.plane.roll.0 / trainer.roll.0, p.plane.pitch.0 / trainer.pitch.0);
+        for (axis, more, (kp, ki, kd, ff)) in [("RLL", roll, PLANE_ROLL), ("PTCH", pitch, PLANE_PITCH)] {
+            set(&format!("{axis}_RATE_P"), kp * more);
+            set(&format!("{axis}_RATE_I"), ki * more);
+            set(&format!("{axis}_RATE_D"), kd * more);
+            set(&format!("{axis}_RATE_FF"), ff * more);
+        }
+    }
     s
+}
+
+/// ArduPlane's rate gains for its own simulated plane (P, I, D and feed
+/// forward, from `Tools/autotest/default_params/plane.parm`), which the
+/// trainer is flown with.
+const PLANE_ROLL: (f32, f32, f32, f32) = (0.3, 0.25, 0.017430, 0.237212);
+const PLANE_PITCH: (f32, f32, f32, f32) = (0.15, 0.11, 0.007265, 0.595723);
+
+/// ArduPlane's share of the aileron and of the elevator in each elevon
+/// (its `MIXING_GAIN`): a half, so that the two together never ask for
+/// more than the servo's travel and nothing is lost in taking them apart
+/// again.
+const ELEVON_MIXING: f32 = 0.5;
+
+/// What ArduPlane's servo outputs drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlaneOutputs {
+    /// Not a plane.
+    None,
+    /// Aileron, elevator, throttle, rudder.
+    Usual,
+    /// Left elevon, right elevon, throttle: a flying wing.
+    Elevons,
+    /// Aileron, elevator, nothing, rudder, airbrakes: a glider.
+    Glider,
+}
+
+/// The aileron and the elevator (each -1..1) that ArduPlane mixed into the
+/// left and the right elevon's signals (each -1..1, up being positive): it
+/// makes the left one (elevator - aileron) x `MIXING_GAIN` and the right
+/// one (elevator + aileron) x `MIXING_GAIN`. The airframe's own elevons
+/// then take the two channels together again (`Control::two`).
+pub(crate) fn from_elevons(left: f32, right: f32) -> [f32; 2] {
+    let aileron = (right - left) / (2.0 * ELEVON_MIXING);
+    let elevator = (right + left) / (2.0 * ELEVON_MIXING);
+    [aileron.clamp(-1.0, 1.0), elevator.clamp(-1.0, 1.0)]
 }
 
 /// ArduCopter's stock tune is for a mid-sized camera quad. These are the
@@ -294,7 +366,7 @@ const RACER_YAW: (f32, f32) = (0.35, 0.035);
 
 /// ArduCopter's frame class for a layout, and which of its outputs drives
 /// each of our rotors.
-fn frame(layout: Layout) -> (u8, &'static [usize]) {
+pub(crate) fn frame(layout: Layout) -> (u8, &'static [usize]) {
     match layout {
         // ArduCopter's quad X: motor 1 front right, 2 rear left, 3 front
         // left, 4 rear right. Ours: rear right, front right, rear left,
@@ -395,6 +467,8 @@ pub struct ArduPilotSitl {
     /// servos on a helicopter.
     surfaces: Surfaces,
     plane: bool,
+    /// What ArduPlane's servo outputs are, on a plane.
+    surfaces_of: PlaneOutputs,
     heli: bool,
     /// When the arm switch went on, by our clock: the helicopter's motor
     /// interlock follows the firmware's arming.
@@ -467,6 +541,17 @@ impl ArduPilotSitl {
             fs::write(&ours, had + "\n" + &flow_settings(&config.params))?;
         }
         let (_, outputs) = frame(config.params.airframe.layout());
+        // (A glider has no motor for output 3 to drive.)
+        let outputs = if config.params.motors.is_empty() { &[][..] } else { outputs };
+        let surfaces_of = if !plane {
+            PlaneOutputs::None
+        } else if config.params.has_elevons() {
+            PlaneOutputs::Elevons
+        } else if config.params.is_glider() {
+            PlaneOutputs::Glider
+        } else {
+            PlaneOutputs::Usual
+        };
 
         // Bind before starting the firmware: a second instance fails here.
         let socket = UdpSocket::bind(("127.0.0.1", PORT))?;
@@ -509,6 +594,7 @@ impl ArduPilotSitl {
             outputs,
             surfaces: [0.0; MAX_SURFACES],
             plane,
+            surfaces_of,
             heli,
             arm_switch_on: None,
             since_outputs: 0,
@@ -539,10 +625,22 @@ impl ArduPilotSitl {
                 *motor = ((pwm(output) as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0);
             }
             if self.plane {
-                // A high aileron signal rolls right, a high elevator signal
-                // raises the nose, a high rudder signal swings it right.
-                for (surface, output) in [(AILERON, 0), (ELEVATOR, 1), (RUDDER, 3)] {
-                    self.surfaces[surface] = ((pwm(output) as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0);
+                let servo = |output: usize| ((pwm(output) as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0);
+                if self.surfaces_of == PlaneOutputs::Elevons {
+                    let [aileron, elevator] = from_elevons(servo(0), servo(1));
+                    self.surfaces[AILERON] = aileron;
+                    self.surfaces[ELEVATOR] = elevator;
+                } else {
+                    // A high aileron signal rolls right, a high elevator signal
+                    // raises the nose, a high rudder signal swings it right.
+                    for (surface, output) in [(AILERON, 0), (ELEVATOR, 1), (RUDDER, 3)] {
+                        self.surfaces[surface] = servo(output);
+                    }
+                }
+                if self.surfaces_of == PlaneOutputs::Glider {
+                    // The throttle stick, passed through to output 5: at the
+                    // bottom the airbrakes are right out.
+                    self.surfaces[SPOILER] = 1.0 - ((pwm(4) as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0);
                 }
             }
             if self.heli {
@@ -697,7 +795,7 @@ impl Drop for ArduPilotSitl {
 /// RC channels in microseconds, ArduPilot's default order: roll, pitch,
 /// throttle, yaw; channel 7 arms. ArduPilot takes a low pitch channel as
 /// stick forward.
-fn rc_channels(input: &FcInput) -> [u16; 8] {
+pub(crate) fn rc_channels(input: &FcInput) -> [u16; 8] {
     let c = input.controls;
     let stick = |v: f32| (1500.0 + 500.0 * v.clamp(-1.0, 1.0)).round() as u16;
     let mut channels = [1500u16; 8];
@@ -712,4 +810,64 @@ fn rc_channels(input: &FcInput) -> [u16; 8] {
     };
     channels[6] = if c.armed { 2000 } else { 1000 };
     channels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polot_core::Airframe;
+
+    /// What ArduPlane mixes into two elevons comes apart again as the
+    /// aileron and the elevator it was.
+    #[test]
+    fn the_elevons_signals_are_taken_apart_as_arduplane_mixed_them() {
+        for (aileron, elevator) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (-0.6, 0.3), (1.0, 1.0), (-1.0, 1.0)] {
+            // ArduPlane's `channel_function_mixer`.
+            let left = (elevator - aileron) * ELEVON_MIXING;
+            let right = (elevator + aileron) * ELEVON_MIXING;
+            let [a, e] = from_elevons(left, right);
+            assert!((a - aileron).abs() < 1e-6 && (e - elevator).abs() < 1e-6, "{aileron} {elevator}: {a} {e}");
+        }
+        // Up elevator alone: both up. Roll right alone: the right one up.
+        assert_eq!(from_elevons(0.5, 0.5), [0.0, 1.0]);
+        assert_eq!(from_elevons(-0.5, 0.5), [1.0, 0.0]);
+    }
+
+    /// Each kind of plane is given the outputs it has, and the trainer's
+    /// settings are what they were.
+    #[test]
+    fn every_plane_gets_the_servo_outputs_it_has() {
+        let function = |settings: &str, servo: u8| {
+            let name = format!("SERVO{servo}_FUNCTION ");
+            let found: Vec<&str> = settings.lines().filter_map(|l| l.strip_prefix(name.as_str())).collect();
+            assert!(found.len() <= 1, "{name} set {} times", found.len());
+            found.first().map_or(-1, |v| v.parse::<i32>().unwrap())
+        };
+        let trainer = settings_for(&Airframe::Plane.params());
+        assert!(trainer.starts_with(PLANE_DEFAULTS) && !trainer.contains("_RATE_FF"));
+        // The others' gains go with their surfaces: the aerobatic plane's
+        // are well under half the trainer's, the glider's ailerons' more
+        // than three times.
+        let gain = |airframe: Airframe, name: &str| -> f32 {
+            let settings = settings_for(&airframe.params());
+            settings.lines().find_map(|l| l.strip_prefix(name)).expect(name).trim().parse().unwrap()
+        };
+        assert!(gain(Airframe::Aerobat, "RLL_RATE_FF ") < 0.45 * PLANE_ROLL.3 && gain(Airframe::Aerobat, "PTCH_RATE_P ") < 0.5 * PLANE_PITCH.0);
+        assert!(gain(Airframe::Glider, "RLL_RATE_FF ") > 3.0 * PLANE_ROLL.3);
+        for line in ["ACRO_ROLL_RATE 180", "ACRO_PITCH_RATE 90", "AIRSPEED_MIN 9", "AIRSPEED_CRUISE 15", "AIRSPEED_MAX 24", "SCALING_SPEED 15"] {
+            assert!(trainer.lines().any(|l| l == line), "the trainer's has no '{line}'");
+        }
+        assert_eq!([1, 2, 3, 4, 5].map(|n| function(&trainer, n)), [4, 19, 70, 21, -1]);
+        for airframe in [Airframe::Tug, Airframe::Aerobat] {
+            assert_eq!([1, 2, 3, 4, 5].map(|n| function(&settings_for(&airframe.params()), n)), [4, 19, 70, 21, -1]);
+        }
+        // The wing: two elevons and the motor. The glider: no motor, and
+        // the throttle stick straight through to the airbrakes.
+        let wing = settings_for(&Airframe::Wing.params());
+        assert_eq!([1, 2, 3, 4, 5].map(|n| function(&wing, n)), [77, 78, 70, 0, -1]);
+        assert!(wing.contains("MIXING_GAIN 0.5\n"));
+        let glider = settings_for(&Airframe::Glider.params());
+        assert_eq!([1, 2, 3, 4, 5].map(|n| function(&glider, n)), [4, 19, 0, 21, 53]);
+        assert!(glider.lines().any(|l| l == "ACRO_ROLL_RATE 60") && glider.lines().any(|l| l == "SCALING_SPEED 11"));
+    }
 }

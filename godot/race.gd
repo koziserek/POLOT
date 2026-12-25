@@ -84,6 +84,7 @@ func setup(map: Node, map_key: String) -> bool:
 ## Back to waiting at the start, clock at zero.
 func restart() -> void:
 	state = WAITING
+	spoiled = false
 	next = 0
 	lap = 0
 	lap_time = 0.0
@@ -101,6 +102,11 @@ func start_spawn(spawns: Array[Node3D]) -> int:
 		if spawns[i].global_position.distance_to(gates[0].global_position) < spawns[best].global_position.distance_to(gates[0].global_position):
 			best = i
 	return best
+
+
+## Set while a lap is flown with help that makes it no lap to keep (through
+## walls with noclip): such a lap is timed and shown, but is no record.
+var spoiled := false
 
 
 ## Call each frame with where the quad is and the flown time since the last call.
@@ -126,7 +132,7 @@ func _passed(after: float) -> void:
 			last_lap = lap_time - after
 			if best_lap == 0.0 or last_lap < best_lap:
 				best_lap = last_lap
-			if record == 0.0 or last_lap < record:
+			if not spoiled and (record == 0.0 or last_lap < record):
 				record = last_lap
 				var saved := ConfigFile.new()
 				saved.load(BEST_FILE)
@@ -141,6 +147,7 @@ func _passed(after: float) -> void:
 		else:
 			_blip.play()
 		state = RUNNING
+		spoiled = false
 		lap += 1
 		lap_time = after
 		split = 0.0

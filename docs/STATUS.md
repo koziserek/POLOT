@@ -23,10 +23,64 @@ state, video to QGroundControl). The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 
+## Since 0.10.1, not released (2026-12-25)
+
+In the working tree, checked by `scripts/check.sh` (core 163 tests, runtime
+84, 71 game checks) and by automated flights; none of it flown by a pilot,
+the Mac and Windows builds not made from it, and the racing lines not yet
+worked out anew (the planner changed: its `VERSION` must go to 7 in
+`racing_line.rs` and `racing_line.gd` together, and all 1,726 lines again).
+
+- **A review of the sim** and what it corrected. Flight: the built-in
+  controller's I-term relax and its throttle stick (linear in the motors'
+  signal from idle, so a racer hovers at 17 % of the stick, not 4 %), rotors
+  kept at idle while armed, the wake's thrust loss in a descent, ground
+  effect by rotor size, gusts round the wind, the electronics' own power, a
+  craft at rest held by friction, wheels gripping sideways and rolling fore
+  and aft (the trainer taxis from 14 % throttle, not 55 %), the rangefinder
+  and the video link seeing water. Loop and input: no step back in time
+  after a stall, longer MSP answers, a vanished serial port noticed, a board
+  that goes letting the radio go, a pad kept off while a receiver flies, the
+  lap clock on the sim's time, laps flown in noclip not recorded. Racing
+  lines: a corridor and a cost that no longer let a line graze a wall.
+  Known and left: a zero-throttle roll overshoots 11 to 18 % on the heavy
+  craft, the helicopter's roll overshoots 16 %, the Air75 hovers on 2.15 A
+  where a real one takes about 4, rolls at full throttle and 40 m/s
+  overshoot, the big craft's vibration, Betaflight's virtual GPS polled at
+  9 Hz.
+- **Four more planes**: `wing`, `glider`, `tug`, `aerobat` (README, "The
+  plane"). Flown by the built-in controller, ArduPlane and, but for the
+  glider, PX4, in automated flights. Their numbers are from memory of such
+  models. In the game planes still have only acro and the view-only mode.
+- **Towing** (README, "Towing a glider"): a tug and a glider on a line, Tab
+  to change craft, and a mission that flies itself. Built-in controller
+  only. Seen in stills; the tug does not steer its roll-out in a crosswind,
+  and nothing checks the tow's oval against a map.
+- **ArduPilot fed from outside** (`crates/runtime/src/ardupilot_hitl.rs`,
+  `tests/ardupilot_external_ahrs.rs`): the sim as an InertialLabs unit on
+  ArduPilot's External AHRS driver, outputs read back from
+  `SERVO_OUTPUT_RAW`. Against stock SITL the trainer flies an AUTO mission
+  (height within 3 m, 4 to 7 ms of delay) and the racer holds a hover; the
+  hexa's rate loop rings at 28 Hz unless the gyro is sent 4 ms ahead. This
+  is the way to ArduPilot on a real board: `scripts/build-ardupilot-hitl.sh`
+  builds it for the Flywoo F405S AIO (it fits), but it has never run on a
+  board, there is no serial link or game menu for it yet, and that firmware,
+  unlike the Betaflight one, can drive the motor pins. The G4 boards cannot
+  run ArduPilot, and PX4 supports none of the three.
+- **The citadel, faster with the same picture**: the fade's dither phase
+  from a global uniform, not `TIME`, so the kit's houses are no longer drawn
+  again in the motion pass (draws 3,790 to 2,300), and the 615 shade shapes
+  merged per 128 m square. Streets 143 to 147 fps, walls 151 to 158 at 4K
+  High. Ambient occlusion off would give 0.8 ms more: not adopted, the
+  picture changes.
+- **Props for the citadel**, made and not placed: flags, smoke, birds, fire,
+  laundry, street things, works, mills, fields, boats, siege engines
+  (`godot/maps/props/`), each with a preview scene.
+
 ## In one paragraph
 
 A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
-1 kHz on its own thread, drawn by Godot 4.7. Twelve airframes, four kinds of
+1 kHz on its own thread, drawn by Godot 4.7. Sixteen airframes, four kinds of
 flight controller (a built-in one and three real firmwares running in the
 loop), several maps with generated race tracks, four styles of flight
 display. The largest map, the citadel, is a whole city: hollow ramparts,

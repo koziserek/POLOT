@@ -6,6 +6,7 @@
 //! ```
 
 pub mod ardupilot;
+pub mod ardupilot_hitl;
 mod ardupilot_gps;
 pub mod betaflight;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -42,7 +43,7 @@ pub use input::{
     ArmControl, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS, RECEIVER,
 };
 pub use px4::{Px4Config, Px4Setup, Px4Sitl};
-pub use realtime::{LoopStats, Runtime, Snapshot};
+pub use realtime::{LoopStats, PairSnapshot, Runtime, Snapshot};
 pub use rotorflight::{RotorflightConfig, RotorflightSitl};
 pub use sched::Scheduling;
 pub use sound::PropSound;

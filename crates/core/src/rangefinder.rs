@@ -70,11 +70,14 @@ impl Rangefinder {
         -self.mount.y
     }
 
-    /// What it measures from `position`, `rotation`, without noise.
+    /// What it measures from `position`, `rotation`, without noise: the
+    /// range to the nearest surface, water included, whose surface a lidar
+    /// of this kind gets its return from, as the optical flow camera
+    /// beside it sees it. (It read the bed beneath.)
     pub fn measure(&self, world: &World, position: Vec3, rotation: Quat) -> Range {
         let origin = position + rotation * self.mount;
         let beam = rotation * Vec3::NEG_Y;
-        match world.ray_distance(origin, beam, self.max) {
+        match world.look(origin, beam, self.max).map(|seen| seen.distance) {
             None => Range::TooFar,
             Some(d) if d < self.min => Range::TooNear,
             Some(d) => Range::Measured(d),
@@ -172,6 +175,21 @@ mod tests {
         let on_top = r.measure(&world, Vec3::Y * 5.0, Quat::IDENTITY).distance().unwrap();
         let beside = r.measure(&world, Vec3::new(5.0, 5.0, 0.0), Quat::IDENTITY).distance().unwrap();
         assert!((on_top - 1.95).abs() < 1e-3 && (beside - 4.95).abs() < 1e-3, "{on_top} {beside}");
+    }
+
+    #[test]
+    fn over_water_it_reads_the_height_over_the_surface() {
+        // A lake's bed 6 m under its surface, which is at 10 m.
+        let mut world = World::default();
+        world.add_ground(4.0);
+        world.add_water_level(10.0);
+        let r = quiet();
+        let d = r.measure(&world, Vec3::new(0.0, 13.0, 0.0), Quat::IDENTITY).distance().unwrap();
+        assert!((d - 2.95).abs() < 1e-4, "{d}");
+        // Land that stands out of the water is seen before it.
+        world.add_box(Vec3::new(0.0, 10.0, 0.0), Quat::IDENTITY, Vec3::new(4.0, 2.0, 4.0));
+        let d = r.measure(&world, Vec3::new(0.0, 13.0, 0.0), Quat::IDENTITY).distance().unwrap();
+        assert!((d - 1.95).abs() < 1e-4, "{d}");
     }
 
     #[test]

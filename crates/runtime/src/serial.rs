@@ -123,7 +123,27 @@ impl Port {
             );
             return again.then_some(0);
         }
+        // An unplugged port reads as nothing, at once and for ever, on
+        // Linux: told apart from one that is only silent.
+        if n == 0 && self.hung_up() {
+            return None;
+        }
         Some(n as usize)
+    }
+
+    /// Whether the port has been hung up: its device is gone.
+    #[cfg(target_os = "linux")]
+    fn hung_up(&self) -> bool {
+        let mut fd = libc::pollfd { fd: self.fd, events: 0, revents: 0 };
+        // SAFETY: one valid pollfd; never waits.
+        let known = unsafe { libc::poll(&mut fd, 1, 0) } > 0;
+        known && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    }
+
+    /// (A Mac fails the read of a port that is gone.)
+    #[cfg(not(target_os = "linux"))]
+    fn hung_up(&self) -> bool {
+        false
     }
 
     /// False if the port is gone.
@@ -204,5 +224,55 @@ impl Drop for Port {
             libc::ioctl(self.fd, libc::TIOCNXCL as _);
             libc::close(self.fd);
         }
+    }
+}
+
+/// A pseudoterminal for a test to play the board on: its end, the port's
+/// end (to keep open or not), and the port's path. Neither end is passed on
+/// to a process another test starts meanwhile, which would keep the
+/// pseudoterminal alive after the test has hung it up.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_pty() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd, PathBuf) {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let mut name = [0 as libc::c_char; 128];
+    // SAFETY: plain syscalls, each checked; the name has room; both
+    // descriptors are the caller's from then on.
+    unsafe {
+        let ours = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        assert!(ours >= 0);
+        let ours = OwnedFd::from_raw_fd(ours);
+        assert_eq!(libc::grantpt(ours.as_raw_fd()), 0);
+        assert_eq!(libc::unlockpt(ours.as_raw_fd()), 0);
+        assert_eq!(libc::ptsname_r(ours.as_raw_fd(), name.as_mut_ptr(), name.len()), 0);
+        let theirs = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        assert!(theirs >= 0);
+        let path = PathBuf::from(std::ffi::CStr::from_ptr(name.as_ptr()).to_str().unwrap());
+        (ours, OwnedFd::from_raw_fd(theirs), path)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_that_is_unplugged_reads_as_gone_and_a_silent_one_does_not() {
+        let (board, ports_end, path) = test_pty();
+        let port = Port::open(&path, Duration::from_millis(100)).unwrap();
+        let mut buf = [0u8; 64];
+        // Silent: nothing, after its wait.
+        let asked = Instant::now();
+        assert_eq!(port.read(&mut buf), Some(0));
+        assert!(asked.elapsed() > Duration::from_millis(50));
+        // Hung up, as a USB port is when its cable is pulled.
+        drop(board);
+        drop(ports_end);
+        assert_eq!(port.read(&mut buf), None);
+        assert_eq!(port.read(&mut buf), None, "and stays gone");
+        assert!(!port.write(b"x"));
+        // Nor is one opened never to wait taken for gone while it is there.
+        let (_board, _ports_end, path) = test_pty();
+        let port = Port::open_exclusive(&path).unwrap();
+        assert_eq!(port.read(&mut buf), Some(0));
     }
 }

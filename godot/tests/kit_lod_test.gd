@@ -100,6 +100,7 @@ func _initialize() -> void:
 		baked.free()
 	group.free()
 	_woodwork(mesh)
+	_shades()
 	_dither()
 	print("%d failed" % _failed)
 	quit(1 if _failed > 0 else 0)
@@ -152,6 +153,47 @@ func _woodwork(mesh: ArrayMesh) -> void:
 	dressing.free()
 
 
+## kit_lod.gd: the houses' shadow shapes of a square put together into one,
+## every triangle where it was; what is drawn, or ranged, left alone.
+func _shades() -> void:
+	var group := Node3D.new()
+	var shape := func(at: Vector3, moved := Transform3D.IDENTITY) -> MeshInstance3D:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([at, at + Vector3(1, 0, 0), at + Vector3(0, 1, 0)])
+		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.transform = moved
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		group.add_child(mi)
+		return mi
+	shape.call(Vector3(10, 0, 10))
+	shape.call(Vector3(20, 5, 30))
+	# Mirrored: wound the other way round where it stands.
+	shape.call(Vector3(0, 0, 0), Transform3D(Basis().scaled(Vector3(-1, 1, 1)), Vector3(40, 0, 40)))
+	# In another square; ranged; drawn.
+	var apart: MeshInstance3D = shape.call(Vector3(10 + 4.0 * KitLod.SHADE_CELL, 0, 10))
+	var ranged: MeshInstance3D = shape.call(Vector3(12, 0, 12))
+	ranged.visibility_range_end = 100.0
+	var drawn: MeshInstance3D = shape.call(Vector3(14, 0, 14))
+	drawn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	KitLod._shades(group)
+	var merged := group.get_node_or_null("Shade_0_0") as MeshInstance3D
+	_check("three shadow shapes of a square put together, the rest left", merged != null and group.get_child_count() == 4
+			and apart.get_parent() == group and ranged.get_parent() == group and drawn.get_parent() == group, str(group.get_children()))
+	if merged != null:
+		var points: PackedVector3Array = merged.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		_check("every triangle where it was, a mirrored one rewound", points == PackedVector3Array([
+				Vector3(10, 0, 10), Vector3(11, 0, 10), Vector3(10, 1, 10), Vector3(20, 5, 30), Vector3(21, 5, 30), Vector3(20, 6, 30),
+				Vector3(40, 0, 40), Vector3(40, 1, 40), Vector3(39, 0, 40)]), str(points))
+		_check("still for its shadow only", merged.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				and merged.visibility_range_end == 0.0 and merged.mesh.surface_get_material(0) == null)
+	group.free()
+
+
 ## maps/dither_fade.gd: kit materials written out as faded shaders, a near
 ## and a far form leaving out opposite pixels.
 func _dither() -> void:
@@ -165,6 +207,14 @@ func _dither() -> void:
 	var faded := Dither.material(plain) as ShaderMaterial
 	_check("a kit material gets a faded shader", faded != null and faded.shader.code.contains("dither_at") and faded.shader.code.contains("cull_disabled"))
 	if faded:
+		# (By `TIME`, with its `discard`, Godot would draw it a second time
+		# in the pass for things that move.)
+		_check("its pattern moved on by the frame, not by the shader's clock", faded.shader.code.contains("global uniform float dither_phase;")
+				and faded.shader.code.contains("fract(dither_h + dither_phase)") and not faded.shader.code.contains("TIME"))
+		var timed := Dither.material(plain, true) as ShaderMaterial
+		_check("or by the clock where asked (the bought trees, in step with their cards)", timed != null and timed != faded
+				and timed.shader.code.contains("floor(TIME * 240.0)") and not timed.shader.code.contains("dither_phase")
+				and Dither.material(timed) == timed and Dither.material(faded, true) == faded)
 		_check("its values kept", faded.get_shader_parameter("albedo") == plain.albedo_color and faded.get_shader_parameter("texture_albedo") == plain.albedo_texture
 				and is_equal_approx(float(faded.get_shader_parameter("roughness")), 0.7))
 		_check("made once", Dither.material(plain) == faded and Dither.material(faded) == faded)

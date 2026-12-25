@@ -2,7 +2,7 @@
 
 use crate::control::{mix, Controls, FlightMode, RateController, Rates};
 use crate::dynamics::State;
-use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER};
+use crate::params::{DroneParams, PerRotor, Surfaces, AILERON, ELEVATOR, MAX_ROTORS, MAX_SURFACES, RUDDER, SPOILER};
 use crate::gps::GpsReading;
 use crate::sensors::{Reading, SensorNoise};
 
@@ -141,6 +141,11 @@ pub trait FlightController: Send {
     fn motors_reversed(&self) -> bool {
         false
     }
+    /// Told after a step in which the sim's turtle mode drove the motors
+    /// and the controller, shown a disarmed craft, kept out of it: whether
+    /// the craft is armed. For one that reports its arming from what it is
+    /// shown.
+    fn motors_taken(&mut self, _armed: bool) {}
     /// Its own idea of whether it is armed, its mode and its latest warning.
     /// One that does not say leaves the pilot's arm switch to stand for it.
     fn status(&self) -> FcStatus {
@@ -164,29 +169,42 @@ pub struct BuiltinFc {
     heli: crate::heli::HeliControl,
 }
 
-/// Airspeed the plane's gains are right at, m/s: the surfaces bite with the
-/// square of the speed, so their throws go with its inverse.
-const PLANE_REFERENCE_SPEED: f32 = 15.0;
 /// Below this mass, kg, a multirotor's gains are not turned down for motors
 /// slower than the racer's.
 const LIGHT: f32 = 0.3;
+/// Cutoff of the light quads' relax, Hz: they have stopped within some
+/// 50 ms of the stick's letting go, and an integral held any longer swings
+/// them back (the Kayoumini by 6.3 degrees at 5 Hz, 4.6 at this). The
+/// heavier ones take 85 to 190 ms and keep the rate controller's own.
+const LIGHT_RELAX_CUTOFF: f32 = 10.0;
 /// The plane self-levelling: bank and pitch at full stick, degrees.
 pub const PLANE_LEVEL_BANK: f32 = 45.0;
 pub const PLANE_LEVEL_PITCH: f32 = 25.0;
+/// The steepest bank, rad, and the least airspeed, m/s, the pitch rate of a
+/// level turn is worked out for.
+const TURN_BANK: f32 = 1.05;
+const TURN_SPEED: f32 = 8.0;
 
 impl BuiltinFc {
     /// A plane flown by rates: the sticks ask for a rate of roll and of
     /// pitch, the rudder is the stick's with a little damping, and the
-    /// throttle is the motor's.
+    /// throttle is the motor's. A glider has no motor: its throttle stick
+    /// works the airbrakes, right out with the stick at the bottom and in
+    /// with it at the top, as radio gliders are flown.
+    ///
+    /// The gains are the airframe's ([`crate::params::PlaneTune`]), right at
+    /// its reference speed: the surfaces bite with the square of the speed,
+    /// so their throws go with its inverse.
     fn fly_plane(&mut self, input: &FcInput) -> Outputs {
         let c = input.controls;
         let gyro = input.imu.gyro;
+        let tune = self.params.plane;
         let roll_rate = self.params.max_rate.to_radians();
-        let scale = (PLANE_REFERENCE_SPEED / input.airspeed.max(6.0)).powi(2).min(2.5);
+        let scale = (tune.reference_speed / input.airspeed.max(6.0)).powi(2).min(2.5);
         // Rates as the pilot counts them: roll right, nose up, nose right.
         let (p, q, r) = (-gyro.z, gyro.x, -gyro.y);
         let mut p_wanted = c.roll * roll_rate;
-        let mut q_wanted = -c.pitch * 0.5 * roll_rate;
+        let mut q_wanted = -c.pitch * tune.pitch_share * roll_rate;
         // Self-levelling, as on the multirotors (angle mode, the flying
         // school's help; horizon near the middle of the sticks): the sticks
         // set a bank and a pitch, centred they bring the wings and the nose
@@ -205,26 +223,39 @@ impl BuiltinFc {
             let nosed = up.z.atan2(up.y);
             let quick = 2.5;
             let roll_to = (quick * (c.roll.clamp(-1.0, 1.0) * PLANE_LEVEL_BANK.to_radians() - banked)).clamp(-roll_rate, roll_rate);
-            let nose_to = -(quick * (c.pitch.clamp(-1.0, 1.0) * PLANE_LEVEL_PITCH.to_radians() - nosed)).clamp(-0.5 * roll_rate, 0.5 * roll_rate);
+            let nose_to = -(quick * (c.pitch.clamp(-1.0, 1.0) * PLANE_LEVEL_PITCH.to_radians() - tune.level_nose - nosed))
+                .clamp(-tune.pitch_share * roll_rate, tune.pitch_share * roll_rate);
+            // A level turn at this bank pitches the nose round with it: left
+            // out, the nose hung below where the stick put it and the plane
+            // sank all the way round.
+            let lean = banked.clamp(-TURN_BANK, TURN_BANK);
+            let turning = self.params.gravity / input.airspeed.max(TURN_SPEED) * lean.tan() * lean.sin();
             p_wanted += levelling * (roll_to - p_wanted);
-            q_wanted += levelling * (nose_to - q_wanted);
+            q_wanted += levelling * (nose_to + turning - q_wanted);
         }
         // The rates' errors add up to how far the attitude is from where
         // the sticks have put it: holding that against the trim the plane
         // needs and the propeller's torque is what keeps it where it is left.
         let (p_error, q_error) = (p_wanted - p, q_wanted - q);
+        let ((roll_for, roll_short, roll_held), (pitch_for, pitch_short, pitch_held)) = (tune.roll, tune.pitch);
         if !input.on_ground {
-            self.plane_trim = (self.plane_trim + 0.8 * q_error * input.dt).clamp(-0.5, 0.5);
-            self.plane_bank = (self.plane_bank + 1.2 * p_error * input.dt).clamp(-0.4, 0.4);
+            self.plane_trim = (self.plane_trim + pitch_held * q_error * input.dt).clamp(-0.5, 0.5);
+            self.plane_bank = (self.plane_bank + roll_held * p_error * input.dt).clamp(-0.4, 0.4);
         }
         let mut out = Outputs::OFF;
-        out.surfaces[AILERON] = scale * (0.22 * p_wanted + 0.10 * p_error + self.plane_bank);
-        out.surfaces[ELEVATOR] = scale * (0.30 * q_wanted + 0.20 * q_error + self.plane_trim);
-        out.surfaces[RUDDER] = 0.7 * c.yaw - scale * 0.25 * r;
+        out.surfaces[AILERON] = scale * (roll_for * p_wanted + roll_short * p_error + self.plane_bank);
+        out.surfaces[ELEVATOR] = scale * (pitch_for * q_wanted + pitch_short * q_error + self.plane_trim);
+        out.surfaces[RUDDER] = tune.yaw.0 * c.yaw - scale * tune.yaw.1 * r;
         for s in &mut out.surfaces {
             *s = s.clamp(-1.0, 1.0);
         }
-        out.motors[0] = c.throttle.clamp(0.0, 1.0);
+        if self.params.motors.is_empty() {
+            // Left to itself (the pilot only watching) the brakes stay in.
+            let stick = if c.mode == FlightMode::ViewOnly { 1.0 } else { c.throttle.clamp(0.0, 1.0) };
+            out.surfaces[SPOILER] = 1.0 - stick;
+        } else {
+            out.motors[0] = c.throttle.clamp(0.0, 1.0);
+        }
         out
     }
 
@@ -259,12 +290,20 @@ impl BuiltinFc {
         // The light quads keep the racer's gains though their motors be slower:
         // climbing fast, the air on their props tips them over, and turned
         // down the controller could not hold that off (the Kayoumini rolled
-        // to and fro by 200 deg/s at half throttle, sticks centred).
-        let quicker = if params.mass < LIGHT { 1.0 } else { (racer.motor_lag() / params.motor_lag()).min(1.0) };
+        // to and fro by 200 deg/s at half throttle, sticks centred). Their
+        // integral goes down with the square root of how much slower the
+        // motors are: with all of it the Kayoumini shook a third more
+        // sinking through its own wake (9.3 deg/s against 7.1), with this
+        // 7.6, and it still holds the climb steady.
+        let slower = (racer.motor_lag() / params.motor_lag()).min(1.0);
+        let (quicker, steadier) = if params.mass < LIGHT { (1.0, slower.sqrt()) } else { (slower, slower * slower) };
         for (gains, weaker) in pid.gains.iter_mut().zip(weaker.to_array()) {
             gains.p *= weaker * quicker;
-            gains.i *= weaker * quicker * quicker;
+            gains.i *= weaker * steadier;
             gains.d *= weaker;
+        }
+        if params.mass < LIGHT {
+            pid.relax_cutoff = LIGHT_RELAX_CUTOFF;
         }
         Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false, heli: Default::default() }
     }
@@ -275,14 +314,23 @@ impl FlightController for BuiltinFc {
         let c = input.controls;
         self.armed = c.armed;
         // A helicopter's controls keep working with the motor stopped (its
-        // throttle hold), to land it in autorotation.
-        if !c.armed && !(self.params.is_heli() && !input.on_ground) {
+        // throttle hold), to land it in autorotation, and a plane's to
+        // glide it down.
+        let glides = self.params.is_heli() || self.params.is_plane();
+        if !c.armed && !(glides && !input.on_ground) {
             self.pid.reset();
             self.heli.reset();
+            // What the plane had found it needs is for the flight it was
+            // found in.
+            (self.plane_trim, self.plane_bank) = (0.0, 0.0);
             return Outputs::OFF;
         }
         if self.params.is_plane() {
-            return self.fly_plane(input);
+            let mut out = self.fly_plane(input);
+            if !c.armed {
+                out.motors[0] = 0.0;
+            }
+            return out;
         }
         if input.on_ground && c.throttle < 0.03 {
             self.pid.reset_integral();
@@ -317,6 +365,14 @@ impl FlightController for BuiltinFc {
             setpoint.x += levelling * (-pitch - setpoint.x);
             setpoint.z += levelling * (-roll - setpoint.z);
             setpoint.y *= 1.0 - 0.5 * levelling;
+            // Yawing about its own mast a tilted craft swings its bank
+            // round into pitch, and the levelling, forever behind, holds
+            // neither. Turned about "up" as the craft sees it, the tilt
+            // stays where it is. (Not past 60 degrees over, where there is
+            // little of the yaw left about "up".)
+            let about_up = setpoint.y * up.y.max(0.0) / (up.y * up.y).max(0.25);
+            setpoint.x += levelling * about_up * up.x;
+            setpoint.z += levelling * about_up * up.z;
         }
         if let Some(h) = &self.params.heli {
             let (motors, surfaces) = self.heli.step(
@@ -333,7 +389,7 @@ impl FlightController for BuiltinFc {
         }
         let demand = self.pid.update(setpoint, input.imu.gyro, input.dt);
         // The mixer works in thrust; thrust goes roughly with the square of
-        // the ESC signal.
+        // the ESC signal, which is what the throttle stick sets.
         mix(&self.params, c.throttle, demand).map(f32::sqrt).into()
     }
 
@@ -350,6 +406,10 @@ impl FlightController for BuiltinFc {
 
     fn takes_orders_from_elsewhere(&self) -> bool {
         false
+    }
+
+    fn motors_taken(&mut self, armed: bool) {
+        self.armed = armed;
     }
 
     /// Armed whenever it is given the arm: it never refuses.
@@ -389,6 +449,44 @@ mod tests {
         };
         assert_eq!(step(true), FcStatus { armed: Some(true), ..FcStatus::default() });
         assert_eq!(step(false).armed, Some(false));
+    }
+
+    /// What the plane has found it needs to hold its attitude goes with the
+    /// flight: disarmed on the ground it is forgotten, not carried into
+    /// the next take-off.
+    #[test]
+    fn a_plane_forgets_its_trim_when_disarmed_on_the_ground() {
+        let mut fc = BuiltinFc::new(crate::Airframe::Plane.params());
+        let state = State::default();
+        let step = |fc: &mut BuiltinFc, armed: bool, on_ground: bool, pitch: f32| {
+            let controls = Controls { throttle: 0.6, pitch, armed, ..Controls::default() };
+            fc.step(&FcInput {
+                controls: &controls,
+                imu: Reading::default(),
+                noise: crate::sensors::SensorNoise::default(),
+                vibration_reference: 3400.0,
+                state: &state,
+                on_ground,
+                airspeed: 15.0,
+                time: 0.0,
+                dt: 0.001,
+                level: false,
+                range: None,
+                flow: None,
+                gps: crate::GpsReading::ideal(&state),
+            })
+        };
+        // A second of stick it does not answer, in the air.
+        for _ in 0..1000 {
+            step(&mut fc, true, false, -0.5);
+        }
+        assert!(fc.plane_trim > 0.1, "{}", fc.plane_trim);
+        // Disarmed in the air it keeps it, and its surfaces, the motor off.
+        let out = step(&mut fc, false, false, -0.5);
+        assert!(fc.plane_trim > 0.1 && out.surfaces[ELEVATOR] > 0.1 && out.motors[0] == 0.0, "{out:?}");
+        // Down and disarmed: gone, and everything off.
+        assert_eq!(step(&mut fc, false, true, -0.5), Outputs::OFF);
+        assert_eq!((fc.plane_trim, fc.plane_bank), (0.0, 0.0));
     }
 
     /// A controller that says nothing of itself leaves it to the switch.

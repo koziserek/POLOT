@@ -7,7 +7,7 @@ use crate::rangefinder::Rangefinder;
 use crate::gps::Gps;
 use crate::optical_flow::OpticalFlow;
 use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
-use crate::sensors::{Disturbances, SensorNoise};
+use crate::sensors::{Disturbances, Gusts, SensorNoise};
 use crate::world::{Hit, World};
 use std::sync::Arc;
 
@@ -19,8 +19,13 @@ pub struct Sim {
     pub state: State,
     /// What there is to crash into. Level ground unless replaced.
     pub world: Arc<World>,
-    /// Steady wind, world frame, m/s.
+    /// The wind as it blows on the average, world frame, m/s.
     pub wind: Vec3,
+    /// Whether the wind gusts round that (it does unless turned off): by
+    /// about a third of its speed, mostly along it, over seconds.
+    pub gusts: bool,
+    /// The wind at the latest step, gusts and all, m/s.
+    pub wind_now: Vec3,
     /// How the battery behaves: never sagging or running down, sagging
     /// under load only, or as a real pack.
     pub battery: crate::dynamics::BatteryMode,
@@ -52,7 +57,8 @@ pub struct Sim {
     /// The downward optical flow sensor beside it, whose readings go to
     /// the flight controller and to the pilot's readout.
     pub flow: OpticalFlow,
-    /// What the held height has learnt about the throttle it takes.
+    /// What the held height has learnt about the thrust it takes, as a
+    /// share of the hover's.
     hold_trim: f32,
     /// Simulated time since the last reset, s.
     pub time: f64,
@@ -62,8 +68,13 @@ pub struct Sim {
     dt: f32,
     hits: Vec<Hit>,
     disturbances: Disturbances,
+    gust: Gusts,
     /// On the catapult: for how long so far, and the heading it points along.
     launching: Option<(f32, f32)>,
+    /// A force on the craft from outside, for the steps it is left set: a
+    /// tow line's ([`crate::tow::Pair`] sets it each step). `None`, as it
+    /// is unless something sets it, nothing pulls.
+    pub pull: Option<crate::dynamics::Pull>,
 }
 
 impl Default for Sim {
@@ -127,11 +138,11 @@ impl Sim {
                 let stick = c.throttle * 2.0 - 1.0;
                 let asked = stick.signum() * ((stick.abs() - 0.15) / 0.85).max(0.0) * Self::HOLD_CLIMB;
                 let error = asked - self.state.velocity.y;
-                let hover = self.params.hover_throttle();
-                self.hold_trim = (self.hold_trim + 0.3 * hover * error * self.dt).clamp(-0.5 * hover, 0.5 * hover);
+                // Thrust as a multiple of the hover's, and the stick for it.
+                self.hold_trim = (self.hold_trim + 0.3 * error * self.dt).clamp(-0.5, 0.5);
                 // Banked, less of the thrust holds the craft up.
                 let upright = (self.state.rotation * Vec3::Y).y.max(0.5);
-                c.throttle = ((hover + 0.35 * hover * error + self.hold_trim) / upright).clamp(0.0, 1.0);
+                c.throttle = self.params.throttle_for_thrust((1.0 + 0.35 * error + self.hold_trim) / upright);
             }
         }
         c
@@ -165,6 +176,8 @@ impl Sim {
             state: State::default(),
             world: Arc::new(World::flat_ground()),
             wind: Vec3::ZERO,
+            gusts: true,
+            wind_now: Vec3::ZERO,
             battery: crate::dynamics::BatteryMode::default(),
             sensor_noise: SensorNoise::default(),
             gps: Gps::default(),
@@ -183,7 +196,9 @@ impl Sim {
             dt: Self::DT,
             hits: Vec::new(),
             disturbances,
+            gust: Gusts::default(),
             launching: None,
+            pull: None,
         }
     }
 
@@ -200,8 +215,11 @@ impl Sim {
         self.rangefinder.reset();
         self.flow.reset();
         self.disturbances = Self::disturbances_for(&self.params);
+        self.gust = Gusts::default();
+        self.wind_now = self.wind;
         self.gps.reset();
         self.launching = None;
+        self.pull = None;
         self.motor_commands = [0.0; MAX_ROTORS];
         self.surface_commands = [0.0; MAX_SURFACES];
         self.on_ground = false;
@@ -210,8 +228,10 @@ impl Sim {
 
     /// Send a plane that is standing on the ground into the air as a
     /// catapult would, for where there is no room to take off: up a short
-    /// ramp along its heading, leaving it at flying speed. Does nothing to a
-    /// multirotor or to a plane already flying.
+    /// ramp along its heading, leaving it at flying speed; a glider is
+    /// pulled on up a line besides, to the height a winch gives it
+    /// ([`crate::params::Launch`]). Does nothing to a multirotor or to a
+    /// plane already flying.
     pub fn launch(&mut self) {
         if self.params.is_plane() && self.on_ground && self.launching.is_none() {
             self.launching = Some((0.0, self.state.yaw()));
@@ -223,23 +243,59 @@ impl Sim {
     /// where it is stays true.
     fn ride_the_catapult(&mut self, elapsed: f32, yaw: f32, dt: f32) {
         // The nose comes up to the ramp's slope in the first tenth of a
-        // second; the push lasts four tenths.
-        const SLOPE: f32 = 0.2;
-        const PUSH: f32 = 32.0;
+        // second; the push lasts four tenths (the airframe's `launch`).
+        let crate::params::Launch { push, seconds, slope, line, .. } = self.params.launch;
+        if line > 0.0 {
+            return self.ride_the_line(elapsed, yaw, dt);
+        }
         let raise = (elapsed / 0.1).min(1.0);
-        let pitch = SLOPE * raise * raise * (3.0 - 2.0 * raise);
-        let pitch_rate = if raise < 1.0 { SLOPE * 6.0 * raise * (1.0 - raise) / 0.1 } else { 0.0 };
+        let pitch = slope * raise * raise * (3.0 - 2.0 * raise);
+        let pitch_rate = if raise < 1.0 { slope * 6.0 * raise * (1.0 - raise) / 0.1 } else { 0.0 };
         let s = &mut self.state;
         s.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
         s.angular_velocity = Vec3::new(pitch_rate, 0.0, 0.0);
-        let push = s.rotation * Vec3::NEG_Z * PUSH;
+        let push = s.rotation * Vec3::NEG_Z * push;
         s.velocity += push * dt;
         s.position += s.velocity * dt;
         // What the accelerometer reads: the push, and the ramp holding
         // the plane up.
         s.accel_body = s.rotation.inverse() * (push + Vec3::Y * self.params.gravity);
         self.on_ground = false;
-        self.launching = (elapsed + dt < 0.4).then_some((elapsed + dt, yaw));
+        self.launching = (elapsed + dt < seconds).then_some((elapsed + dt, yaw));
+    }
+
+    /// One step of a glider's launch on a line (a winch, a bungee): it runs
+    /// a few metres along the ground gathering speed, the nose comes up to
+    /// the line's slope, it is pulled up it at the speed it has, and over
+    /// the last second and a half the nose comes down to a shallow climb,
+    /// where the line falls away. Carried, as on the catapult, its sensors
+    /// feeling all of it.
+    fn ride_the_line(&mut self, elapsed: f32, yaw: f32, dt: f32) {
+        /// How long the nose takes to come up, and to come down again, s,
+        /// and the climb it is let go in, as a share of the slope.
+        const RAISE: f32 = 0.8;
+        const LOWER: f32 = 1.5;
+        const LET_GO: f32 = 0.15;
+        let crate::params::Launch { push, seconds, slope, line, .. } = self.params.launch;
+        let whole = seconds + line;
+        let ease = |x: f32| {
+            let x = x.clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let slope_at = |t: f32| slope * ease(t / RAISE) * (1.0 - (1.0 - LET_GO) * ease((t - (whole - LOWER)) / LOWER));
+        let speed_at = |t: f32| push * t.min(seconds);
+        let (pitch, later) = (slope_at(elapsed), slope_at(elapsed + dt));
+        let s = &mut self.state;
+        let before = s.velocity;
+        s.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+        s.angular_velocity = Vec3::new((later - pitch) / dt, 0.0, 0.0);
+        s.velocity = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(later) * Vec3::NEG_Z * speed_at(elapsed + dt);
+        s.position += s.velocity * dt;
+        // What the accelerometer reads: how its velocity changes, and the
+        // line and the wing holding it up.
+        s.accel_body = s.rotation.inverse() * ((s.velocity - before) / dt + Vec3::Y * self.params.gravity);
+        self.on_ground = false;
+        self.launching = (elapsed + dt < whole).then_some((elapsed + dt, yaw));
     }
 
     /// While paused: the flight controller is told so, in place of a step.
@@ -252,12 +308,14 @@ impl Sim {
         let dt = self.dt;
         let tutored = self.tutored(controls);
         let controls = &tutored;
+        let gust = self.gust.step(self.wind, dt);
+        self.wind_now = if self.gusts { self.wind + gust } else { self.wind };
         let imu = self
             .disturbances
             .sample(&self.state, &self.sensor_noise, dt);
         let range = self.rangefinder.step(&self.world, self.state.position, self.state.rotation, dt);
         let flow = self.flow.step(&self.world, &self.state, imu.gyro, dt);
-        let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind);
+        let through_air = self.state.rotation.inverse() * (self.state.velocity - self.wind_now);
         let gps = self.gps.update(&self.state, &self.world, self.time);
         let turtle = self.turtle && !self.params.is_plane() && !self.params.is_heli();
         // In turtle mode the flight controller sees a disarmed craft and
@@ -269,7 +327,7 @@ impl Sim {
             noise: self.sensor_noise,
             vibration_reference: self.disturbances.vibration_reference(),
             state: &self.state,
-            on_ground: self.on_ground,
+            on_ground: self.on_ground || (self.launching.is_some() && self.params.launch.carried),
             airspeed: -through_air.z,
             time: self.time,
             dt,
@@ -281,6 +339,7 @@ impl Sim {
 
         if turtle {
             motors = if controls.armed { self.turtle_motors(controls) } else { [0.0; MAX_ROTORS] };
+            self.fc.motors_taken(controls.armed);
         }
         self.motor_commands = motors;
         self.surface_commands = surfaces;
@@ -298,7 +357,7 @@ impl Sim {
         if self.noclip {
             self.on_ground = false;
         } else {
-            self.move_and_collide(before.position, dt);
+            self.move_and_collide(&before, dt);
         }
         if !self.state.is_sound() {
             self.recover(before);
@@ -358,8 +417,10 @@ impl Sim {
     }
 
     fn surroundings(&mut self, dt: f32) -> Surroundings {
-        // Ground effect fades out within a couple of prop diameters.
-        let reach = 4.0 * self.params.prop_radius;
+        // No further down than ground effect reaches. (The helicopter's
+        // rotor has its own, which looks as far as it always did.)
+        let radii = if self.params.is_heli() { 4.0 } else { crate::dynamics::GROUND_EFFECT_REACH };
+        let reach = radii * self.params.prop_radius;
         let s = &self.state;
         let mut clearance = [f32::INFINITY; MAX_ROTORS];
         for (clear, m) in clearance.iter_mut().zip(&self.params.motors) {
@@ -369,11 +430,12 @@ impl Sim {
             }
         }
         Surroundings {
-            wind: self.wind,
+            wind: self.wind_now,
             clearance,
             turbulence: self.disturbances.turbulence(&self.state.rotor_speed, dt),
             reversed: false,
             battery: self.battery,
+            pull: self.pull,
         }
     }
 
@@ -381,7 +443,8 @@ impl Sim {
     /// the move is long for the spheres the craft is made of: looked at only
     /// at its end, a small quad diving (its spheres 16 mm, 25 mm a step) went
     /// through the ground now and then. The step ends at the first touch.
-    fn move_and_collide(&mut self, from: Vec3, dt: f32) {
+    fn move_and_collide(&mut self, before: &State, dt: f32) {
+        let from = before.position;
         let to = self.state.position;
         let way = from.distance(to) / (0.5 * self.params.collision_radius);
         // (Not finite: a step gone wrong, undone after this.)
@@ -392,7 +455,7 @@ impl Sim {
             } else {
                 self.state.position = to;
             }
-            if self.collide(dt) {
+            if self.collide(before, dt) {
                 break;
             }
         }
@@ -401,7 +464,8 @@ impl Sim {
     /// Rigid-body contact with the world; whether there was any. The airframe is five spheres (one
     /// under each motor, one in the middle); each touching sphere gets an impulse at
     /// its contact point, so glancing and off-centre hits spin the quad.
-    fn collide(&mut self, dt: f32) -> bool {
+    /// `before` is the state the step set out from.
+    fn collide(&mut self, before: &State, dt: f32) -> bool {
         let p = &self.params;
         let s = &mut self.state;
         let radius = p.collision_radius;
@@ -415,8 +479,11 @@ impl Sim {
         let mut push_out = Vec3::ZERO;
         self.on_ground = false;
         let mut touching = false;
-        // The contact points the ground has pushed back at this step.
+        // The contact points the ground has pushed back at this step, and
+        // which way it pushed (the sum of its normals there).
         let mut pressed: u32 = 0;
+        let mut ground = Vec3::ZERO;
+        let mut held = None;
 
         // A few passes let simultaneous contacts (all feet on the ground)
         // settle against each other.
@@ -454,6 +521,7 @@ impl Sim {
                     let jn = -(1.0 + bounce) * approach / k;
                     if n.y > 0.7 {
                         pressed |= 1 << point;
+                        ground += n;
                     }
                     velocity += n * (jn * inv_mass);
                     spin += inv_inertia(r.cross(n * jn));
@@ -463,18 +531,26 @@ impl Sim {
                     let slide = at_contact - n * at_contact.dot(n);
                     let speed = slide.length();
                     if speed > 1e-4 {
-                        let t = slide / speed;
-                        let kt = inv_mass + t.dot(inv_inertia(r.cross(t)).cross(r));
-                        // A wheel rolls fore and aft and grips sideways.
-                        let grip = if point < p.wheels {
-                            let along = t.dot(rotation * Vec3::NEG_Z);
-                            p.friction * (0.04 + 0.96 * (1.0 - along * along))
+                        // A wheel rolls fore and aft and grips sideways:
+                        // each way is held back by its own grip. (Taken
+                        // together along the slide, the least rocking from
+                        // side to side made a wheel grip fore and aft as
+                        // if it slid sideways: the plane did not roll off
+                        // with three times the thrust it takes.)
+                        let ahead = rotation * Vec3::NEG_Z;
+                        let ahead = (ahead - n * ahead.dot(n)).normalize_or_zero();
+                        let ways = if point < p.wheels && ahead != Vec3::ZERO {
+                            [(ahead, p.friction * wheel_grip(1.0)), (n.cross(ahead), p.friction * wheel_grip(0.0))]
                         } else {
-                            p.friction
+                            [(slide / speed, p.friction), (Vec3::ZERO, 0.0)]
                         };
-                        let jt = (speed / kt).min(grip * jn);
-                        velocity -= t * (jt * inv_mass);
-                        spin -= inv_inertia(r.cross(t * jt));
+                        for (t, grip) in ways {
+                            let sliding = slide.dot(t);
+                            let kt = inv_mass + t.dot(inv_inertia(r.cross(t)).cross(r));
+                            let jt = (sliding.abs() / kt).min(grip * jn) * sliding.signum();
+                            velocity -= t * (jt * inv_mass);
+                            spin -= inv_inertia(r.cross(t * jt));
+                        }
                     }
                 }
             }
@@ -492,18 +568,79 @@ impl Sim {
         // its side in a quarter of a minute), and its accelerometer and gyro
         // chattered, which a firmware's estimator takes for flight. Lifting
         // off, or tipping over an edge, fewer feet are pressed and this
-        // does not hold it.
+        // does not hold it. Nor does it hold what the ground could not: a
+        // craft pushed along it (by a slope, the wind, its own propeller)
+        // harder than its feet grip slides or rolls off, and one turned
+        // harder than its weight on its feet resists turns, as the passes
+        // above have it. (Held whatever the push, the plane would not taxi
+        // below half throttle and a quad sat on a slope of 40 degrees.)
         if pressed.count_ones() >= 3 && velocity.length() < 0.05 && spin.length() < 0.2 {
-            velocity = Vec3::ZERO;
-            spin = Vec3::ZERO;
+            // What this step's forces would do to the craft were it free:
+            // how hard they press it on the ground, and push it along it.
+            let free = rotation * s.accel_body - Vec3::Y * p.gravity;
+            let normal = ground.normalize_or_zero();
+            let load = -free.dot(normal);
+            let push = free + normal * load;
+            // Its wheels, as far as it stands on them, roll with a push
+            // fore and aft.
+            let wheels = (1u32 << p.wheels) - 1;
+            let feet = pressed.count_ones() as f32;
+            let on_wheels = (pressed & wheels).count_ones() as f32 / feet;
+            let along = push.normalize_or_zero().dot(rotation * Vec3::NEG_Z);
+            let grip = p.friction * (1.0 - on_wheels * (1.0 - wheel_grip(along)));
+            // And how they would turn it. The ground holds against being
+            // tipped by pushing back off-centre, as far out as the feet
+            // stand (whichever way: which of them are pressed changes from
+            // step to step), and against being turned round by friction.
+            let weight = p.mass * load;
+            let turn = rotation * (p.inertia * (s.angular_velocity - before.angular_velocity)) / dt;
+            let round = turn.dot(normal);
+            let off_centre = (turn - normal * round).length() / weight;
+            let (mut furthest, mut mean) = (0.0f32, 0.0);
+            for (point, &local) in p.contact_points.iter().enumerate() {
+                if pressed & (1 << point) != 0 {
+                    let foot = rotation * local;
+                    let out = (foot - normal * foot.dot(normal)).length();
+                    furthest = furthest.max(out);
+                    mean += out / feet;
+                }
+            }
+            let stands = push.length() <= grip * load
+                && off_centre <= furthest
+                && round.abs() <= p.friction * weight * mean;
+            if stands {
+                velocity = Vec3::ZERO;
+                spin = Vec3::ZERO;
+                held = Some(normal);
+            }
         }
         // The accelerometer feels the hit.
         s.accel_body += rotation.inverse() * ((velocity - s.velocity) / dt);
         s.velocity = velocity;
         s.angular_velocity = rotation.inverse() * spin;
         s.position += push_out;
+        let rested = before.velocity == Vec3::ZERO && before.angular_velocity == Vec3::ZERO;
+        if let (Some(normal), true) = (held, rested) {
+            // Held from rest, it has not turned or slid this step either:
+            // only come to rest on the ground, along its normal. (The
+            // little each step moved it before it was stopped added up: a
+            // plane at a tenth of the throttle crept forward a millimetre
+            // in 5 s, a helicopter spooling up turned 23 degrees in 10 s.)
+            // Not from rest, the step's motion is what settles it on its
+            // feet.
+            let moved = s.position - before.position;
+            s.position = before.position + normal * moved.dot(normal);
+            s.rotation = before.rotation;
+        }
         true
     }
+}
+
+/// How well a wheel grips, as a share of the friction of what it stands on,
+/// against a push whose direction lies `along` its rolling (the cosine of
+/// the angle between them): all of it sideways, a twenty-fifth fore and aft.
+fn wheel_grip(along: f32) -> f32 {
+    0.04 + 0.96 * (1.0 - along * along)
 }
 
 #[cfg(test)]
@@ -663,6 +800,21 @@ mod tests {
         run(&mut sim, 2.0, &Controls::default());
         assert!(up(&sim) > 0.9, "should rest upright, up.y = {}", up(&sim));
         assert!(sim.on_ground);
+    }
+
+    /// In turtle mode the built-in controller is shown a disarmed craft, to
+    /// keep out of it, and still says the craft is armed while it is: its
+    /// motors run. (The HUD and the flight log had it disarmed.)
+    #[test]
+    fn turtle_mode_reports_the_craft_armed() {
+        let mut sim = Sim::default();
+        sim.reset(Vec3::new(0.0, 0.3, 0.0), 0.0);
+        sim.turtle = true;
+        run(&mut sim, 0.1, &Controls { roll: 1.0, armed: true, ..Default::default() });
+        assert!(sim.motor_commands.iter().any(|&m| m > 0.0));
+        assert_eq!(sim.fc.status().armed, Some(true));
+        run(&mut sim, 0.1, &Controls { roll: 1.0, ..Default::default() });
+        assert_eq!(sim.fc.status().armed, Some(false));
     }
 
     #[test]
@@ -977,10 +1129,286 @@ mod tests {
             near > 1.1 * free && near < 1.4 * free,
             "free {free}, near {near}"
         );
-        assert!(
-            (lift(0.25) / free - 1.0).abs() < 0.01,
-            "should be gone by two diameters up"
-        );
+        // As measured on quads: about a tenth more two rotor radii up.
+        let r = p.prop_radius;
+        let two = lift(2.0 * r) / free;
+        assert!((1.09..1.12).contains(&two), "two radii up: {two}");
+        // Capped close to the ground, where the craft stands: a quarter.
+        assert!((1.24..1.26).contains(&(near / free)) && lift(0.01) == near, "{}", near / free);
+        // From there it falls away with height, without a jump, and has
+        // gone altogether where the sim stops looking for the ground.
+        let mut last = near / free;
+        for hundredths in 50..=900 {
+            let now = lift(0.01 * hundredths as f32 * r) / free;
+            assert!(now <= last + 1e-5 && last - now < 0.01, "{hundredths}: {last} -> {now}");
+            last = now;
+        }
+        assert_eq!(lift(crate::dynamics::GROUND_EFFECT_REACH * r), free);
+        for (radii, gain) in [(3.0, 0.045), (4.0, 0.025), (6.0, 0.011)] {
+            let now = lift(radii * r) / free - 1.0;
+            assert!((now - gain).abs() < 0.003, "{radii} radii up: {now}");
+        }
+    }
+
+    #[test]
+    fn ground_effect_leaves_an_idling_craft_on_the_pad_and_a_low_hover_alone() {
+        for airframe in crate::Airframe::ALL {
+            let p = airframe.params();
+            if p.is_plane() || p.is_heli() {
+                continue;
+            }
+            // Armed, throttle shut, for five seconds: it never leaves the pad.
+            let mut sim = Sim::new(p.clone());
+            sim.reset(Vec3::new(0.0, p.stance(), 0.0), 0.0);
+            let idle = armed(0.0);
+            run(&mut sim, 0.5, &idle);
+            for _ in 0..5000 {
+                sim.step(&idle);
+                assert!(sim.on_ground && (sim.state.position.y - p.stance()).abs() < 1e-3, "{airframe:?}: {}", sim.state.position);
+            }
+            // Hovering with its feet a propeller's width off the ground
+            // takes within a tenth of the thrust it takes in free air.
+            let hub = p.stance() + p.motors[0].position.y + 2.0 * p.prop_radius;
+            let gain = crate::dynamics::ground_effect_gain(p.prop_radius, hub);
+            assert!(gain < 0.10, "{airframe:?}: {gain}");
+        }
+    }
+
+    #[test]
+    fn it_lands_from_a_slow_descent_without_bouncing() {
+        for airframe in [crate::Airframe::Racer, crate::Airframe::Whoop, crate::Airframe::Kayoumini, crate::Airframe::Heavy] {
+            let p = airframe.params();
+            let mut sim = Sim::new(p.clone());
+            sim.reset(Vec3::new(0.0, p.stance() + 1.0, 0.0), 0.0);
+            // The tutor holds a rate of descent of 0.6 m/s; on the ground
+            // with the stick low it shuts the throttle.
+            sim.tutor = Sim::TUTOR_LEVEL | Sim::TUTOR_HOLD_HEIGHT;
+            let down = armed(0.3);
+            let (mut landed, mut highest_after) = (None, 0.0f32);
+            for step in 0..6000 {
+                sim.step(&down);
+                if landed.is_none() && sim.on_ground {
+                    landed = Some(step);
+                }
+                if landed.is_some() {
+                    highest_after = highest_after.max(sim.state.position.y - p.stance());
+                }
+            }
+            let landed = landed.unwrap_or_else(|| panic!("{airframe:?} never came down: {}", sim.state.position));
+            println!("{airframe:?}: down after {landed} ms, highest after that {highest_after:.3} m");
+            assert!(sim.on_ground && highest_after < 0.05, "{airframe:?} came back up by {highest_after} m");
+            assert!((sim.state.rotation * Vec3::Y).y > 0.99, "{airframe:?} fell over");
+        }
+    }
+
+    /// Lift of the rotors turning as they do in the hover, as a share of
+    /// the weight, with the craft sinking at `sink` times the speed of
+    /// their downwash there (climbing, if negative) and no turbulence.
+    fn lift_sinking(p: &DroneParams, sink: f32) -> f32 {
+        let each = p.mass * p.gravity / p.rotors() as f32;
+        let disc = std::f32::consts::PI * p.prop_radius * p.prop_radius;
+        let downwash = (each / (2.0 * p.air_density * disc)).sqrt();
+        let mut s = State {
+            rotor_speed: [(each / p.thrust_coeff).sqrt(); MAX_ROTORS],
+            velocity: Vec3::new(0.0, -sink * downwash, 0.0),
+            ..State::default()
+        };
+        s.integrate(p, [0.0; MAX_ROTORS], [0.0; 4], &Surroundings::default(), 1e-6);
+        // Without the frame's own drag.
+        let drag = 0.5 * p.air_density * p.drag_area.y * (sink * downwash).abs() * sink * downwash;
+        (s.accel_body.y * p.mass - drag) / (p.mass * p.gravity)
+    }
+
+    #[test]
+    fn sinking_into_its_own_wake_a_rotor_loses_a_fifth_of_its_thrust() {
+        use crate::Airframe;
+        for airframe in [Airframe::Racer, Airframe::Whoop, Airframe::Air75, Airframe::Kayoumini, Airframe::Three, Airframe::LongRange] {
+            let p = airframe.params();
+            assert!((lift_sinking(&p, 0.0) - 1.0).abs() < 0.01, "{airframe:?} in the hover");
+            // At about the downwash's own speed: 0.80 of the hover's thrust.
+            for sink in [0.8, 1.0, 1.3] {
+                let lift = lift_sinking(&p, sink);
+                assert!((0.75..0.85).contains(&lift), "{airframe:?} sinking at {sink}: {lift}");
+            }
+            // In and out of it without a jump, never much above the hover's
+            // thrust, and above it again once the wake is left behind.
+            let mut last = lift_sinking(&p, -1.0);
+            let mut most = 0.0f32;
+            for hundredths in -99..=300 {
+                let now = lift_sinking(&p, 0.01 * hundredths as f32);
+                assert!((now - last).abs() < 0.012, "{airframe:?} at {hundredths}: {last} -> {now}");
+                most = most.max(now);
+                last = now;
+            }
+            assert!(most < 1.11, "{airframe:?}: {most}");
+            assert!(lift_sinking(&p, 2.6) > 1.0, "{airframe:?} past its wake");
+        }
+    }
+
+    #[test]
+    fn a_throttle_punch_arrests_a_descent_through_the_wake() {
+        // Sinking at 5 m/s on the hover's throttle for a second, the
+        // rotors in their wake; then full throttle. Height lost before it
+        // stops sinking: 0.33 m (the racer) to 1.39 m (the twelve-rotor).
+        for airframe in crate::Airframe::ALL {
+            let p = airframe.params();
+            if p.is_plane() || p.is_heli() {
+                continue;
+            }
+            let mut sim = Sim::new(p.clone());
+            sim.reset(Vec3::new(0.0, 300.0, 0.0), 0.0);
+            let hover = armed(p.hover_throttle());
+            run(&mut sim, 1.5, &hover);
+            for _ in 0..1000 {
+                sim.step(&hover);
+                sim.state.velocity = Vec3::new(0.0, -5.0, 0.0);
+            }
+            let from = sim.state.position.y;
+            let mut stopped = None;
+            for step in 0..3000 {
+                sim.step(&armed(1.0));
+                if sim.state.velocity.y >= 0.0 {
+                    stopped = Some(step);
+                    break;
+                }
+            }
+            let lost = from - sim.state.position.y;
+            println!("{airframe:?}: stopped after {stopped:?} ms, {lost:.2} m lower");
+            assert!(stopped.is_some() && lost < 1.6, "{airframe:?}: {stopped:?}, {lost} m");
+            assert!((sim.state.rotation * Vec3::Y).y > 0.9, "{airframe:?} tipped over");
+        }
+    }
+
+    #[test]
+    fn a_craft_at_rest_on_level_ground_stays_exactly_still() {
+        // Armed, throttle shut, noisy sensors, ten seconds: not a hair's
+        // breadth of creep and nothing for an estimator to take for flight.
+        for airframe in crate::Airframe::ALL {
+            let p = airframe.params();
+            let mut sim = Sim::new(p.clone());
+            sim.reset(Vec3::new(0.0, p.stance(), 0.0), 0.3);
+            let idle = armed(0.0);
+            run(&mut sim, 1.0, &idle);
+            let (at, facing) = (sim.state.position, sim.state.rotation);
+            for step in 0..10_000 {
+                sim.step(&idle);
+                let s = &sim.state;
+                assert!(
+                    s.velocity == Vec3::ZERO && s.angular_velocity == Vec3::ZERO && s.rotation == facing,
+                    "{airframe:?}, step {step}: {s:?}"
+                );
+                assert!((s.position - at).length() < 1e-5, "{airframe:?}, step {step}: {} from {at}", s.position);
+            }
+            // A breeze that its feet hold against changes nothing.
+            sim.wind = Vec3::new(3.0, 0.0, 1.0);
+            run(&mut sim, 5.0, &idle);
+            assert!(sim.state.velocity == Vec3::ZERO && (sim.state.position - at).length() < 1e-5, "{airframe:?} in a breeze");
+        }
+    }
+
+    /// A slope of `degrees`, falling away towards -Z, and a sim of
+    /// `airframe` set down on it at rest.
+    fn on_a_slope(airframe: crate::Airframe, degrees: f32) -> Sim {
+        let tilt = Quat::from_rotation_x(degrees.to_radians());
+        let mut world = World::default();
+        world.add_box(Vec3::ZERO, tilt, Vec3::new(400.0, 1.0, 400.0));
+        let p = airframe.params();
+        let mut sim = Sim::new(p.clone());
+        sim.world = Arc::new(world);
+        sim.reset(tilt * Vec3::Y * (0.5 + p.stance() + 0.002), 0.0);
+        sim.state.rotation = tilt;
+        sim
+    }
+
+    #[test]
+    fn a_quad_slides_down_a_slope_steeper_than_its_feet_hold_and_stays_on_a_gentler_one() {
+        use crate::Airframe;
+        for airframe in [Airframe::Racer, Airframe::Whoop, Airframe::Kayoumini] {
+            let holds_to = airframe.params().friction.atan().to_degrees();
+            // Five degrees less than friction holds: it stays where it is put.
+            let mut sim = on_a_slope(airframe, holds_to - 5.0);
+            let from = sim.state.position;
+            run(&mut sim, 3.0, &Controls::default());
+            let moved = sim.state.position.distance(from);
+            assert!(moved < 0.03 && sim.state.velocity == Vec3::ZERO, "{airframe:?} on {} degrees: {moved} m", holds_to - 5.0);
+            // Five degrees more: off it goes, and keeps going.
+            let mut sim = on_a_slope(airframe, holds_to + 5.0);
+            let from = sim.state.position;
+            run(&mut sim, 3.0, &Controls::default());
+            let moved = sim.state.position.distance(from);
+            println!("{airframe:?} on {:.0} degrees: {moved:.2} m in 3 s", holds_to + 5.0);
+            assert!(moved > 1.0 && sim.state.velocity.length() > 0.5, "{airframe:?} on {} degrees: {moved} m", holds_to + 5.0);
+        }
+    }
+
+    #[test]
+    fn a_gale_blows_a_light_quad_along_the_ground_and_a_breeze_does_not() {
+        // The Kayoumini's feet hold 0.50 N; a wind of 30 m/s on its side
+        // is 1.32 N, one of 10 m/s 0.15 N.
+        let p = crate::Airframe::Kayoumini.params();
+        let blown = |wind: f32| {
+            let mut sim = Sim::new(p.clone());
+            sim.gusts = false;
+            sim.reset(Vec3::new(0.0, p.stance(), 0.0), 0.0);
+            sim.wind = Vec3::new(wind, 0.0, 0.0);
+            run(&mut sim, 3.0, &Controls::default());
+            sim.state.position.x
+        };
+        assert!(blown(10.0) < 0.01, "{} m", blown(10.0));
+        assert!(blown(30.0) > 1.0, "{} m", blown(30.0));
+    }
+
+    #[test]
+    fn the_plane_rolls_off_at_a_modest_throttle_and_stands_below_it() {
+        let p = crate::Airframe::Plane.params();
+        // What its wheels resist rolling with: 0.42 N, which the propeller
+        // makes at about a seventh of the throttle.
+        let resistance = wheel_grip(1.0) * p.friction * p.mass * p.gravity;
+        let throttle_for = |thrust: f32| {
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            for _ in 0..30 {
+                let mid = 0.5 * (lo + hi);
+                if p.static_thrust(mid) < thrust { lo = mid } else { hi = mid }
+            }
+            0.5 * (lo + hi)
+        };
+        let taxi = |throttle: f32| {
+            let mut sim = Sim::new(p.clone());
+            sim.sensor_noise = SensorNoise::none();
+            sim.reset(Vec3::new(0.0, p.stance(), 0.0), 0.0);
+            run(&mut sim, 1.0, &armed(0.0));
+            let from = sim.state.position;
+            run(&mut sim, 5.0, &armed(throttle));
+            (from.z - sim.state.position.z, sim.state.velocity.length())
+        };
+        let (below, above) = (throttle_for(0.7 * resistance), throttle_for(1.4 * resistance));
+        println!("rolling resistance {resistance:.2} N: stands at throttle {below:.3}, rolls at {above:.3}");
+        assert!(above < 0.2, "{above}");
+        assert_eq!(taxi(below), (0.0, 0.0));
+        let (way, speed) = taxi(above);
+        println!("at {above:.3}: {way:.2} m in 5 s, {speed:.2} m/s");
+        assert!(way > 0.5 && speed > 0.2, "{way} m, {speed} m/s");
+    }
+
+    #[test]
+    fn the_wind_gusts_unless_told_not_to() {
+        let mut sim = airborne();
+        let hover = armed(sim.params.hover_throttle());
+        // No wind: none, exactly.
+        run(&mut sim, 1.0, &hover);
+        assert_eq!(sim.wind_now, Vec3::ZERO);
+        sim.wind = Vec3::new(0.0, 0.0, 8.0);
+        let (mut least, mut most) = (f32::MAX, f32::MIN);
+        for _ in 0..20_000 {
+            sim.step(&hover);
+            least = least.min(sim.wind_now.z);
+            most = most.max(sim.wind_now.z);
+        }
+        println!("a wind of 8 m/s blew at {least:.1} to {most:.1} m/s over 20 s");
+        assert!(least < 6.5 && most > 9.5 && least > 0.0, "{least} to {most}");
+        sim.gusts = false;
+        run(&mut sim, 1.0, &hover);
+        assert_eq!(sim.wind_now, sim.wind);
     }
 
     #[test]

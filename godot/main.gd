@@ -128,6 +128,18 @@ const CRAFT_LAYERS := [1, 1 << 16, 1 << 17]
 const MARK_LAYERS := [1, 1 << 18, 1 << 19]
 
 var drone: Drone
+## A tow flight (tow.gd), or null: a tug and a glider on a line, the pilot
+## with one of them. `-- --tow=<who>[,<tug>[,<height>]]`: who the pilot is
+## ("tug", "glider", or "watch" for both flown by their programs), the tug's
+## airframe ("tug", or a multirotor with a hook: "heavy", "hexa", "x8",
+## "x12") and the height above the field the glider is let go
+## at, m; `--tow-spot=<x>,<z>`: where the glider's program lands it. One
+## pilot only (Tab is the other player's key on a split screen), on the
+## built-in flight controller, and without a race course: the field is
+## needed for the take-off.
+var tow: Node3D
+## What a test adds to the command line, before the node enters the tree.
+var extra_args := PackedStringArray()
 ## On-screen readouts: flight (top left), race (top middle), settings and
 ## system (bottom left). U, I and O show and hide them.
 var hud: Label
@@ -156,6 +168,12 @@ var lesson: Node
 ## Video to QGroundControl, when on (video_feed.gd).
 var video: Node
 var key_throttle := 0.0
+## How many resets of the craft have been seen (`Drone.get_reset_count`), and
+## the sim's time at the last frame, s.
+var _resets_seen := 0
+var _sim_time_seen := 0.0
+## A frame's worth of the sim's time beyond this, s, is not a frame's worth.
+const MAX_FLOWN := 1.0
 ## Something else is flying (a film script): the keyboard's sticks are not
 ## written every frame.
 var scripted := false
@@ -239,7 +257,7 @@ func _ready() -> void:
 	# From the start screen: what was chosen there. Started directly: the
 	# map's own defaults, and the command line (`--map=`, `--time=`,
 	# `--wind=<km/h>,<from, degrees>`, `--fc=`, `--drone=`, `--aa=`).
-	var args := OS.get_cmdline_user_args()
+	var args := OS.get_cmdline_user_args() + extra_args
 	var map_path := DEFAULT_MAP
 	var time := "default"
 	var wind := Vector3.ZERO
@@ -253,7 +271,14 @@ func _ready() -> void:
 	var track: Variant = null
 	var gate_size := "training"
 	var gate_style := "realistic"
+	var tow_fly := ""
+	var tow_tug := "tug"
+	var tow_height := 150.0
+	var tow_spot := Vector2.INF
 	if Settings.from_menu:
+		tow_fly = Settings.tow
+		tow_tug = Settings.tow_tug
+		tow_height = Settings.tow_height
 		track = Settings.track
 		gate_size = Settings.gate_size
 		gate_style = Settings.gate_style
@@ -292,6 +317,22 @@ func _ready() -> void:
 				var parts := arg.trim_prefix("--gates=").split(",")
 				gate_size = parts[0]
 				gate_style = parts[1] if parts.size() > 1 else gate_style
+			elif arg.begins_with("--tow="):
+				var parts := arg.trim_prefix("--tow=").split(",")
+				tow_fly = parts[0]
+				tow_tug = parts[1] if parts.size() > 1 else tow_tug
+				tow_height = float(parts[2]) if parts.size() > 2 else tow_height
+			elif arg.begins_with("--tow-spot="):
+				var parts := arg.trim_prefix("--tow-spot=").split(",")
+				if parts.size() > 1:
+					tow_spot = Vector2(float(parts[0]), float(parts[1]))
+	if player > 0 or Settings.two_players or not tow_fly in ["tug", "glider", "watch"]:
+		tow_fly = ""
+	if tow_fly != "":
+		# The field is for the take-off: no course on it, and both craft
+		# on the built-in controller.
+		track = ""
+		controller = "builtin"
 	# Smoothed edges and the resolution the world is drawn at (picture.gd):
 	# the start screen's choice (FSR 2 from 77 % unless changed), or
 	# `--aa=off`, `smaa`, `2x`, `4x`, `8x`,
@@ -381,7 +422,7 @@ func _ready() -> void:
 		else:
 			track_name = "no room here for the track '%s'" % Tracks.VARIANTS[variant]["name"]
 	if first:
-		_beside = _places_beside(3.0 if airframe in ["heavy", "x8", "x12", "plane", "heli"] else 1.5)
+		_beside = _places_beside(3.0 if airframe in ["heavy", "x8", "x12", "heli"] or airframe in Settings.PLANES else 1.5)
 	if not spawns.is_empty():
 		drone.transform = _start_at(current_spawn)
 	drone.set_wind(wind)
@@ -395,7 +436,17 @@ func _ready() -> void:
 	# first lessons are judged with its own.
 	if Settings.from_menu and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5:
 		drone.set_rates(PackedFloat32Array(Settings.rates))
-	if not drone.set_airframe(airframe):
+	if tow_fly != "" and not drone.set_tow(tow_tug, "glider", 0.0, tow_height, tow_fly):
+		push_warning("'%s' cannot tow (the towplane and the multirotors with a hook can): flying alone" % tow_tug)
+		tow_fly = ""
+	if tow_fly != "":
+		airframe = drone.get_airframe()
+		if tow_spot.is_finite():
+			# On the ground there, or at the start's height where there is none.
+			var above := Vector3(tow_spot.x, drone.position.y + 500.0, tow_spot.y)
+			var drop := drone.drop_below(above, 2000.0)
+			drone.set_tow_spot(Vector3(above.x, above.y - drop if drop >= 0.0 else drone.position.y, above.z), NAN)
+	elif not drone.set_airframe(airframe):
 		push_warning("No airframe '%s': flying the racer (there are %s)" % [airframe, ", ".join(Settings.DRONES.keys())])
 	drone.set_battery_capacity_mah(battery_mah)
 	if not drone.set_gps(gps):
@@ -412,21 +463,14 @@ func _ready() -> void:
 	# Run after the drone each frame, so cameras here see where it is now.
 	process_priority = 1
 
-	model = preload("res://drone_model.gd").new()
-	drone.add_child(model)
-	if drone.is_plane():
-		model.setup_plane(drone.get_rotor_layout(), drone.get_prop_radius())
-	elif drone.get_airframe() == "air75":
-		model.setup_air75(drone.get_rotor_layout(), drone.get_prop_radius())
-	elif drone.get_airframe() == "whoop":
-		model.setup_whoop(drone.get_rotor_layout(), drone.get_prop_radius())
-	elif drone.is_heli():
-		model.setup_heli(drone.get_rotor_layout(), drone.get_prop_radius())
-	elif drone.get_airframe() == "kayoumini":
-		# (Its camera as its pilot has it.)
-		model.setup_kayoumini(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance(), 40.0)
+	if tow_fly != "":
+		# Both craft, neither the drone's child: see tow.gd.
+		tow = preload("res://tow.gd").new()
+		add_child(tow)
+		tow.setup(self, drone, tow_tug, "glider")
+		model = tow.active_model()
 	else:
-		model.setup(drone.get_rotor_layout(), drone.get_prop_radius(), drone.get_stance())
+		model = build_model(drone, drone)
 	if player > 0:
 		model.set_layers(CRAFT_LAYERS[player])
 	# A bigger airframe is watched from further back.
@@ -469,6 +513,12 @@ func _ready() -> void:
 	for arg in args:
 		if arg.begins_with("--hud="):
 			osd.mode = clampi(int(arg.trim_prefix("--hud=")), 0, osd.NAMES.size() - 1)
+		# `--view=chase` (or `ground`): start in that view, for a picture of
+		# the craft itself.
+		elif arg == "--view=chase":
+			_set_view.call_deferred(VIEW_NAMES.find("chase"))
+		elif arg == "--view=ground":
+			_set_view.call_deferred(VIEW_NAMES.find("from the ground"))
 	hud = _readout(layer, Control.PRESET_TOP_LEFT, HORIZONTAL_ALIGNMENT_LEFT)
 	_show_flight(true)
 	hud_race = _readout(layer, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER)
@@ -489,6 +539,8 @@ func _ready() -> void:
 	racing_line.layers = MARK_LAYERS[player]
 	add_child(racing_line)
 	racing_line.setup(drone, race)
+	# N skips a step of a lesson: not the radio's next station as well.
+	Radio.n_is_taken = map.has_meta("lesson")
 	if map.has_meta("lesson"):
 		lesson = preload("res://lesson.gd").new()
 		add_child(lesson)
@@ -517,7 +569,47 @@ func _ready() -> void:
 		video.setup(self, video_to)
 
 
+## The model of the airframe `craft` (a `Drone`) is set to, under `parent`.
+func build_model(craft: Drone, parent: Node) -> Node3D:
+	var built: Node3D = preload("res://drone_model.gd").new()
+	parent.add_child(built)
+	if craft.get_airframe() == "plane":
+		built.setup_plane(craft.get_rotor_layout(), craft.get_prop_radius())
+	elif craft.is_plane():
+		# The others that fly on a wing are drawn from their own measures.
+		built.setup_plane_from(craft.get_airframe(), craft.get_plane_shape(), craft.get_rotor_layout(), craft.get_prop_radius())
+	elif craft.get_airframe() == "air75":
+		built.setup_air75(craft.get_rotor_layout(), craft.get_prop_radius())
+	elif craft.get_airframe() == "whoop":
+		built.setup_whoop(craft.get_rotor_layout(), craft.get_prop_radius())
+	elif craft.is_heli():
+		built.setup_heli(craft.get_rotor_layout(), craft.get_prop_radius())
+	elif craft.get_airframe() == "kayoumini":
+		# (Its camera as its pilot has it.)
+		built.setup_kayoumini(craft.get_rotor_layout(), craft.get_prop_radius(), craft.get_stance(), 40.0)
+	else:
+		built.setup(craft.get_rotor_layout(), craft.get_prop_radius(), craft.get_stance())
+	return built
+
+
+## In a tow, the pilot has gone over to the other craft: the cameras look
+## from that one now.
+func _look_from_active_craft() -> void:
+	model.set_shadow_only(false)
+	model = tow.active_model()
+	camera.position = model.camera_at
+	if not gimbal:
+		camera.rotation_degrees.x = model.camera_tilt
+	chase_distance = CHASE_DISTANCE * maxf(1.0, 0.6 * model.size)
+	chase_heading = _heading()
+	key_throttle = 0.0
+	_set_view(view)
+
+
 func _use_fc(which: int) -> void:
+	if tow:
+		Radio.say("a tow flies on the built-in controller")
+		return
 	var build := Settings.firmware_dir()
 	var sitl := build.path_join("betaflight_SITL.elf")
 	# Each airframe Betaflight flies keeps its own settings: what is tuned
@@ -583,10 +675,27 @@ func _process(delta: float) -> void:
 			0.0 if gimbal else KEY_STICK * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))),
 			KEY_STICK * (float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))),
 		)
-	model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta)
-	model.set_surfaces(drone.get_surfaces())
+	if tow:
+		if tow.update(0.0 if drone.is_paused() else delta):
+			_look_from_active_craft()
+	else:
+		model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta)
+		model.set_surfaces(drone.get_surfaces())
+	# Back on its pad, by whatever put it there: our keys have seen to the
+	# lap and the flight director themselves, but a button on the radio or
+	# the pad, or another flight controller, resets the craft without a word.
+	var resets: int = drone.get_reset_count()
+	var was_reset := resets != _resets_seen
+	if was_reset:
+		_resets_seen = resets
+		director.reset()
+		if race:
+			race.restart()
+	var flown := _flown_since_last_frame(was_reset)
 	if race:
-		race.advance(drone.global_position, 0.0 if drone.is_paused() else delta, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
+		if drone.is_noclip():
+			race.spoiled = true
+		race.advance(drone.global_position, flown, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
 	if lesson:
 		lesson.advance(0.0 if drone.is_paused() else delta)
 	_update_outside(delta)
@@ -644,6 +753,20 @@ func _readout(layer: CanvasLayer, corner: Control.LayoutPreset, align: Horizonta
 	label.grow_horizontal = Control.GROW_DIRECTION_BOTH if align == HORIZONTAL_ALIGNMENT_CENTER else Control.GROW_DIRECTION_END
 	label.grow_vertical = Control.GROW_DIRECTION_BEGIN if corner == Control.PRESET_BOTTOM_LEFT else Control.GROW_DIRECTION_END
 	return label
+
+
+## How long the craft has flown since the last frame, s, by the sim's own
+## clock: what a lap is timed by. The frames' own lengths are not it (a
+## frame drawn late is longer than the flight it shows, and they add up).
+## Nothing while paused, nor over a reset or a change of flight controller,
+## where the sim's clock starts again.
+func _flown_since_last_frame(was_reset: bool) -> float:
+	var now: float = drone.get_sim_time()
+	var flown := now - _sim_time_seen
+	_sim_time_seen = now
+	if was_reset or drone.is_paused() or flown < 0.0 or flown > MAX_FLOWN:
+		return 0.0
+	return flown
 
 
 ## Put the quad at spawn point `which` and forget the lap in progress.
@@ -849,6 +972,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_gps()
 			KEY_F8:
 				_toggle_director()
+			KEY_TAB:
+				if tow:
+					drone.switch_craft()
+					Radio.say("over to the %s" % ("glider" if tow.active == "tug" else "tug"))
+			KEY_F5:
+				if tow:
+					drone.release_tow()
+					Radio.say("tow line released" if tow.line() == "attached" else "the tow line is gone already")
+			KEY_F10:
+				if tow:
+					var itself: bool = tow.toggle_autonomous()
+					Radio.say("the %s flies itself: you watch" % tow.active if itself else "the %s is yours" % tow.active)
 			KEY_F9:
 				_set_quality(Quality.next(Quality.level))
 				Radio.say("picture quality: " + Quality.level)
@@ -962,7 +1097,7 @@ const HELP := [
 		["Space", "arm / disarm (throttle below 10 %)"],
 		["R", "reset to the spawn point"],
 		["1 - 9", "jump to a spawn point"],
-		["T", "catapult the plane into the air"],
+		["T", "catapult a plane into the air (the glider: up a line)"],
 		["C", "helicopter: throttle hold, the motor stopped but still armed (autorotation)"],
 		["F2", "next flight controller"],
 		["F3", "racing line: the fastest line round the course for this drone"],
@@ -982,6 +1117,11 @@ const HELP := [
 	]],
 	["Race", [
 		["Enter", "restart the race at its start"],
+	]],
+	["Tow flight", [
+		["Tab", "go over to the other craft: its program flies the one you leave"],
+		["F5", "release the tow line"],
+		["F10", "let the craft you are with fly itself and watch / take it back"],
 	]],
 	["Screen", [
 		["U", "flight readout"],
@@ -1354,8 +1494,13 @@ func _tilt_camera(by_deg: float) -> void:
 		gimbal_tilt = clampf(gimbal_tilt + by_deg, -90.0, 60.0)
 		return
 	camera.rotation_degrees.x = clampf(camera.rotation_degrees.x + by_deg, 0.0, CAMERA_TILT_MAX_DEG)
+	# With the radio's knob on the angle too, the keys move what the knob
+	# turns about, and that is what is kept.
+	var kept := camera.rotation_degrees.x
+	if switches and switches.tilt_centre() >= 0.0:
+		kept = switches.move_tilt_centre(by_deg)
 	if own_tilt:
-		Settings.camera_tilt = snappedf(camera.rotation_degrees.x, 0.5)
+		Settings.camera_tilt = snappedf(kept, 0.5)
 		Settings.keep("camera_tilt", Settings.camera_tilt)
 
 
@@ -1433,7 +1578,7 @@ func _update_director(fc_status: Dictionary) -> void:
 	director.hover_throttle = drone.get_hover_throttle()
 	# The built-in controller's angle and horizon modes tilt no further
 	# than 30 degrees; else what the thrust allows (and 35 for the heli).
-	var tilt := rad_to_deg(acos(clampf(1.2 * drone.get_hover_throttle(), 0.05, 1.0)))
+	var tilt := rad_to_deg(acos(clampf(1.2 * drone.get_hover_thrust(), 0.05, 1.0)))
 	if drone.is_heli():
 		tilt = 35.0
 	if current_fc == FC_BUILTIN and drone.get_flight_mode() in [1, 2, 3]:
@@ -1455,6 +1600,10 @@ func _update_director(fc_status: Dictionary) -> void:
 	director.update(0.0 if drone.is_paused() else get_process_delta_time(), drone.position, drone.get_velocity(),
 			drone.global_transform.basis.orthonormalized(), racing_line.known_line(), centres, axes, next, gate_name,
 			fc_status.get("waypoint"), int(fc_status.get("waypoint_seq", -1)))
+	# The throttle stick is the motors' signal, which goes with the square
+	# root of the thrust: the cue is the stick for the thrust wanted.
+	if director.throttle >= 0.0:
+		director.throttle = drone.get_throttle_for_thrust(director.thrust)
 
 
 ## Hand the drawn displays what they show.
@@ -1549,7 +1698,8 @@ func _update_hud() -> void:
 		state = fc_state
 	elif drone.is_armed():
 		state = "ARMED"
-		var idle := true
+		# (A glider has no motor to show it.)
+		var idle := not drone.is_glider()
 		for m in drone.get_motor_commands():
 			idle = idle and m == 0.0
 		if idle:
@@ -1614,6 +1764,8 @@ func _update_hud() -> void:
 	if video:
 		hud.text += "\n" + video.status_line()
 	hud_race.text = race.readout() if race else ""
+	if tow:
+		hud_race.text += ("\n" if hud_race.text != "" else "") + tow.readout()
 	# Turtle mode turns the motors itself, past the flight controller.
 	var switch_stands := int(fc_status["armed"]) < 0 or drone.is_turtle()
 	if director_on:

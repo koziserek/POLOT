@@ -792,6 +792,187 @@ fn px4_flies_the_plane() {
     fly_plane(Firmware::Px4);
 }
 
+/// One of the other planes (the flying wing, the glider, the towplane, the
+/// aerobatic plane): armed, sent off its catapult (the glider up its
+/// line), flown level, and each stick tried: it flies on hands off and
+/// turns the right way. The glider's throttle stick works its airbrakes.
+fn launched_plane(firmware: Firmware, airframe: Airframe) {
+    let _one = exclusive();
+    let params = airframe.params();
+    let glider = params.is_glider();
+    let dir = Workdir::new(airframe.key());
+    let fc = firmware.launch(&params, &dir);
+    let hub = Arc::new(InputHub::default());
+    let stand = Vec3::Y * params.stance();
+    let rt = Runtime::start(Sim::with_fc(params.clone(), fc), hub.clone(), stand, 0.0);
+    println!("--- {} flying the {}", rt.fc_name(), airframe.key());
+
+    // Armed when the motor answers the throttle; the glider, which has
+    // none, when the firmware says so.
+    let start = Instant::now();
+    loop {
+        hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+        hub.set_arm_switch(true);
+        sleep(Duration::from_millis(3500));
+        hub.set_sticks(1.0, 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(300));
+        let armed = if glider { rt.fc_status().armed == Some(true) } else { rt.snapshot().motor_commands[0] > 0.5 };
+        if armed {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(90), "never armed");
+        hub.set_arm_switch(false);
+        sleep(Duration::from_millis(500));
+    }
+    println!("armed after {:.1?}", start.elapsed());
+    hub.request_launch();
+    sleep(Duration::from_secs_f32(params.launch.seconds + params.launch.line + 0.05));
+    let s = rt.snapshot();
+    println!("let go {:.1} m up at {:.1} m/s", s.state.position.y, s.state.velocity.length());
+
+    // A pilot who holds the nose at a given height above the horizon and
+    // the wings level, for so long, at this throttle.
+    let cruise = if glider { 1.0 } else { 0.6 };
+    // (`level`: the nose a little higher the faster it sinks, to stay
+    // at the height it has.)
+    let hold_nose = |wanted: f32, level: bool, throttle: f32, seconds: f32| {
+        let began = Instant::now();
+        let mut lowest = f32::MAX;
+        while began.elapsed().as_secs_f32() < seconds {
+            let s = rt.snapshot();
+            lowest = lowest.min(s.state.position.y);
+            let nose = s.state.rotation * Vec3::NEG_Z;
+            let right = s.state.rotation * Vec3::X;
+            let wanted = if level { (wanted - 0.05 * s.state.velocity.y).clamp(-0.1, 0.25) } else { wanted };
+            let pitch = ((nose.y - wanted) * 2.0).clamp(-0.3, 0.3);
+            let roll = (right.y * 2.0).clamp(-0.3, 0.3);
+            hub.set_sticks(throttle, roll, pitch, 0.0);
+            sleep(Duration::from_millis(20));
+        }
+        lowest
+    };
+    // Away from the ground first, then level at the cruise (the glider:
+    // nose down into its glide).
+    let lowest = hold_nose(if glider { -0.06 } else { 0.25 }, false, 1.0, 7.0);
+    let s = rt.snapshot();
+    println!("7 s on: {:.1} m up at {:.1} m/s, never lower than {lowest:.1} m", s.state.position.y, s.state.velocity.length());
+    assert!(lowest > 0.2 && s.state.position.y > if glider { 40.0 } else { 12.0 }, "did not fly away: {:?}", s.state.position);
+    hold_nose(if glider { -0.06 } else { 0.02 }, !glider, cruise, 5.0);
+    hub.set_sticks(cruise, 0.0, 0.0, 0.0);
+    let before = rt.snapshot().state.position.y;
+    sleep(Duration::from_millis(3000));
+    let s = rt.snapshot();
+    let up = s.state.rotation * Vec3::Y;
+    let w = mean_rates(&rt);
+    let speed = s.state.velocity.length();
+    println!(
+        "hands off: {speed:.1} m/s, climbing {:.2} m/s, up {up}, rates {w}, surfaces {:?}",
+        (s.state.position.y - before) / 3.0,
+        s.surface_commands,
+    );
+    assert!(!s.on_ground && (7.0..35.0).contains(&speed), "speed {speed}");
+    assert!(up.y > 0.9, "not flying level: up = {up}");
+    assert!(w.length() < 0.2, "not holding still: {w}");
+
+    // Our body axes: +X nose-up, +Y nose-left, +Z roll-left.
+    let turn = |roll: f32, pitch: f32, yaw: f32| {
+        hub.set_sticks(cruise, roll, pitch, yaw);
+        sleep(Duration::from_millis(400));
+        let w = mean_rates(&rt);
+        let surfaces = rt.snapshot().surface_commands;
+        println!("  surfaces {surfaces:?}");
+        hub.set_sticks(cruise, -roll, -pitch, -yaw);
+        sleep(Duration::from_millis(500));
+        // Level again, at the height it has, for the next stick.
+        hold_nose(if glider { -0.06 } else { 0.02 }, !glider, cruise, 2.0);
+        hub.set_sticks(cruise, 0.0, 0.0, 0.0);
+        (w, surfaces)
+    };
+    let asked = 0.5 * params.max_rate.to_radians();
+    let (w, surfaces) = turn(0.5, 0.0, 0.0);
+    println!("roll right 50%: {w}");
+    assert!(w.z < -0.3 * asked && w.z > -1.6 * asked, "roll: {w}");
+    assert!(surfaces[polot_core::AILERON] > 0.0, "aileron: {surfaces:?}");
+    let (w, surfaces) = turn(0.0, 0.3, 0.0);
+    println!("pitch forward 30%: {w}");
+    assert!(w.x < -0.05 && w.z.abs() < 0.3, "pitch: {w}");
+    assert!(surfaces[polot_core::ELEVATOR] < 0.0, "elevator: {surfaces:?}");
+    if params.has_surface(polot_core::RUDDER) {
+        let (w, _) = turn(0.0, 0.0, 0.5);
+        println!("rudder right 50%: {w}");
+        assert!(w.y < -0.03 || w.z < -0.1, "yaw: {w}");
+    } else {
+        // No rudder to move: whatever the firmware puts on that output
+        // (PX4 a few millionths) does nothing.
+        assert!(surfaces[polot_core::RUDDER].abs() < 1e-3);
+    }
+    if glider {
+        // The throttle stick at the bottom: the airbrakes right out, and
+        // it comes down faster; at the top, in again.
+        assert!(rt.snapshot().surface_commands[polot_core::SPOILER] < 0.02);
+        hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(1500));
+        let s = rt.snapshot();
+        println!("brakes out: {:?}, sinking {:.2} m/s", s.surface_commands, -s.state.velocity.y);
+        assert!(s.surface_commands[polot_core::SPOILER] > 0.98 && s.motor_commands == [0.0; MAX_ROTORS]);
+        hub.set_sticks(1.0, 0.0, 0.0, 0.0);
+        sleep(Duration::from_millis(500));
+        assert!(rt.snapshot().surface_commands[polot_core::SPOILER] < 0.02);
+    }
+
+    let s = rt.snapshot();
+    let up = s.state.rotation * Vec3::Y;
+    println!("after the turns: up = {up}, {:.0} m up, loop {:?}", s.state.position.y, s.stats);
+    assert!(up.y > 0.7 && !s.on_ground, "lost it: up = {up}");
+    assert!(s.stats.rate_hz > 990.0, "sim loop slowed down: {:?}", s.stats);
+    hub.set_sticks(0.0, 0.0, 0.0, 0.0);
+    hub.set_arm_switch(false);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_flies_the_flying_wing_by_its_elevons() {
+    launched_plane(Firmware::ArduPilot, Airframe::Wing);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_flies_the_glider_with_no_motor() {
+    launched_plane(Firmware::ArduPilot, Airframe::Glider);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_flies_the_towplane() {
+    launched_plane(Firmware::ArduPilot, Airframe::Tug);
+}
+
+#[test]
+#[ignore = "needs scripts/build-ardupilot.sh"]
+fn ardupilot_flies_the_aerobatic_plane() {
+    launched_plane(Firmware::ArduPilot, Airframe::Aerobat);
+}
+
+/// (PX4 is given an aileron and an elevator, as for the trainer: the wing's
+/// own elevons take the two together.)
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_flies_the_flying_wing() {
+    launched_plane(Firmware::Px4, Airframe::Wing);
+}
+
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_flies_the_towplane() {
+    launched_plane(Firmware::Px4, Airframe::Tug);
+}
+
+#[test]
+#[ignore = "needs scripts/build-px4.sh"]
+fn px4_flies_the_aerobatic_plane() {
+    launched_plane(Firmware::Px4, Airframe::Aerobat);
+}
+
 /// What a firmware says of its GPS and its estimate on its telemetry: the
 /// fix type and satellites of its `GPS_RAW_INT`, and whether its estimate
 /// has an absolute position across (PX4's `ESTIMATOR_STATUS`, ArduPilot's
@@ -1517,6 +1698,8 @@ fn px4_holds_under_a_roof(flow: bool) -> RoofHold {
     sim.world = Arc::new(world);
     sim.gps = Gps::new(GpsMode::Realistic);
     sim.wind = Vec3::new(2.0, 0.0, 0.0);
+    // (A steady wind, as this was tried with: the gusts are their own matter.)
+    sim.gusts = false;
     let hub = Arc::new(InputHub::default());
     let rt = Runtime::start(sim, hub.clone(), Vec3::Y * params.stance(), 0.0);
     // The autonomy setup's first mode-switch position: position mode.

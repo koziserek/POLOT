@@ -502,15 +502,26 @@ impl<'a> Planner<'a> {
     fn cost(&mut self) -> (f32, Line) {
         let (points, blocked) = self.samples();
         let (speeds, lap) = profile(&points, self.env);
-        // Through each opening at a fair angle, not sliding along it.
-        let k = self.points();
-        let n = k.len();
+        // Through each opening at a fair angle, not sliding along it: by
+        // the line itself just before and just after its point there, one
+        // either side of the opening. (The points drawn through before and
+        // after say nothing of that: a line can come to the opening and
+        // turn back between two that lie one after the other along the
+        // way the gate faces.)
+        let n = self.knots.len();
         let mut slant = 0.0;
         for (j, knot) in self.knots.iter().enumerate() {
             if let Knot::Gate(i) = *knot {
-                let t = (k[(j + 1) % n] - k[(j + n - 1) % n]).normalize_or_zero();
-                let square = t.dot(self.gates[i].normal.normalize_or_zero());
-                let square = if self.one_way && corridor::one_way(&self.gates[i]) { square } else { square.abs() };
+                let g = &self.gates[i];
+                let normal = g.normal.normalize_or_zero();
+                let before = *self.cache[(j + n - 1) % n].as_ref().unwrap().0.last().unwrap();
+                let after = self.cache[j].as_ref().unwrap().0[1];
+                let (behind, ahead) = ((before - g.center).dot(normal), (after - g.center).dot(normal));
+                let square = (after - before).normalize_or_zero().dot(normal);
+                let mut square = if self.one_way && corridor::one_way(g) { square } else { square.abs() };
+                if behind * ahead >= 0.0 {
+                    square = square.min(0.0);
+                }
                 if square < 0.6 {
                     slant += (0.6 - square) * 20.0;
                 }
@@ -571,8 +582,11 @@ fn route_on(world: &World, radius: f32, from: Vec3, to: Vec3, cell: f32, most: u
     let mut reached = None;
     while let Some((_, c)) = open.pop() {
         let c = glam::IVec3::from_array(c);
+        // (The way starts at `from`, not at the middle of its cell.)
+        let pc = if c == start { from } else { at(c) };
         // Close enough: the last cell or two may sit in the gate's frame.
-        if (c - goal).abs().max_element() <= 1 {
+        // Not with a surface between here and the end, though.
+        if (c - goal).abs().max_element() <= 1 && !crosses(world, pc, to) {
             reached = Some(c);
             break;
         }
@@ -589,9 +603,10 @@ fn route_on(world: &World, radius: f32, from: Vec3, to: Vec3, cell: f32, most: u
                     }
                     let d = glam::IVec3::new(dx, dy, dz);
                     let next = c + d;
-                    // The first cells may touch the gate it leaves.
+                    // The first cells may touch the gate it leaves, but
+                    // none is reached through a surface.
                     let near_start = (next - start).abs().max_element() <= 1;
-                    if !near_start && (!clear(next, &mut hits) || crosses(world, at(c), at(next))) {
+                    if (!near_start && !clear(next, &mut hits)) || crosses(world, pc, at(next)) {
                         continue;
                     }
                     let g = here + d.as_vec3().length() * cell;
@@ -613,21 +628,19 @@ fn route_on(world: &World, radius: f32, from: Vec3, to: Vec3, cell: f32, most: u
     path.push(from);
     path.reverse();
     // Keep only the corners that matter: drop a point when the straight
-    // way past it is clear.
+    // way past it is clear, all of it (looks along it miss an edge that
+    // comes between two of them), but for half a cell at the two ends of
+    // the whole way, which may be in gates.
     let mut kept = vec![path[0]];
     let mut i = 0;
     while i < path.len() - 1 {
         let mut j = path.len() - 1;
         while j > i + 1 {
             let (a, b) = (path[i], path[j]);
-            let steps = (a.distance(b) / (0.5 * cell)).ceil() as usize;
-            let ok = !crosses(world, a, b)
-                && (1..steps).all(|s| {
-                    hits.clear();
-                    world.sphere_hits(a.lerp(b, s as f32 / steps as f32), radius, &mut hits);
-                    hits.is_empty()
-                });
-            if ok {
+            let end = (0.5 * cell / a.distance(b).max(1e-3)).min(0.5);
+            let swept_from = if i == 0 { a.lerp(b, end) } else { a };
+            let swept_to = if j == path.len() - 1 { b.lerp(a, end) } else { b };
+            if !crosses(world, a, b) && !world.sweep_blocked(swept_from, swept_to, radius) {
                 break;
             }
             j -= 1;
@@ -676,8 +689,16 @@ pub fn profile(points: &[Vec3], env: &Envelope) -> (Vec<f32>, f32) {
         let ca = a - c;
         let cross = ab.cross(bc);
         let denom = ab.length() * bc.length() * ca.length();
-        if denom > 1e-6 && cross.length() > 1e-6 {
-            let kappa = 2.0 * cross.length() / denom;
+        let mut kappa = if denom > 1e-6 { 2.0 * cross.length() / denom } else { 0.0 };
+        // Turning back: that circle grows again as the two stretches close
+        // on each other, and is a straight line once they lie along each
+        // other, a full turn round for nothing. No gentler than a turn
+        // made within the shorter of the two.
+        let short = ab.length().min(bc.length());
+        if ab.dot(bc) <= 0.0 && short > 1e-6 {
+            kappa = kappa.max(2.0 / short);
+        }
+        if kappa > 1e-6 {
             let turn = bc.normalize_or_zero() - ab.normalize_or_zero();
             let inward = turn - tangent[i] * turn.dot(tangent[i]);
             bend[i] = inward.normalize_or_zero() * kappa;
@@ -1195,7 +1216,11 @@ mod tests {
             assert!(line.lap.is_finite() && line.lap > 0.0 && line.blocked == 0, "{a:?}");
             laps.push(line.lap);
         }
-        assert_eq!(laps.len(), Airframe::ALL.len() - 2);
+        // Racing lines are for multirotors: one each, and none for what
+        // flies on a wing or is a helicopter.
+        let multirotors = Airframe::ALL.into_iter().filter(|a| !matches!(a.layout(), crate::airframe::Layout::Plane | crate::airframe::Layout::Heli)).count();
+        assert_eq!(laps.len(), multirotors);
+        assert!(multirotors >= 10);
     }
 
     #[test]
@@ -1228,6 +1253,98 @@ mod tests {
         // Past its end, it is clear.
         let round = [Vec3::new(-6.0, 0.0, 15.0), Vec3::new(6.0, 0.0, 15.0), Vec3::new(6.0, 0.0, 25.0), Vec3::new(-6.0, 0.0, 25.0)];
         assert!(check(&world, &round, 0.3, 0.1).is_empty());
+    }
+
+    fn gate(at: Vec3, n: Vec3) -> Opening {
+        Opening { center: at, normal: n, half_u: n.cross(Vec3::Y).normalize() * 2.0, half_v: Vec3::Y * 1.6 }
+    }
+
+    /// What `cost` adds to the lap for gates not flown through properly, on
+    /// a line through two gates and the free points `after` each.
+    fn slant(after: [Vec<Vec3>; 2]) -> f32 {
+        let world = World::flat_ground();
+        let env = Envelope::measure(&Airframe::Racer.params());
+        let gates = vec![gate(Vec3::new(0.0, 3.0, 0.0), Vec3::X), gate(Vec3::new(40.0, 3.0, 0.0), Vec3::X)];
+        let mut planner = Planner::new(gates, after.to_vec(), &env, &world, 0.3);
+        planner.one_way = true;
+        let (cost, line) = planner.cost();
+        cost - line.lap - line.blocked as f32 * BLOCKED
+    }
+
+    #[test]
+    fn a_line_that_touches_a_gate_and_turns_back_is_not_through_it() {
+        let out = vec![Vec3::new(20.0, 3.0, 0.0)];
+        // Round behind the first gate and through it.
+        let round = vec![Vec3::new(50.0, 3.0, 10.0), Vec3::new(20.0, 3.0, 20.0), Vec3::new(-10.0, 3.0, 10.0), Vec3::new(-10.0, 3.0, -3.0)];
+        assert_eq!(slant([out.clone(), round]), 0.0);
+        // To its opening from the side it is flown out to, and away again:
+        // the points before and after it are still one after the other
+        // along the way it faces.
+        let back = vec![Vec3::new(50.0, 3.0, 10.0), Vec3::new(20.0, 3.0, 20.0), Vec3::new(10.0, 3.0, -3.0)];
+        assert!(slant([out, back]) > 1.0);
+    }
+
+    #[test]
+    fn a_gate_facing_the_one_before_is_flown_from_behind_and_right_through() {
+        let world = World::flat_ground();
+        let gates = vec![
+            gate(Vec3::new(0.0, 3.0, 0.0), Vec3::X),
+            gate(Vec3::new(30.5, 3.0, 0.0), Vec3::NEG_X),
+            gate(Vec3::new(15.0, 3.0, 40.3), Vec3::NEG_X),
+        ];
+        let stop = AtomicBool::new(false);
+        let line = plan_routed(&DroneParams::default(), &world, &gates, Duration::from_secs(6), 0.05, 1.0, &stop).expect("a way");
+        assert_eq!(line.blocked, 0);
+        let m = line.points.len();
+        for (i, g) in gates.iter().enumerate() {
+            // Every crossing of its plane within 4 m of its middle is the
+            // way it faces, and the line is behind it before and ahead of
+            // it after, not only at it.
+            let side = |k: usize| (line.points[k % m].0 - g.center).dot(g.normal);
+            let near: Vec<usize> = (0..m).filter(|&k| line.points[k].0.distance(g.center) < 4.0).collect();
+            let crossings: Vec<usize> = near.iter().copied().filter(|&k| (side(k) < 0.0) != (side(k + 1) < 0.0)).collect();
+            assert!(!crossings.is_empty() && crossings.iter().all(|&k| side(k) < 0.0), "gate {i}: {crossings:?}");
+            let sides = near.iter().map(|&k| side(k));
+            let (behind, ahead) = (sides.clone().fold(f32::MAX, f32::min), sides.fold(f32::MIN, f32::max));
+            assert!(behind < -0.3 && ahead > 0.3, "gate {i}: from {behind} m to {ahead} m");
+        }
+    }
+
+    #[test]
+    fn turning_right_round_takes_the_speed_off() {
+        // Out along a straight and back along it, 30 m each way.
+        let env = Envelope::measure(&Airframe::Racer.params());
+        let mut points: Vec<Vec3> = (0..40).map(|i| Vec3::new(i as f32 * 0.75, 3.0, 0.0)).collect();
+        points.extend((1..40).rev().map(|i| Vec3::new(i as f32 * 0.75 + 0.3, 3.0, 0.0)));
+        let (v, lap) = profile(&points, &env);
+        assert!(v[39] < 8.0 && v[0] < 8.0, "round at {} and {} m/s", v[39], v[0]);
+        assert!(v[20] > 15.0, "{}", v[20]);
+        assert!(lap > 1.8, "{lap} s");
+    }
+
+    #[test]
+    fn a_way_does_not_go_through_a_sheet_close_by() {
+        // A sheet 12 m wide and 8 m high, and the ends of the way either
+        // side of it, from right at it to well away.
+        let mut world = World::flat_ground();
+        let up = Vec3::Y * 8.0;
+        let (a, b) = (Vec3::new(0.0, 0.0, -6.0), Vec3::new(0.0, 0.0, 6.0));
+        world.add_triangles(vec![a, b, b + up, a, b + up, a + up]);
+        for half in [0.8, 1.2, 1.7, 2.5, 4.0, 10.0] {
+            for z in [0.0, 0.3] {
+                let (from, to) = (Vec3::new(-half, 3.0, z), Vec3::new(half + 0.1, 3.0, z));
+                let way = route(&world, 0.3, from, to).expect("a way");
+                assert!(way.len() > 2, "from {from}: {way:?}");
+                for (i, s) in way.windows(2).enumerate() {
+                    assert!(!crosses(&world, s[0], s[1]), "from {from}: {way:?}");
+                    // A stretch left by dropping corners (longer than any
+                    // step of the grid) is clear all along, between the ends.
+                    if s[0].distance(s[1]) > 2.0 && i > 0 && i + 2 < way.len() {
+                        assert!(!world.sweep_blocked(s[0], s[1], 0.3), "from {from}: {way:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

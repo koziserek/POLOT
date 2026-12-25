@@ -95,6 +95,10 @@ const WAIT_FOR_ANSWER: Duration = Duration::from_micros(500);
 /// Bytes waiting to go out beyond which the board is taken to be stuck and
 /// they are dropped (its MSP finds its feet again at the next frame).
 const MAX_PENDING: usize = 1024;
+/// The longest payload a reply is taken to have (the board's fit a USB
+/// packet of 64 bytes). A longer one is no frame's start but rubbish that
+/// looks like one, and is not waited for.
+const MAX_REPLY: usize = 512;
 
 /// Boards the sim is flying now, which the receiver reader leaves alone, and
 /// boards found to be hardware-in-the-loop builds, which it never bridges.
@@ -298,7 +302,12 @@ impl BetaflightHitl {
         }
         mark_known(path);
         let warning = check_setup(&setup, rotors).map_err(|why| io::Error::new(ErrorKind::Unsupported, why))?;
-        Ok(Self {
+        Ok(Self::on(port, path, rotors, warning))
+    }
+
+    /// The board on `port`, found fit to fly the craft.
+    fn on(port: Port, path: &Path, rotors: usize, warning: Option<String>) -> Self {
+        Self {
             port,
             path: path.to_owned(),
             incoming: Vec::new(),
@@ -324,7 +333,7 @@ impl BetaflightHitl {
             nav: NavFeed::default(),
             since_gps: f32::INFINITY,
             hub: None,
-        })
+        }
     }
 
     /// Take in what the board has sent; true if a fresh answer came.
@@ -335,10 +344,15 @@ impl BetaflightHitl {
                 Some(0) => break,
                 Some(n) => self.incoming.extend_from_slice(&buf[..n]),
                 None => {
-                    self.gone = true;
+                    self.lose();
                     break;
                 }
             }
+        }
+        if self.gone {
+            // What it said last is not flown on.
+            self.incoming.clear();
+            return false;
         }
         let mut fresh = false;
         let mut at = 0;
@@ -393,7 +407,23 @@ impl BetaflightHitl {
             Some(n) => {
                 self.outgoing.drain(..n);
             }
-            None => self.gone = true,
+            None => self.lose(),
+        }
+    }
+
+    /// The board is gone (unplugged): its sticks and its arming go with it,
+    /// so that the craft is not left armed on the last of them and another
+    /// device can fly.
+    fn lose(&mut self) {
+        if std::mem::replace(&mut self.gone, true) {
+            return;
+        }
+        self.armed = false;
+        self.motors = [0.0; MAX_ROTORS];
+        if let Some(hub) = &self.hub {
+            if hub.device().as_deref() == Some(DEVICE) {
+                hub.set_device(None);
+            }
         }
     }
 
@@ -420,6 +450,19 @@ fn next_lead(lead: f32, age_us: Option<u32>, dt: f32) -> f32 {
     lead + (wanted - lead) * (dt / LEAD_SETTLES).min(1.0)
 }
 
+/// How fast the body rates change, rad/s/s, from those of the step before
+/// (none after a reset): first as the board is told, none at all beyond
+/// `MAX_RATE_CHANGE`; then as the rates are sent ahead by, held to that in
+/// length. Dropped to nothing there as well, the rates sent would lose their
+/// whole lead for a step whenever hard flying crossed the limit: a jump of
+/// some hundred degrees a second, which the board's D-term takes for real.
+fn rate_change(last: Option<Vec3>, rates: Vec3, dt: f32) -> (Vec3, Vec3) {
+    let Some(last) = last.filter(|_| dt > 0.0) else { return (Vec3::ZERO, Vec3::ZERO) };
+    let change = (rates - last) / dt;
+    let told = if change.length() > MAX_RATE_CHANGE { Vec3::ZERO } else { change };
+    (told, change.clamp_length_max(MAX_RATE_CHANGE))
+}
+
 /// A board's channels (us) in the radio's order (roll, pitch, throttle, yaw:
 /// AETR) as a receiver gives them, each -1..1.
 fn radio_order(channels: &[u16]) -> Vec<f32> {
@@ -436,7 +479,9 @@ fn radio_order(channels: &[u16]) -> Vec<f32> {
 const RX_LOST: u32 = 1 << 2;
 /// How often a board that only passes its sticks is asked for them, how long
 /// its answer is waited for, and after how long without one it is let go.
-const PASS_EVERY: Duration = Duration::from_millis(2);
+/// As often as it can answer (in 0.9 ms). It is never asked again before it
+/// has answered or `PASS_WAIT` is up, so a slow board is not piled upon.
+const PASS_EVERY: Duration = Duration::from_millis(1);
 const PASS_WAIT: Duration = Duration::from_millis(20);
 const PASS_QUIET: Duration = Duration::from_millis(300);
 /// The sim's input device meanwhile (what it starts with says a receiver
@@ -568,17 +613,7 @@ impl FlightController for BetaflightHitl {
 
         // The true rates and forces: the board shakes them itself.
         let rates = input.state.angular_velocity;
-        let change = match self.last_rates {
-            Some(last) if input.dt > 0.0 => {
-                let change = (rates - last) / input.dt;
-                if change.length() > MAX_RATE_CHANGE {
-                    Vec3::ZERO
-                } else {
-                    change
-                }
-            }
-            _ => Vec3::ZERO,
-        };
+        let (change, ahead) = rate_change(self.last_rates, rates, input.dt);
         self.last_rates = Some(rates);
         self.lead = next_lead(self.lead, self.answered.map(|t| (self.time_us as u32).wrapping_sub(t)), input.dt);
         let rpm: Vec<f32> = input.state.rotor_speed[..self.rotors.min(MAX_ROTORS)]
@@ -588,7 +623,7 @@ impl FlightController for BetaflightHitl {
         let request = request(&Request {
             time_us: self.time_us as u32,
             hold: false,
-            gyro: rates + change * self.lead,
+            gyro: rates + ahead * self.lead,
             change,
             accel: input.state.accel_body,
             rpm: &rpm,
@@ -1041,6 +1076,11 @@ pub(crate) fn next_reply(data: &[u8]) -> Option<(Reply<'_>, usize)> {
                 let h = data.get(start + 3..start + 8)?;
                 let cmd = u16::from_le_bytes([h[1], h[2]]);
                 let size = u16::from_le_bytes([h[3], h[4]]) as usize;
+                if size > MAX_REPLY {
+                    // Waited for, it would hold up every answer behind it.
+                    at = start + 1;
+                    continue;
+                }
                 let end = start + 9 + size;
                 if data.len() < end {
                     return None;
@@ -1412,6 +1452,89 @@ mod tests {
         TAKEN.lock().unwrap().retain(|p| p != &path);
         drop(_theirs);
         assert!(board.join().unwrap() > 20);
+    }
+
+    #[test]
+    fn rubbish_that_looks_like_the_start_of_a_long_reply_holds_nothing_up() {
+        let whole = answer(1, &held_sticks(2000));
+        // The start of a reply of 32767 bytes, which never comes.
+        let mut stream = b"$X>\x00\xF0\x30\xFF\x7F".to_vec();
+        stream.extend_from_slice(&whole);
+        let (reply, end) = next_reply(&stream).expect("the answer behind the rubbish");
+        assert!(reply.v2 && reply.ok && reply.cmd == CMD_HITL);
+        assert_eq!(end, stream.len());
+        // The same for an error reply; and the longest taken is still waited for.
+        let mut stream = b"$X!\x00\xF0\x30\x01\x02".to_vec();
+        stream.extend_from_slice(&whole);
+        assert!(next_reply(&stream).is_some());
+        let long = reply_v2(CMD_HITL, &[7; MAX_REPLY]);
+        assert!(next_reply(&long[..long.len() - 1]).is_none());
+        assert_eq!(next_reply(&long).unwrap().0.payload.len(), MAX_REPLY);
+    }
+
+    #[test]
+    fn the_rates_sent_ahead_do_not_drop_back_when_they_change_fast() {
+        let dt = 0.001;
+        let last = Some(Vec3::new(1.0, 0.0, 0.0));
+        // Just inside the limit and just beyond it, as in a hard reversal.
+        let (told, ahead) = rate_change(last, Vec3::new(1.99, 0.0, 0.0), dt);
+        assert!((told.x - 990.0).abs() < 0.1 && told == ahead, "{told} {ahead}");
+        let (told, ahead_beyond) = rate_change(last, Vec3::new(2.01, 0.0, 0.0), dt);
+        // The board is told of no knock, but the lead goes on as it was.
+        assert_eq!(told, Vec3::ZERO);
+        assert!((ahead_beyond - ahead).length() < 11.0, "{ahead_beyond} after {ahead}");
+        // A knock: held to the limit, in its direction.
+        let (told, ahead) = rate_change(last, Vec3::new(1.0, -30.0, 0.0), dt);
+        assert_eq!(told, Vec3::ZERO);
+        assert!((ahead - Vec3::new(0.0, -MAX_RATE_CHANGE, 0.0)).length() < 0.1, "{ahead}");
+        // After a reset there is no step before.
+        assert_eq!(rate_change(None, Vec3::ONE, dt), (Vec3::ZERO, Vec3::ZERO));
+    }
+
+    /// A board pulled out in flight, played by a pseudoterminal hung up.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_board_that_vanishes_lets_go_of_the_sticks_and_the_arming() {
+        let (board, ports_end, path) = crate::serial::test_pty();
+        let port = Port::open_exclusive(&path).unwrap();
+        drop(ports_end);
+        let hub = Arc::new(InputHub::default());
+        let mut fc = BetaflightHitl::on(port, &path, 4, None);
+        fc.hub = Some(hub.clone());
+        // Flying: armed from the radio, the throttle up.
+        fc.armed = true;
+        fc.motors = [0.5; MAX_ROTORS];
+        fc.take_sticks([0.6, 0.2, 0.0, 0.0], &[1600, 1500, 1500, 1600]);
+        assert_eq!(hub.device().as_deref(), Some(DEVICE));
+        assert!(hub.latest().0.arm_switch);
+
+        drop(board);
+        let (controls, state) = (polot_core::Controls::default(), polot_core::State::default());
+        fc.step(&FcInput {
+            controls: &controls,
+            imu: polot_core::Reading { gyro: Vec3::ZERO, accel: Vec3::new(0.0, STANDARD_GRAVITY, 0.0) },
+            noise: SensorNoise::default(),
+            vibration_reference: 3400.0,
+            state: &state,
+            on_ground: false,
+            airspeed: 0.0,
+            time: 0.0,
+            dt: 0.001,
+            level: false,
+            range: None,
+            flow: None,
+            gps: GpsReading::default(),
+        });
+        assert!(fc.status().message.contains("gone"), "{}", fc.status().message);
+        assert_eq!(fc.status().armed, Some(false));
+        assert_eq!(fc.motors, [0.0; MAX_ROTORS]);
+        // Failsafe, and the device free for a joystick to take.
+        assert_eq!(hub.device(), None);
+        assert_eq!(hub.latest().0, crate::input::PilotInput::default());
+        assert!(!hub.flies_by_receiver());
+        // No more comes of it, however often it is asked.
+        assert!(!fc.receive());
+        assert_eq!(hub.device(), None);
     }
 
     #[test]

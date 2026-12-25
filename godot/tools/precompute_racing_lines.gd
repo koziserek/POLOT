@@ -137,7 +137,7 @@ func _initialize() -> void:
 			_pack = value
 	if _drones.is_empty():
 		for key: String in Settings.DRONES:
-			if key != "plane" and key != "heli":
+			if key not in Settings.PLANES and key != "heli":
 				_drones.append(key)
 	if _sizes.is_empty():
 		_sizes.assign(Tracks.GATE_SIZES.keys())

@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn the_stick_readers_stop_when_told() {
+    // The receiver's reader runs, but on a port that is not there: left to
+    // find one, it would put a flight controller that happens to be plugged
+    // in into passthrough to its receiver, until that is next powered up.
+    std::env::set_var("POLOT_RECEIVER", "/nonexistent/polot-test-no-board");
     let hub = Arc::new(InputHub::default());
     let started = spawn_device_reader(&hub);
     // Let them get into their wait for a device.

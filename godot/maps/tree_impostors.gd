@@ -171,7 +171,8 @@ func _build(batches: Array[MultiMeshInstance3D], atlas: Texture2D) -> void:
 		# opaque all the way, not Godot's own fade, which draws a fading
 		# tree half see-through, unsorted and without depth.
 		mmi.visibility_range_begin = 0.0
-		DitherFade.setup(mmi, DitherFade.out_at(near_end, band))
+		# (In step with the cards' pattern, veg_lod.gdshaderinc's: by TIME.)
+		DitherFade.setup(mmi, DitherFade.out_at(near_end, band), null, true)
 		# Their shadows only to `shadow_from` (the middle of the cards'
 		# shadow fading in): drawn whole to `near_end`, a tree would cast
 		# its whole shadow there too, in every range of the sun's shadow,

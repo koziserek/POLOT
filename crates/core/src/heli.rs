@@ -478,11 +478,22 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 pub struct HeliControl {
     /// Integral terms: disc tilt about body X and Z (rad), tail servo.
     integral: Vec3,
+    /// Holds them back while the sticks move.
+    relax: crate::control::Relax,
 }
+
+/// Cutoff of the low-pass the integrals' relax takes the rates wanted
+/// through, Hz.
+const RELAX_CUTOFF: f32 = 3.0;
+/// Tail servo ahead of the rotor's torque, per rad² of collective beyond
+/// the hover's: with more collective, and with it pushed below nothing.
+const TAIL_AHEAD: f32 = 12.0;
+const TAIL_AHEAD_NEGATIVE: f32 = 6.0;
 
 impl HeliControl {
     pub fn reset(&mut self) {
         self.integral = Vec3::ZERO;
+        self.relax = Default::default();
     }
 
     /// Outputs for body rates `wanted` (rad/s, the axes of
@@ -515,11 +526,13 @@ impl HeliControl {
         let lag = h.flap_time / fraction.max(0.3);
         let stiffness = h.hub_stiffness * fraction.max(0.3).powi(2);
         let bandwidth = 25.0;
+        // The integrals wait while the sticks move, as the multirotors' do.
+        let relax = self.relax.update(wanted, RELAX_CUTOFF, dt);
         let mut tilt = Vec3::ZERO;
         for axis in [0, 2] {
             let kp = bandwidth * p.inertia[axis] / stiffness;
             let ki = 10.0 * kp;
-            self.integral[axis] = (self.integral[axis] + ki * error[axis] * dt).clamp(-0.1, 0.1);
+            self.integral[axis] = (self.integral[axis] + ki * error[axis] * relax[axis] * dt).clamp(-0.1, 0.1);
             tilt[axis] = lag * wanted[axis] + kp * error[axis] + self.integral[axis];
         }
         // A rotation vector about X (nose up) is the disc tilted back;
@@ -531,8 +544,21 @@ impl HeliControl {
         // against the rotor's torque: right, a negative rate about +Y, on a
         // rotor turning clockwise.
         let kp = 0.25;
-        self.integral.y = (self.integral.y - h.rotation * 2.5 * error.y * dt).clamp(-0.8, 0.8);
-        let tail = (h.trim.tail * fraction * fraction - h.rotation * kp * error.y + self.integral.y).clamp(-1.0, 1.0);
+        self.integral.y = (self.integral.y - h.rotation * 2.5 * error.y * relax.y * dt).clamp(-0.8, 0.8);
+        // The rotor's torque goes up with the collective either way from
+        // flat, and the tail goes with it at once: not after the nose has
+        // swung and the yaw rate's error has seen it. Only while the motor
+        // drives the rotor: freewheeling, it turns the body with nothing.
+        let driven = c.armed && !c.throttle_hold;
+        let beyond = collective * collective - h.trim.collective * h.trim.collective;
+        let ahead = if !driven {
+            0.0
+        } else if collective > 0.0 {
+            TAIL_AHEAD * beyond
+        } else {
+            TAIL_AHEAD_NEGATIVE * beyond
+        };
+        let tail = (h.trim.tail * fraction * fraction + ahead - h.rotation * kp * error.y + self.integral.y).clamp(-1.0, 1.0);
 
         let mut surfaces = [0.0; MAX_SURFACES];
         let servos = h.mix(collective, forward, right);
@@ -720,6 +746,77 @@ mod tests {
         let rolling = -sim.state.angular_velocity.z.to_degrees();
         println!("full roll stick: {rolling:.0} deg/s");
         assert!((rolling - p.max_rate).abs() < 0.1 * p.max_rate, "{rolling}");
+    }
+
+    /// A full stick held and let go: the rate asked for is not overshot by
+    /// much, and the helicopter stops where the stick is let go. (Its
+    /// integrals adding up all through the turn, roll, pitch and yaw
+    /// overshot by 27, 20 and 20 % and swung back 6.8, 10.4 and 11.9
+    /// degrees.)
+    #[test]
+    fn a_turn_stops_where_the_stick_is_let_go() {
+        let (p, _) = heli();
+        let rates = crate::fc::BuiltinFc::new(p.clone()).rates;
+        for (name, axis, most_over, most_back) in [("roll", 2, 0.20, 3.5), ("pitch", 0, 0.06, 2.0), ("yaw", 1, 0.08, 5.0)] {
+            for stick in [1.0, -1.0] {
+                let mut sim = flying(200.0, FlightMode::Acro);
+                let mut c = Controls { armed: true, throttle: p.hover_throttle(), ..Controls::default() };
+                run(&mut sim, 2.0, &c, |_| {});
+                match axis {
+                    2 => c.roll = stick,
+                    0 => c.pitch = stick,
+                    _ => c.yaw = stick,
+                }
+                let asked = rates.body_setpoint(&c)[axis];
+                let mut peak = 0.0f32;
+                run(&mut sim, 0.6, &c, |s| peak = peak.max(s.state.angular_velocity[axis] / asked));
+                (c.roll, c.pitch, c.yaw) = (0.0, 0.0, 0.0);
+                let (mut stopped, mut back, mut furthest) = (false, 0.0f32, 0.0f32);
+                run(&mut sim, 1.0, &c, |s| {
+                    let rate = s.state.angular_velocity[axis] * asked.signum();
+                    stopped |= rate <= 0.0;
+                    if stopped {
+                        back -= rate * Sim::DT;
+                        furthest = furthest.max(back);
+                    }
+                });
+                let (over, back) = (peak - 1.0, furthest.to_degrees());
+                println!("{name:5} stick {stick:4}: overshoots by {:4.1} %, swings back {back:.1} degrees", 100.0 * over);
+                assert!(over < most_over && back < most_back, "{name} stick {stick}: overshoots by {over}, swings back {back} degrees");
+            }
+        }
+    }
+
+    /// The collective pulled or pushed all the way from the hover: the tail
+    /// goes with it and the nose stays about where it was. (Left to the yaw
+    /// rate's error it swung 20 degrees on the way up and 14 on the way
+    /// down.)
+    #[test]
+    fn a_collective_punch_leaves_the_heading_where_it_was() {
+        let (p, _) = heli();
+        for (name, to, most) in [("up", 1.0, 9.0), ("to 8 degrees", 0.5 + 8.0 / 24.0, 4.0), ("down", 0.0, 11.0)] {
+            let mut sim = flying(300.0, FlightMode::Acro);
+            let mut c = Controls { armed: true, throttle: p.hover_throttle(), ..Controls::default() };
+            run(&mut sim, 2.0, &c, |_| {});
+            let before = sim.state.yaw();
+            c.throttle = to;
+            let mut swing = 0.0f32;
+            run(&mut sim, 1.0, &c, |s| swing = swing.max((s.state.yaw() - before).abs().to_degrees()));
+            println!("collective {name}: the nose swings {swing:.1} degrees");
+            assert!(swing < most, "collective {name}: the nose swings {swing} degrees");
+        }
+        // With the motor stopped the rotor turns the body with nothing,
+        // and the tail is left where it was.
+        let (_, h) = heli();
+        let mut sim = flying(300.0, FlightMode::Acro);
+        let mut c = Controls { armed: true, throttle: p.hover_throttle(), ..Controls::default() };
+        run(&mut sim, 2.0, &c, |_| {});
+        c.throttle_hold = true;
+        sim.step(&c);
+        let held = sim.surface_commands[TAIL_SERVO];
+        c.throttle = 1.0;
+        sim.step(&c);
+        assert!((sim.surface_commands[TAIL_SERVO] - held).abs() < 0.01 && held.abs() < 0.1, "tail {held} to {}; trim {}", sim.surface_commands[TAIL_SERVO], h.trim.tail);
     }
 
     /// Stick forward with the height held: it flies off nose down and

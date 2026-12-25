@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use evdev::{AbsoluteAxisCode as Abs, Device, EventSummary, KeyCode};
 
@@ -13,6 +13,9 @@ use crate::input::{ArmControl, InputHub, InputMap, MAX_RAW_BUTTONS};
 const GAMEPAD_DEADZONE: f32 = 0.05;
 /// BTN_JOYSTICK up to (not including) BTN_DIGI: joystick and gamepad buttons.
 const JOYSTICK_BUTTONS: std::ops::Range<u16> = 0x120..0x140;
+/// How often, while another device is flown in its place, the one the
+/// pilot named is looked for: listing the devices opens every one of them.
+const LOOK_FOR_NAMED_EVERY: Duration = Duration::from_millis(500);
 
 /// The devices the two players of a split screen fly with, by event node
 /// (two pads of one make have the same name), and whether the first player
@@ -217,6 +220,13 @@ fn is_stick_device(d: &Device) -> bool {
     }
 }
 
+/// Whether a radio receiver, or a board that flies the craft, has the
+/// sticks: a joystick then stays off them, where it would otherwise write
+/// its own over theirs with every report.
+fn flown_by_another(hub: &InputHub) -> bool {
+    hub.receiver_flies() || hub.board_flies()
+}
+
 struct Axis {
     code: Abs,
     min: f32,
@@ -275,13 +285,15 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
     let mut arm_channel = None;
     let mut hold_channel = None;
     match hub.upgrade() {
+        // (Plugged in while a receiver or a board flies: theirs stay.)
+        Some(hub) if flown_by_another(&hub) => {}
         Some(hub) => {
             hub.set_device(Some(name.clone()));
             let map = hub.map();
             publish(&hub, &map, layout, &axes, pressed, &mut arm_channel, &mut hold_channel);
             if map.custom {
                 if let ArmControl::HeldButton(i) = map.arm {
-                    hub.set_arm_switch(pressed & (1 << i) != 0);
+                    hub.set_arm_switch(i < 32 && pressed & (1 << i) != 0);
                 }
             } else if arm_button_on {
                 hub.set_arm_switch(true);
@@ -290,6 +302,14 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
         None => return,
     }
 
+    // Let go of the device's name, unless a receiver or a board has taken
+    // over meanwhile: theirs is not to be wiped.
+    let let_go = |hub: &InputHub| {
+        if hub.device().as_deref() == Some(name.as_str()) {
+            hub.set_device(None);
+        }
+    };
+    let mut looked_for_named = Instant::now();
     loop {
         // Sleeps until the kernel has a report for us, looking up now and
         // then for a change of device.
@@ -303,23 +323,37 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
             // The device now named is the receiver: leave it so.
             return;
         }
-        if !map.takes_joystick()
-            || (hub.seat() == 0 && !map.device.is_empty() && map.device != name && device_names().contains(&map.device))
+        // Flown in place of the device the pilot named: that one is looked
+        // for now and then, not before every report.
+        let mut named_is_here = false;
+        if hub.seat() == 0
+            && !map.device.is_empty()
+            && map.device != name
+            && looked_for_named.elapsed() >= LOOK_FOR_NAMED_EVERY
         {
+            looked_for_named = Instant::now();
+            named_is_here = device_names().contains(&map.device);
+        }
+        if !map.takes_joystick() || named_is_here {
             // Another device has been chosen: let go of this one.
-            hub.set_device(None);
+            let_go(&hub);
             return;
         }
-        if hub.device().is_none() {
-            // The receiver had the say and has gone quiet, or was unchosen.
+        // A receiver, or a board that flies the craft, has the say: this
+        // device is still read, to know how it stands, but not flown with.
+        let flown = !flown_by_another(&hub);
+        if flown && hub.device().is_none() {
+            // The receiver had the say and has gone quiet, or was unchosen:
+            // the sticks as they stand now.
             hub.set_device(Some(name.clone()));
+            publish(&hub, &map, layout, &axes, pressed, &mut arm_channel, &mut hold_channel);
         }
         if !ready {
             continue;
         }
         let events = device.fetch_events().map(|e| e.collect::<Vec<_>>());
         let Ok(events) = events else {
-            hub.set_device(None);
+            let_go(&hub);
             return;
         };
         for event in events {
@@ -334,7 +368,9 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
                     if let Some(i) = index {
                         pressed = (pressed & !(1 << i)) | ((state as u32) << i);
                     }
-                    if map.custom {
+                    if !flown {
+                        // Its buttons arm and reset nothing meanwhile.
+                    } else if map.custom {
                         match map.arm {
                             ArmControl::HeldButton(i) if index == Some(i) => {
                                 hub.set_arm_switch(state == 1)
@@ -360,7 +396,9 @@ fn read(mut device: Device, hub: &Weak<InputHub>) {
                 _ => {}
             }
         }
-        publish(&hub, &map, layout, &axes, pressed, &mut arm_channel, &mut hold_channel);
+        if flown {
+            publish(&hub, &map, layout, &axes, pressed, &mut arm_channel, &mut hold_channel);
+        }
     }
 }
 

@@ -138,6 +138,16 @@ func _reset(pressed: bool) -> void:
 		main.race.restart()
 
 
+## The camera angle the knob turns about, or -1 before the knob is read.
+func tilt_centre() -> float:
+	return _tilt_centre
+
+
+func move_tilt_centre(by_deg: float) -> float:
+	_tilt_centre = clampf(_tilt_centre + by_deg, 0.0, main.CAMERA_TILT_MAX_DEG)
+	return _tilt_centre
+
+
 func _camera_angle(value: float) -> void:
 	main.camera.rotation_degrees.x = clampf(_tilt_centre + value * TILT_REACH, 0.0, main.CAMERA_TILT_MAX_DEG)
 

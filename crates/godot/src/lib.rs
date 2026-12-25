@@ -11,7 +11,7 @@ use polot_core::racing_line::{self, Line, Opening};
 use polot_core::{
     Airframe, AxisRate, BuiltinFc, DroneParams, FlightController, Rates, Sim, World, MAX_ROTORS,
 };
-use polot_core::{Gps, GpsMode};
+use polot_core::{Craft, Gps, GpsMode, LandingSpot, TowFlight, TowPlan};
 use polot_runtime::{
     spawn_device_reader, stick_device_names, ArmControl, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
     BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Setup, Px4Sitl, RotorflightConfig,
@@ -99,6 +99,8 @@ struct Drone {
     /// game feeds its own joystick input (`feed_joystick`).
     direct_input: bool,
     host_stick: polot_runtime::host_input::HostStick,
+    /// The simulated time of the pose last drawn, s (`get_sim_time`).
+    drawn_time: f64,
     manual_clock: bool,
     wind: Vec3,
     battery: polot_core::BatteryMode,
@@ -114,7 +116,27 @@ struct Drone {
     racing_line: Option<Arc<Mutex<Option<Line>>>>,
     /// Racing lines asked for any airframe (`plan_racing_line_for`).
     plan_jobs: Vec<PlanJob>,
+    /// A tow flight, if that is what is flown (`set_tow`).
+    tow: Option<TowSetup>,
     base: Base<Node3D>,
+}
+
+/// What a tow flight is made of: `Drone::params` is then the airframe of
+/// the craft the pilot is with, and changes when they change craft.
+struct TowSetup {
+    /// The tug's and the glider's airframes.
+    craft: [DroneParams; 2],
+    /// Which of them the pilot is with.
+    active: Craft,
+    /// Flown by their programs whoever is with them.
+    autonomous: [bool; 2],
+    /// The line's length, m, and the height above the field the tug lets
+    /// the glider go at.
+    line: f32,
+    release_height: f32,
+    /// Where the glider's program lands it, and the strip's heading there
+    /// if it has one; before it is given, a place beside the field.
+    spot: Option<(Vec3, Option<f32>)>,
 }
 
 /// Prop sound: synthesised here each frame and queued on a Godot player.
@@ -158,6 +180,7 @@ impl INode3D for Drone {
             reading_devices: false,
             direct_input: false,
             host_stick: Default::default(),
+            drawn_time: 0.0,
             manual_clock: false,
             wind: Vec3::ZERO,
             battery: polot_core::BatteryMode::default(),
@@ -166,6 +189,7 @@ impl INode3D for Drone {
             gps: GpsMode::Ideal,
             racing_line: None,
             plan_jobs: Vec::new(),
+            tow: None,
             base,
         }
     }
@@ -190,8 +214,21 @@ impl INode3D for Drone {
         let Some(runtime) = &self.runtime else { return };
         // Take the newest state at the last moment before drawing.
         let snapshot = runtime.snapshot();
-        let s = snapshot.state_at(Instant::now());
+        let now = Instant::now();
+        let s = snapshot.state_at(now);
+        self.drawn_time = snapshot.sim_time_at(now);
         self.last = Some(snapshot);
+        // In a tow flight the pilot may have gone over to the other craft:
+        // the node is then that one, its airframe and its sound.
+        if let (Some(tow), Some(pair)) = (&mut self.tow, snapshot.pair) {
+            if tow.active != pair.active {
+                tow.active = pair.active;
+                self.params = tow.craft[pair.active.index()].clone();
+                if let Some(sound) = &mut self.sound {
+                    sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
+                }
+            }
+        }
 
         let q = s.rotation;
         let transform = Transform3D::new(
@@ -218,6 +255,9 @@ impl INode3D for Drone {
             } else {
                 snapshot.state.rotor_speed
             };
+            // (All there is to hear of a glider: the air over it.)
+            let airspeed = if snapshot.paused { 0.0 } else { (s.velocity - self.wind).length() };
+            sound.synth.set_airspeed(airspeed);
             sound.synth.render(&speeds, &mut sound.samples);
             let buffer: PackedVector2Array = sound
                 .samples
@@ -280,6 +320,11 @@ impl Drone {
         // ports before a new one can claim them.
         self.runtime = None;
         self.hub.request_reset();
+        if self.tow.is_some() {
+            // Two craft and a line: both on the built-in controller,
+            // whatever was asked for.
+            return self.start_tow();
+        }
         let params = self.params.clone();
         let mut sim = match (fc, self.rates) {
             (Some(fc), _) => Sim::with_fc(params, fc),
@@ -293,6 +338,45 @@ impl Drone {
         sim.gps = Gps::new(self.gps);
         let runtime =
             Runtime::start(sim, self.hub.clone(), self.spawn.0 + self.lift(), self.spawn.1);
+        self.set_up(runtime);
+    }
+
+    /// Start the tow flight of `self.tow`: the tug at the spawn point, the
+    /// glider behind it on the line.
+    fn start_tow(&mut self) {
+        let Some(tow) = &self.tow else { return };
+        let [tug, glider] = tow.craft.clone();
+        let (spot, runway) = tow.spot.unwrap_or((self.default_spot(), None));
+        let plan = TowPlan {
+            line: tow.line,
+            release_height: tow.release_height,
+            spot: LandingSpot { position: spot, runway },
+        };
+        let mut flight = TowFlight::new(tug, glider, plan);
+        flight.active = tow.active;
+        flight.autonomous = tow.autonomous;
+        for sim in [&mut flight.pair.tug, &mut flight.pair.glider] {
+            sim.world = self.world.clone();
+            sim.gps = Gps::new(self.gps);
+        }
+        let runtime = Runtime::start_pair(flight, self.hub.clone(), self.spawn.0 + self.lift(), self.spawn.1);
+        self.set_up(runtime);
+    }
+
+    /// Where the glider lands unless told: 150 m to the left of the field
+    /// and 250 m on from the start along the take-off heading, on the
+    /// ground there. (To the left: the towplane's oval is on that side
+    /// too, so both stay over the same ground.)
+    fn default_spot(&self) -> Vec3 {
+        let turn = Quat::from_rotation_y(self.spawn.1);
+        let at = self.spawn.0 + turn * Vec3::new(-150.0, 0.0, -250.0);
+        let above = at + Vec3::Y * 200.0;
+        let ground = self.world.clearance_below(above, 1000.0).map_or(self.spawn.0.y, |drop| above.y - drop);
+        Vec3::new(at.x, ground, at.z)
+    }
+
+    /// Give a runtime just started everything set so far, and keep it.
+    fn set_up(&mut self, runtime: Runtime) {
         runtime.set_paused(self.paused);
         runtime.set_noclip(self.noclip);
         runtime.set_turtle(self.turtle);
@@ -328,7 +412,9 @@ impl Drone {
     /// Spawn points are placed for the racer standing on its feet: how much
     /// higher the centre of this airframe has to be to stand there.
     fn lift(&self) -> Vec3 {
-        Vec3::Y * (self.params.stance() - DroneParams::default().stance())
+        // (In a tow flight it is the tug that stands at the spawn point.)
+        let stands = self.tow.as_ref().map_or(&self.params, |tow| &tow.craft[Craft::Tug.index()]);
+        Vec3::Y * (stands.stance() - DroneParams::default().stance())
     }
 
     /// Betaflight flies the small quads, with its stock tune: the racer it
@@ -801,8 +887,8 @@ impl Drone {
         best
     }
 
-    /// Which airframe to fly: "racer", "whoop", "air75", "kayoumini", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane" or
-    /// "heli". Best
+    /// Which airframe to fly: "racer", "whoop", "air75", "kayoumini", "three", "longrange", "heavy", "hexa", "x8", "x12", "plane",
+    /// "wing", "glider", "tug", "aerobat" or "heli". Best
     /// called before the node enters the tree; later it restarts the flight
     /// on the built-in controller. False if there is no such airframe.
     #[func]
@@ -811,6 +897,8 @@ impl Drone {
             return false;
         };
         self.params = airframe.params();
+        // One airframe: flown alone, whatever tow was set up before.
+        self.tow = None;
         if self.runtime.is_some() {
             self.start(None);
         }
@@ -1024,9 +1112,222 @@ impl Drone {
         self.params.is_heli()
     }
 
+    /// Whether the airframe is a plane with no motor: its throttle stick
+    /// works its airbrakes (at the bottom they are right out).
+    #[func]
+    fn is_glider(&self) -> bool {
+        self.params.is_glider()
+    }
+
+    /// A plane's parts, for drawing it to its own measures (all in the
+    /// node's frame, m and rad):
+    /// - `panels`: one dictionary for each piece of wing, tail and fuselage
+    ///   side: `at` (its quarter-chord point), `normal`, `span` (its width),
+    ///   `chord`, `incidence`, `aspect` (the aspect ratio of the whole
+    ///   surface it is a piece of: the pieces of one surface have the
+    ///   same), `mix` (what moves its control surface: a
+    ///   Vector2 of channel and the change in angle of attack full
+    ///   deflection is worth, for each channel it answers; empty if it has
+    ///   none), `throw` (the most the channels together are worth) and
+    ///   `airbrake` (its channel, or -1);
+    /// - `contacts`: the points it touches the world with, the first
+    ///   `wheels` of them wheels, each a sphere of `radius`;
+    /// - `span`: from tip to tip; `tow_hook`: where a tow line goes
+    ///   (absent if nowhere).
+    /// Empty for what is not a plane.
+    #[func]
+    fn get_plane_shape(&self) -> VarDictionary {
+        let mut shape = VarDictionary::new();
+        if !self.params.is_plane() {
+            return shape;
+        }
+        let v = |p: Vec3| Vector3::new(p.x, p.y, p.z);
+        let mut panels = VarArray::new();
+        let mut span = 0.0f32;
+        for panel in &self.params.panels {
+            let mut d = VarDictionary::new();
+            let mix: PackedVector2Array = panel.control.channels().map(|(channel, worth)| Vector2::new(channel as f32, worth)).collect();
+            d.set("at", v(panel.position));
+            d.set("normal", v(panel.normal));
+            d.set("span", panel.span);
+            d.set("chord", panel.area / panel.span);
+            d.set("incidence", panel.incidence);
+            d.set("aspect", panel.aspect);
+            d.set("mix", &mix.to_variant());
+            d.set("throw", panel.control.throw);
+            d.set("airbrake", panel.airbrake.map_or(-1, |a| a.channel as i64));
+            panels.push(&d.to_variant());
+            if panel.normal.y > 0.7 {
+                span = span.max(2.0 * (panel.position.x.abs() + 0.5 * panel.span));
+            }
+        }
+        let contacts: PackedVector3Array = self.params.contact_points.iter().map(|&p| v(p)).collect();
+        shape.set("panels", &panels.to_variant());
+        shape.set("contacts", &contacts.to_variant());
+        shape.set("wheels", self.params.wheels as i64);
+        shape.set("radius", self.params.collision_radius);
+        shape.set("span", span);
+        if let Some(hook) = self.params.tow_hook {
+            shape.set("tow_hook", v(hook));
+        }
+        shape
+    }
+
+    /// Where a tow line is made fast on this airframe, in the node's
+    /// frame, m; `Vector3.INF` if it has no place for one.
+    #[func]
+    fn get_tow_hook(&self) -> Vector3 {
+        self.params.tow_hook.map_or(Vector3::INF, |h| Vector3::new(h.x, h.y, h.z))
+    }
+
+    /// Fly a tow: the airframe `tug` ("tug", or a multirotor with a hook:
+    /// "heavy", "hexa", "x8", "x12"; the 7 inch "longrange" has one too but
+    /// is too light to get the glider off the ground) pulls the airframe
+    /// `glider` up on a line of `line` m (0: the usual 20 m) and lets it
+    /// go `release_height` m above the field. The tug stands where the
+    /// node is, the glider behind it. `fly` says who the pilot is: "tug"
+    /// or "glider" (they fly that one, its program flies the other, and
+    /// `switch_craft` changes over), or "watch" (both fly by their
+    /// programs; the pilot starts with the tug and looks on).
+    ///
+    /// Call it before the node enters the tree, in place of
+    /// `set_airframe`; later it restarts the flight. Both craft fly on
+    /// the built-in controller: asking for a firmware (`use_betaflight`
+    /// and the rest) restarts the tow on the built-in one all the same.
+    /// False, and nothing changed, if either airframe is unknown or has
+    /// no tow hook, or the towed one is no plane.
+    #[func]
+    fn set_tow(&mut self, tug: GString, glider: GString, line: f32, release_height: f32, fly: GString) -> bool {
+        let (Some(tug), Some(glider)) = (Airframe::from_key(&tug.to_string()), Airframe::from_key(&glider.to_string())) else {
+            return false;
+        };
+        let craft = [tug.params(), glider.params()];
+        if craft.iter().any(|p| p.tow_hook.is_none() || p.is_heli()) || !craft[1].is_plane() {
+            return false;
+        }
+        let fly = fly.to_string();
+        let active = if fly == "glider" { Craft::Glider } else { Craft::Tug };
+        self.params = craft[active.index()].clone();
+        self.tow = Some(TowSetup {
+            craft,
+            active,
+            autonomous: [fly == "watch"; 2],
+            line: if line > 0.0 { line } else { TowFlight::LINE },
+            release_height,
+            spot: None,
+        });
+        if self.runtime.is_some() {
+            self.start(None);
+        }
+        if let Some(sound) = &mut self.sound {
+            sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
+        }
+        true
+    }
+
+    /// Whether a tow is being flown (`set_tow`).
+    #[func]
+    fn is_towing(&self) -> bool {
+        self.tow.is_some()
+    }
+
+    /// Where the glider's program is to land it, on the ground, and the
+    /// heading of the strip there (radians about +Y) if it can only be
+    /// landed on along one line, else NAN: it then lands into the wind.
+    /// Restarts a tow already begun.
+    #[func]
+    fn set_tow_spot(&mut self, position: Vector3, runway_yaw: f32) {
+        let Some(tow) = &mut self.tow else { return };
+        tow.spot = Some((Vec3::new(position.x, position.y, position.z), runway_yaw.is_finite().then_some(runway_yaw)));
+        if self.runtime.is_some() {
+            self.start(None);
+        }
+    }
+
+    /// In a tow: the pilot goes over to the other craft. The node, its
+    /// airframe and everything it reports are then that craft's; the one
+    /// left is flown on by its program from what it was doing.
+    #[func]
+    fn switch_craft(&self) {
+        if let Some(runtime) = &self.runtime {
+            runtime.switch_craft();
+        }
+    }
+
+    /// In a tow: let the line go.
+    #[func]
+    fn release_tow(&self) {
+        if let Some(runtime) = &self.runtime {
+            runtime.release_tow();
+        }
+    }
+
+    /// In a tow: whether `craft` ("tug" or "glider") flies by its program
+    /// even while the pilot is with it.
+    #[func]
+    fn set_tow_autonomous(&mut self, craft: GString, on: bool) {
+        let which = if craft.to_string() == "glider" { Craft::Glider } else { Craft::Tug };
+        if let Some(tow) = &mut self.tow {
+            tow.autonomous[which.index()] = on;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.set_autonomous(which, on);
+        }
+    }
+
+    /// The tow as it is now, or empty when none is flown:
+    /// - `active`: the craft the pilot is with, "tug" or "glider"; `tug`
+    ///   and `glider`: their airframes;
+    /// - `line`: "attached", "released" or "broken"; `tension` and
+    ///   `weak_link`: the pull in it and the load it parts at, N; `length`, m;
+    /// - `hooks`: its two ends, the tug's first, world frame;
+    /// - `tug_phase`, `glider_phase`: what each is doing, in a few words
+    ///   ("pilot" for the one the pilot flies);
+    /// - `tug_autonomous`, `glider_autonomous`: flown by its program
+    ///   whoever is with it;
+    /// - `companion`: where the other craft is (a Transform3D), with
+    ///   `companion_rotor_speeds` (rad/s), `companion_surfaces` (as
+    ///   `get_surfaces`) and `companion_on_ground`;
+    /// - `spot`: where the glider's program lands it; `release_height`, m.
+    #[func]
+    fn get_tow(&self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let (Some(tow), Some(snapshot)) = (&self.tow, &self.last) else { return d };
+        let Some(pair) = snapshot.pair else { return d };
+        let v = |p: Vec3| Vector3::new(p.x, p.y, p.z);
+        let name = |craft: Craft| if craft == Craft::Tug { "tug" } else { "glider" };
+        d.set("active", name(pair.active));
+        d.set("tug", tow.craft[0].airframe.key());
+        d.set("glider", tow.craft[1].airframe.key());
+        d.set("line", match pair.line {
+            polot_core::tow::Line::Attached => "attached",
+            polot_core::tow::Line::Released => "released",
+            polot_core::tow::Line::Broken => "broken",
+        });
+        d.set("tension", pair.tension);
+        d.set("weak_link", pair.weak_link);
+        d.set("length", pair.line_length);
+        let hooks: PackedVector3Array = [v(pair.hooks.0), v(pair.hooks.1)].into_iter().collect();
+        d.set("hooks", &hooks.to_variant());
+        d.set("tug_phase", pair.phases[0]);
+        d.set("glider_phase", pair.phases[1]);
+        d.set("tug_autonomous", pair.autonomous[0]);
+        d.set("glider_autonomous", pair.autonomous[1]);
+        let other = snapshot.companion_at(Instant::now()).unwrap_or(pair.companion);
+        let q = other.rotation;
+        d.set("companion", Transform3D::new(Basis::from_quaternion(Quaternion::new(q.x, q.y, q.z, q.w)), v(other.position)));
+        let rotors = tow.craft[pair.active.other().index()].rotors();
+        d.set("companion_rotor_speeds", &PackedFloat32Array::from(&pair.companion.rotor_speed[..rotors]).to_variant());
+        d.set("companion_surfaces", &PackedFloat32Array::from(&pair.companion_surfaces[..]).to_variant());
+        d.set("companion_on_ground", pair.companion_on_ground);
+        d.set("spot", v(pair.spot));
+        d.set("release_height", tow.release_height);
+        d
+    }
+
     /// Where the control surfaces are, each -1..1: aileron (positive rolls
     /// right), elevator (positive raises the nose), rudder (positive swings
-    /// the nose right), and a spare.
+    /// the nose right), and the airbrakes (0 in, 1 right out).
     #[func]
     fn get_surfaces(&self) -> PackedFloat32Array {
         let s = self.last.map_or([0.0; 4], |s| s.surface_commands);
@@ -1221,6 +1522,25 @@ impl Drone {
     #[func]
     fn get_hover_throttle(&self) -> f32 {
         self.params.hover_throttle()
+    }
+
+    /// Throttle stick position (0..1) at which the built-in controller asks
+    /// for `level` times the thrust of the hover: its stick is the motors'
+    /// signal, which goes with the square root of the thrust.
+    #[func]
+    fn get_throttle_for_thrust(&self, level: f32) -> f32 {
+        self.params.throttle_for_thrust(level)
+    }
+
+    /// The share of all its thrust a multirotor hovers on, 0..1 (the
+    /// helicopter: where its collective stick hovers).
+    #[func]
+    fn get_hover_thrust(&self) -> f32 {
+        if self.params.is_heli() {
+            return self.params.hover_throttle();
+        }
+        let lift: f32 = self.params.motors.iter().map(|m| m.efficiency * self.params.static_thrust(1.0)).sum();
+        (self.params.mass * self.params.gravity / lift).clamp(0.0, 1.0)
     }
 
     /// How the battery behaves: "infinite" (never sags or runs down),
@@ -1534,6 +1854,23 @@ impl Drone {
     #[func]
     fn is_on_ground(&self) -> bool {
         self.last.is_some_and(|s| s.on_ground)
+    }
+
+    /// How many times the craft has been put back on its pad so far, whoever
+    /// asked: `reset` and `respawn_at`, but also a button on the radio or
+    /// the pad, and every change of flight controller. For the game to
+    /// notice the ones it did not ask for (a lap being timed is over).
+    #[func]
+    fn get_reset_count(&self) -> i64 {
+        self.last.map_or(0, |s| s.resets as i64)
+    }
+
+    /// The simulated time of the pose now drawn, s: it stands while the sim
+    /// is paused and starts from nothing at every reset. What a lap is
+    /// timed by, rather than by the frames drawn.
+    #[func]
+    fn get_sim_time(&self) -> f64 {
+        self.drawn_time
     }
 
     /// Sticks as the sim last saw them: (throttle, roll, pitch, yaw).

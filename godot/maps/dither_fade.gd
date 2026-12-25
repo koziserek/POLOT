@@ -22,11 +22,29 @@ extends RefCounted
 ## `dither_band` instance uniforms and a few lines at the top of its
 ## fragment) and sets its band. Materials without the instance uniforms set
 ## (other users of a shared mesh) draw as before.
+##
+## Where the pattern stands in a frame comes from a global shader uniform,
+## `dither_phase`, declared here before the first faded shader is made and
+## set once a frame by a node of this script's (`Phase`), not from the
+## shader's `TIME`: a shader that reads `TIME` and discards pixels is
+## "animated" to Godot, which then draws all it covers in the pass for
+## things that move (the one that writes the motion vectors FSR 2 and
+## MetalFX want), at more cost than with the rest, though nothing of a house
+## moves: what stands still gets its motion from its depth and the camera's
+## own. `setup(..., by_time)` keeps `TIME` for what must stay in step with
+## shaders/veg_lod.gdshaderinc's pattern, which moves by `TIME` (the bought
+## trees against their far cards, tree_impostors.gd: they sway, so they are
+## drawn in that pass anyway).
 
 ## A band: Vector4(in_from, in_to, out_from, out_to), m from the middle
 ## given; in_to 0 = no fading in, out_to 0 = no fading out.
 
 const HEADER := "instance uniform vec4 dither_at = vec4(0.0);\ninstance uniform vec4 dither_band = vec4(0.0);\n"
+## The global uniform the pattern's place in a frame is read from, 0 to 1.
+const PHASE := &"dither_phase"
+const HEADER_PHASE := "global uniform float dither_phase;\n"
+## `%s`: how far the pattern has moved on, a whole number of steps of the
+## golden ratio (its fraction is what counts), by the frame or by `TIME`.
 const BODY := """
 	if (dither_at.w > 0.5 && !IN_SHADOW_PASS) {
 		float dither_d = distance(CAMERA_POSITION_WORLD, dither_at.xyz);
@@ -34,7 +52,7 @@ const BODY := """
 		// The pattern moves on every frame (as veg_lod.gdshaderinc's), so
 		// that FSR 2 sees a blend and not a sieve; both forms of a house
 		// move alike and still leave out opposite pixels.
-		dither_h = fract(dither_h + floor(TIME * 240.0) * 0.61803399);
+		dither_h = fract(dither_h + %s);
 		float dither_in = dither_band.y > 0.0 ? smoothstep(dither_band.x, dither_band.y, dither_d) : 1.0;
 		float dither_out = dither_band.w > 0.0 ? smoothstep(dither_band.z, dither_band.w, dither_d) : 0.0;
 		if (dither_in < 1.0 - dither_h || 1.0 - dither_out <= dither_h) {
@@ -42,22 +60,56 @@ const BODY := """
 		}
 	}
 """
+const MOVE_BY_PHASE := "dither_phase"
+const MOVE_BY_TIME := "floor(TIME * 240.0) * 0.61803399"
+const GOLDEN := 0.6180339887498949
 
 ## Godot's own range is set this far beyond the band (m), besides the
 ## distance between the middle used here and the one Godot measures from.
 const PAD := 1.0
 
-static var _materials := {}
-static var _shaders := {}
+## Faded copies by material, and shaders by code: the first of each pair
+## moved on by the frame, the second by `TIME`.
+static var _materials := [{}, {}]
+static var _shaders := [{}, {}]
+static var _declared := false
+
+
+## Counts the frames for the pattern: sets `dither_phase` before each is
+## drawn, also while the game is paused. One, under the root, for good.
+class Phase extends Node:
+	func _init() -> void:
+		name = "Dither_phase"
+		process_mode = Node.PROCESS_MODE_ALWAYS
+
+	func _process(_delta: float) -> void:
+		RenderingServer.global_shader_parameter_set(PHASE, fposmod(Engine.get_process_frames() * GOLDEN, 1.0))
+
+
+## Declare `dither_phase` (shader code that names it does not compile
+## before) and start counting frames for it.
+static func _declare() -> void:
+	if _declared:
+		return
+	_declared = true
+	# (Nothing else declares it: not in project.godot, where the game's other
+	# global uniforms are, since only shaders made here read it. Asking the
+	# server whether it is there is for the editor only.)
+	RenderingServer.global_shader_parameter_add(PHASE, RenderingServer.GLOBAL_VAR_TYPE_FLOAT, 0.0)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null:
+		# (The root may be in the middle of adding the map.)
+		tree.root.add_child.call_deferred(Phase.new())
 
 
 ## Fade `node` over `band` (see above) as seen from `centre` (world; default
 ## the node's own origin), and let Godot leave it out altogether only beyond
-## the band.
-static func setup(node: GeometryInstance3D, band: Vector4, centre: Variant = null) -> void:
+## the band. `by_time`: its pattern moved on by the shader's `TIME`, in step
+## with veg_lod.gdshaderinc's, not by the frame as everything else's.
+static func setup(node: GeometryInstance3D, band: Vector4, centre: Variant = null, by_time := false) -> void:
 	var xf := _world(node)
 	var at: Vector3 = xf.origin if centre == null else centre
-	if not _give(node):
+	if not _give(node, by_time):
 		# Nothing to fade with: Godot's own fade, as before.
 		_godot_fade(node, band)
 		return
@@ -84,20 +136,21 @@ static func in_at(at: float, half: float, out := 0.0, out_half := 0.0) -> Vector
 
 ## The material `material` with the fade, made once (null: it cannot have
 ## it).
-static func material(material: Material) -> Material:
+static func material(material: Material, by_time := false) -> Material:
 	if material == null:
 		return null
-	if _materials.has(material):
-		return _materials[material]
+	var known: Dictionary = _materials[int(by_time)]
+	if known.has(material):
+		return known[material]
 	var made: Material = null
 	if material is BaseMaterial3D:
-		made = _from_base(material)
+		made = _from_base(material, by_time)
 	elif material is ShaderMaterial:
-		made = _from_shader(material)
-	_materials[material] = made
+		made = _from_shader(material, by_time)
+	known[material] = made
 	if made != null:
 		# Asked for again with its copy: the copy itself.
-		_materials[made] = made
+		adopt(made)
 	return made
 
 
@@ -105,14 +158,15 @@ static func material(material: Material) -> Material:
 ## faded material, night_windows.gd), as its own faded form, so that
 ## `setup` uses it as it is.
 static func adopt(made: Material) -> void:
-	_materials[made] = made
+	_materials[0][made] = made
+	_materials[1][made] = made
 
 
 ## Faded copies of every material `node` draws with, put in place. False
 ## if one of them cannot have the fade (then nothing is changed).
-static func _give(node: GeometryInstance3D) -> bool:
+static func _give(node: GeometryInstance3D, by_time := false) -> bool:
 	if node.material_override != null:
-		var m := material(node.material_override)
+		var m := material(node.material_override, by_time)
 		if m == null:
 			return false
 		node.material_override = m
@@ -128,7 +182,7 @@ static func _give(node: GeometryInstance3D) -> bool:
 	var faded: Array[Material] = []
 	for s in mesh.get_surface_count():
 		var own: Material = mi.get_surface_override_material(s) if mi else null
-		var m := material(own if own else mesh.surface_get_material(s))
+		var m := material(own if own else mesh.surface_get_material(s), by_time)
 		if m == null:
 			return false
 		faded.append(m)
@@ -157,7 +211,7 @@ static func _godot_fade(node: GeometryInstance3D, band: Vector4) -> void:
 ## generates for it, for the features the kits use) with the fade. Godot
 ## does not hand out the shader it makes for one. Null for one with a
 ## feature not written out here (it keeps Godot's fade).
-static func _from_base(base: BaseMaterial3D) -> Material:
+static func _from_base(base: BaseMaterial3D, by_time := false) -> Material:
 	var m := base as StandardMaterial3D
 	if m == null or base is ORMMaterial3D:
 		return null
@@ -191,7 +245,8 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 	# Glowing: -1 none, else the operator (add, multiply).
 	var glow := m.emission_operator if m.emission_enabled else -1
 	var key := "%s|%s|%s|%s|%s|%s|%s" % [modes, sampling, m.normal_enabled, m.ao_enabled, scissor, m.vertex_color_use_as_albedo, glow]
-	if not _shaders.has(key):
+	var shaders: Dictionary = _shaders[int(by_time)]
+	if not shaders.has(key):
 		var code := "shader_type spatial;\nrender_mode %s;\n" % ", ".join(modes)
 		code += "uniform vec4 albedo : source_color;\n"
 		code += "uniform sampler2D texture_albedo : source_color, hint_default_white, %s;\n" % sampling
@@ -230,8 +285,8 @@ static func _from_base(base: BaseMaterial3D) -> Material:
 		if scissor:
 			code += "\tALPHA = albedo.a * albedo_tex.a;\n\tALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;\n"
 		code += "}\n"
-		_shaders[key] = _shader(code)
-	var shader: Shader = _shaders[key]
+		shaders[key] = _shader(code, by_time)
+	var shader: Shader = shaders[key]
 	if shader == null:
 		return null
 	var made := ShaderMaterial.new()
@@ -283,7 +338,7 @@ static func _channel(channel: int) -> Vector4:
 	return v
 
 
-static func _from_shader(source: ShaderMaterial) -> Material:
+static func _from_shader(source: ShaderMaterial, by_time := false) -> Material:
 	if source.shader == null:
 		return null
 	# The copy has no file: what it includes is named from the root.
@@ -292,7 +347,7 @@ static func _from_shader(source: ShaderMaterial) -> Material:
 	if dir != "":
 		var include := RegEx.create_from_string("#include\\s+\"(?!res://)([^\"]+)\"")
 		code = include.sub(code, "#include \"%s/$1\"" % dir, true)
-	var shader := _shader(code)
+	var shader := _shader(code, by_time)
 	if shader == null:
 		return null
 	var made := source.duplicate() as ShaderMaterial
@@ -302,21 +357,25 @@ static func _from_shader(source: ShaderMaterial) -> Material:
 
 ## The shader `code` with the fade, made once per code. Null for anything
 ## but a spatial shader, or one it is in already.
-static func _shader(code: String) -> Shader:
-	if _shaders.has(code):
-		return _shaders[code]
+static func _shader(code: String, by_time := false) -> Shader:
+	var shaders: Dictionary = _shaders[int(by_time)]
+	if shaders.has(code):
+		return shaders[code]
 	var out: Shader = null
 	var kind := RegEx.create_from_string("shader_type\\s+spatial\\s*;").search(code)
 	if kind != null and not code.contains("dither_at"):
-		var patched := code.insert(kind.get_end(), "\n" + HEADER)
+		var body := BODY % (MOVE_BY_TIME if by_time else MOVE_BY_PHASE)
+		if not by_time:
+			_declare()
+		var patched := code.insert(kind.get_end(), "\n" + HEADER + ("" if by_time else HEADER_PHASE))
 		var fragment := RegEx.create_from_string("void\\s+fragment\\s*\\(\\s*\\)\\s*\\{").search(patched)
 		if fragment != null:
-			patched = patched.insert(fragment.get_end(), BODY)
+			patched = patched.insert(fragment.get_end(), body)
 		else:
-			patched += "\nvoid fragment() {" + BODY + "}\n"
+			patched += "\nvoid fragment() {" + body + "}\n"
 		out = Shader.new()
 		out.code = patched
-	_shaders[code] = out
+	shaders[code] = out
 	return out
 
 

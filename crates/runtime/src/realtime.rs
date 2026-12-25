@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use polot_core::glam::Vec3;
-use polot_core::{Controls, FcLinkStats, FcStatus, FlowReading, GpsReading, Range, Sim, State, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use polot_core::{Controls, Craft, FcLinkStats, FcStatus, FlowReading, GpsReading, Line, Range, Sim, State, PerRotor, Surfaces, TowFlight, MAX_ROTORS, MAX_SURFACES};
 
 use crate::flight_log::{FlightLog, Row, STEPS_PER_ROW};
 use crate::input::{InputHub, PilotInput};
@@ -52,16 +52,49 @@ pub struct Snapshot {
     pub input: PilotInput,
     /// Simulated time, s.
     pub sim_time: f64,
+    /// How many times the craft has been put back on its pad, whoever asked
+    /// (a key, a button on the radio, a change of flight controller).
+    pub resets: u32,
     /// Wall-clock instant `state` is valid for.
     pub valid_at: Instant,
     pub stats: LoopStats,
     /// What the GPS receiver last reported.
     pub gps: GpsReading,
+    /// In a tow flight: the other craft and the line. `None` flying alone.
+    pub pair: Option<PairSnapshot>,
+}
+
+/// What a tow flight adds to a [`Snapshot`], whose own state, motors,
+/// surfaces and the rest are the active craft's: the one the pilot is with.
+#[derive(Clone, Copy, Debug)]
+pub struct PairSnapshot {
+    /// Which of the two the pilot is with.
+    pub active: Craft,
+    /// The other one, for drawing it.
+    pub companion: State,
+    pub companion_motors: PerRotor,
+    pub companion_surfaces: Surfaces,
+    pub companion_on_ground: bool,
+    /// The two ends of the line, the tug's first, world frame.
+    pub hooks: (Vec3, Vec3),
+    /// Whether the line is whole, let go or broken; the pull in it and the
+    /// load its weak link parts at, N; its length, m.
+    pub line: Line,
+    pub tension: f32,
+    pub weak_link: f32,
+    pub line_length: f32,
+    /// What the tug and the glider are doing, in a few words ("pilot" for
+    /// the one the pilot flies).
+    pub phases: [&'static str; 2],
+    /// Flown by its program even while the pilot is with it, tug then glider.
+    pub autonomous: [bool; 2],
+    /// Where the glider's program lands it.
+    pub spot: Vec3,
 }
 
 impl Snapshot {
     /// Longest gap in sim updates that drawing will bridge, s.
-    const MAX_COAST: f32 = 0.025;
+    pub(crate) const MAX_COAST: f32 = 0.025;
 
     /// The state as it should be drawn at `now`: the snapshot coasted
     /// forward over the fraction of a step since it was taken.
@@ -74,6 +107,27 @@ impl Snapshot {
         // few frames' worth the loop has really stalled: freeze rather than
         // fly off.
         self.state.extrapolated(age.min(Self::MAX_COAST))
+    }
+
+    /// The other craft of a tow flight as it should be drawn at `now`,
+    /// coasted as `state_at` coasts the pilot's.
+    pub fn companion_at(&self, now: Instant) -> Option<State> {
+        let pair = self.pair.as_ref()?;
+        if self.paused || self.manual {
+            return Some(pair.companion);
+        }
+        let age = now.saturating_duration_since(self.valid_at).as_secs_f32();
+        Some(pair.companion.extrapolated(age.min(Self::MAX_COAST)))
+    }
+
+    /// The simulated time of what `state_at` gives for `now`, s: the
+    /// snapshot's, and as far on as the state is coasted.
+    pub fn sim_time_at(&self, now: Instant) -> f64 {
+        if self.paused || self.manual {
+            return self.sim_time;
+        }
+        let age = now.saturating_duration_since(self.valid_at).as_secs_f32();
+        self.sim_time + age.min(Self::MAX_COAST) as f64
     }
 }
 
@@ -102,10 +156,91 @@ struct Shared {
     log: Mutex<Option<FlightLog>>,
     /// Marks asked for so far (`Runtime::mark`).
     marks: std::sync::atomic::AtomicU32,
+    /// A tow flight: changes of craft asked for so far, whether the line
+    /// is to be let go, and which craft fly by their programs whoever is
+    /// with them (tug, glider).
+    switches: std::sync::atomic::AtomicU32,
+    release: AtomicBool,
+    autonomous: [AtomicBool; 2],
+}
+
+/// What the loop flies: one craft, or the two of a tow with their line.
+enum Flown {
+    Solo(Sim),
+    Pair(Box<TowFlight>),
+}
+
+impl Flown {
+    /// The craft the pilot is with.
+    fn sim(&mut self) -> &mut Sim {
+        match self {
+            Flown::Solo(sim) => sim,
+            Flown::Pair(flight) => {
+                let active = flight.active;
+                flight.pair.sim_mut(active)
+            }
+        }
+    }
+
+    /// Every craft there is.
+    fn each(&mut self, mut f: impl FnMut(&mut Sim)) {
+        match self {
+            Flown::Solo(sim) => f(sim),
+            Flown::Pair(flight) => {
+                f(&mut flight.pair.tug);
+                f(&mut flight.pair.glider);
+            }
+        }
+    }
+
+    fn reset(&mut self, spawn: Vec3, yaw: f32) {
+        match self {
+            Flown::Solo(sim) => sim.reset(spawn, yaw),
+            // (The tug stands at the spawn, the glider behind it.)
+            Flown::Pair(flight) => flight.reset(spawn, yaw),
+        }
+    }
+
+    fn pair(&self) -> Option<PairSnapshot> {
+        let Flown::Pair(flight) = self else { return None };
+        let other = flight.pair.sim(flight.active.other());
+        Some(PairSnapshot {
+            active: flight.active,
+            companion: other.state,
+            companion_motors: other.motor_commands,
+            companion_surfaces: other.surface_commands,
+            companion_on_ground: other.on_ground,
+            hooks: flight.pair.hooks(),
+            line: flight.pair.tow.line,
+            tension: flight.pair.tow.tension,
+            weak_link: flight.pair.tow.weak_link,
+            line_length: flight.pair.tow.length,
+            phases: [flight.phase(Craft::Tug), flight.phase(Craft::Glider)],
+            autonomous: flight.autonomous,
+            spot: flight.plan.spot.position,
+        })
+    }
 }
 
 /// How often, in steps, the flight controller is asked how it is.
 const FC_STATUS_EVERY: u32 = 50;
+
+/// How far behind its schedule the loop may fall and still make up every
+/// step; further (suspend, a debugger...) and the backlog is dropped. More
+/// than `Snapshot::MAX_COAST`, which is kept of it.
+const CATCH_UP: Duration = Duration::from_millis(40);
+
+/// One step owed has been dealt with. Never below none: `set_manual_clock`
+/// may have wiped the count meanwhile.
+fn one_less_owed(shared: &Shared) {
+    let mut owed = shared.owed.load(Ordering::Relaxed);
+    while owed > 0 {
+        match shared.owed.compare_exchange_weak(owed, owed - 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(now) => owed = now,
+        }
+    }
+}
 
 /// Owns the thread that steps the sim in real time.
 pub struct Runtime {
@@ -118,8 +253,31 @@ pub struct Runtime {
 
 impl Runtime {
     /// Take ownership of `sim` and start flying it from `spawn`.
-    pub fn start(mut sim: Sim, hub: Arc<InputHub>, spawn: Vec3, spawn_yaw: f32) -> Self {
-        sim.reset(spawn, spawn_yaw);
+    pub fn start(sim: Sim, hub: Arc<InputHub>, spawn: Vec3, spawn_yaw: f32) -> Self {
+        Self::start_flying(Flown::Solo(sim), hub, spawn, spawn_yaw)
+    }
+
+    /// Take ownership of a tow flight and start it with the tug standing
+    /// at `spawn`, the glider behind it on the line.
+    ///
+    /// The pilot's sticks go to the craft they are with (`switch_craft`
+    /// changes it) unless it is set to fly by itself (`set_autonomous`);
+    /// the other is flown by its program. Both craft are on the built-in
+    /// controller: Betaflight, ArduPilot, PX4 and a board in the loop fly
+    /// one craft and are not used here. A catapult launch asked for is
+    /// not made: the tow is the launch.
+    pub fn start_pair(flight: TowFlight, hub: Arc<InputHub>, spawn: Vec3, spawn_yaw: f32) -> Self {
+        Self::start_flying(Flown::Pair(Box::new(flight)), hub, spawn, spawn_yaw)
+    }
+
+    fn start_flying(mut flown: Flown, hub: Arc<InputHub>, spawn: Vec3, spawn_yaw: f32) -> Self {
+        flown.reset(spawn, spawn_yaw);
+        let autonomous = match &flown {
+            Flown::Solo(_) => [false; 2],
+            Flown::Pair(flight) => flight.autonomous,
+        };
+        let pair = flown.pair();
+        let sim = flown.sim();
         let fc_name = sim.fc.name().to_owned();
         let shared = Arc::new(Shared {
             running: AtomicBool::new(true),
@@ -146,20 +304,25 @@ impl Runtime {
                 manual: false,
                 input: PilotInput::default(),
                 sim_time: 0.0,
+                resets: hub.resets(),
                 valid_at: Instant::now(),
                 stats: LoopStats::default(),
                 gps: sim.gps.reading(),
+                pair,
             }),
             fc_status: Mutex::new(sim.fc.status()),
             log: Mutex::new(None),
             marks: std::sync::atomic::AtomicU32::new(0),
+            switches: std::sync::atomic::AtomicU32::new(0),
+            release: AtomicBool::new(false),
+            autonomous: autonomous.map(AtomicBool::new),
         });
         let rotors = sim.params.rotors();
         let thread = {
             let (shared, hub) = (shared.clone(), hub.clone());
             thread::Builder::new()
                 .name("polot-loop".into())
-                .spawn(move || run(sim, &shared, &hub, spawn, spawn_yaw))
+                .spawn(move || run(flown, &shared, &hub, spawn, spawn_yaw))
                 .expect("spawn sim thread")
         };
         Self {
@@ -271,6 +434,25 @@ impl Runtime {
         *self.shared.gps.lock().unwrap() = mode;
     }
 
+    /// In a tow flight: the pilot goes over to the other craft. Its program
+    /// takes the one left from what it is doing at that moment, and the
+    /// one gone to flies on from the pilot's sticks as they are (unless it
+    /// is set to fly by itself). Flying alone it does nothing.
+    pub fn switch_craft(&self) {
+        self.shared.switches.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// In a tow flight: let the line go.
+    pub fn release_tow(&self) {
+        self.shared.release.store(true, Ordering::Relaxed);
+    }
+
+    /// In a tow flight: whether `craft` is flown by its program even while
+    /// the pilot is with it (they watch), or by the pilot when they are.
+    pub fn set_autonomous(&self, craft: Craft, on: bool) {
+        self.shared.autonomous[craft.index()].store(on, Ordering::Relaxed);
+    }
+
     pub fn is_paused(&self) -> bool {
         self.shared.paused.load(Ordering::Relaxed)
     }
@@ -300,7 +482,7 @@ impl Drop for Runtime {
 /// How far down `Snapshot::height` looks, m.
 const HEIGHT_REACH: f32 = 400.0;
 
-fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn_yaw: f32) {
+fn run(mut flown: Flown, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn_yaw: f32) {
     let period = Duration::from_secs_f64(Sim::DT as f64);
     let scheduling = make_responsive();
 
@@ -311,6 +493,7 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
     let mut stats = LoopStats::default();
     let mut window = Window::new();
     let mut deadline = Instant::now() + period;
+    let mut switched = 0u32;
 
     while shared.running.load(Ordering::Relaxed) {
         let manual = shared.manual.load(Ordering::Relaxed);
@@ -324,9 +507,13 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
         wait_until(deadline);
         let started = Instant::now();
         let late = started - deadline;
-        if late > period * 20 {
-            // Hopelessly behind (suspend, debugger...): drop the backlog.
-            deadline = started;
+        if late > CATCH_UP {
+            // Hopelessly behind (suspend, debugger...): drop the backlog,
+            // but for as far as the picture has coasted on meanwhile
+            // (`Snapshot::state_at`). That much is made up, so that the
+            // craft is not drawn stepping back to where the sim stopped.
+            let coasted = Duration::from_secs_f32(Snapshot::MAX_COAST).saturating_sub(period);
+            deadline = started.checked_sub(coasted).unwrap_or(started);
             window.overruns += 1;
         }
 
@@ -335,15 +522,30 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             (spawn, spawn_yaw) = to;
         }
         if reset {
-            sim.reset(spawn, spawn_yaw);
+            flown.reset(spawn, spawn_yaw);
             armed = false;
         }
-        if hub.take_launch() {
+        let launch = hub.take_launch();
+        if let (Flown::Solo(sim), true) = (&mut flown, launch) {
             sim.launch();
+        }
+        if let Flown::Pair(flight) = &mut flown {
+            // What the game has asked of the tow since the last step.
+            let asked = shared.switches.load(Ordering::Relaxed);
+            if asked.wrapping_sub(switched) % 2 == 1 {
+                flight.switch();
+            }
+            switched = asked;
+            if shared.release.swap(false, Ordering::Relaxed) {
+                flight.release();
+            }
+            flight.autonomous = [0, 1].map(|i| shared.autonomous[i].load(Ordering::Relaxed));
         }
         let paused = shared.paused.load(Ordering::Relaxed);
         if paused {
-            sim.hold_fc();
+            flown.each(|sim| sim.hold_fc());
+            let pair = flown.pair();
+            let sim = flown.sim();
             // Keep the beat, so the loop picks up on time when released.
             let mut snapshot = shared.snapshot.lock().unwrap();
             snapshot.paused = true;
@@ -351,32 +553,52 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
                 snapshot.state = sim.state;
                 snapshot.armed = false;
                 snapshot.on_ground = sim.on_ground;
+                snapshot.resets = hub.resets();
+            }
+            // (A change of craft shows while paused too.)
+            if pair.is_some() {
+                snapshot.state = sim.state;
+                snapshot.motor_commands = sim.motor_commands;
+                snapshot.surface_commands = sim.surface_commands;
+                snapshot.on_ground = sim.on_ground;
+                snapshot.pair = pair;
             }
             drop(snapshot);
             if manual {
                 // Paused as well: the step asked for is not taken.
-                shared.owed.fetch_sub(1, Ordering::Relaxed);
+                one_less_owed(shared);
             }
             deadline += period;
             continue;
         }
-        sim.wind = *shared.wind.lock().unwrap();
-        sim.battery = *shared.battery.lock().unwrap();
+        let wind = *shared.wind.lock().unwrap();
+        let battery = *shared.battery.lock().unwrap();
         let gps = *shared.gps.lock().unwrap();
-        if gps != sim.gps.mode() {
-            sim.gps.set_mode(gps);
+        let noclip = shared.noclip.load(Ordering::Relaxed);
+        let turtle = shared.turtle.load(Ordering::Relaxed);
+        flown.each(|sim| {
+            sim.wind = wind;
+            sim.battery = battery;
+            if gps != sim.gps.mode() {
+                sim.gps.set_mode(gps);
+            }
+            sim.noclip = noclip;
+            sim.turtle = turtle;
+        });
+        let tutor = shared.tutor.load(Ordering::Relaxed);
+        let mode = polot_core::FlightMode::from_index(shared.mode.load(Ordering::Relaxed));
+        match &mut flown {
+            Flown::Solo(sim) => (sim.tutor, sim.mode) = (tutor, mode),
+            // The pilot's own, for whichever craft they fly.
+            Flown::Pair(flight) => (flight.tutor, flight.mode) = (tutor, mode),
         }
-        sim.noclip = shared.noclip.load(Ordering::Relaxed);
-        sim.turtle = shared.turtle.load(Ordering::Relaxed);
-        sim.tutor = shared.tutor.load(Ordering::Relaxed);
-        sim.mode = polot_core::FlightMode::from_index(shared.mode.load(Ordering::Relaxed));
         // Sample the sticks as late as possible, right before they are used.
         let (input, _) = hub.latest();
         // Like a real FC: the switch arms only once throttle is low, and
         // disarms immediately.
         armed = input.arm_switch && (armed || input.throttle < 0.1);
 
-        sim.step(&Controls {
+        let controls = Controls {
             throttle: input.throttle,
             roll: input.roll,
             pitch: input.pitch,
@@ -384,7 +606,13 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             armed,
             throttle_hold: input.throttle_hold,
             ..Controls::default()
-        });
+        };
+        match &mut flown {
+            Flown::Solo(sim) => sim.step(&controls),
+            Flown::Pair(flight) => flight.step(&controls),
+        }
+        let pair = flown.pair();
+        let sim = flown.sim();
 
         if let Some(s) = window.record(late, started.elapsed()) {
             stats = LoopStats {
@@ -437,14 +665,16 @@ fn run(mut sim: Sim, shared: &Shared, hub: &InputHub, mut spawn: Vec3, mut spawn
             manual,
             input,
             sim_time: sim.time,
+            resets: hub.resets(),
             // Stamp with the schedule, not the jittery wake-up, so display
             // extrapolation stays smooth.
             valid_at: deadline,
             stats,
             gps: sim.gps.reading(),
+            pair,
         };
         if manual {
-            shared.owed.fetch_sub(1, Ordering::Relaxed);
+            one_less_owed(shared);
         }
         deadline += period;
     }
@@ -562,6 +792,227 @@ mod tests {
         hub.set_arm_switch(false);
         thread::sleep(Duration::from_millis(150));
         assert_eq!(runtime.fc_status().armed, Some(false));
+    }
+
+    /// A flight controller that holds the loop up once, at its step `at`.
+    struct Staller {
+        steps: u32,
+        at: u32,
+        stall: Duration,
+    }
+
+    impl polot_core::FlightController for Staller {
+        fn step(&mut self, _input: &polot_core::FcInput) -> polot_core::Outputs {
+            self.steps += 1;
+            if self.steps == self.at {
+                thread::sleep(self.stall);
+            }
+            polot_core::Outputs::OFF
+        }
+
+        fn reset(&mut self) {}
+
+        fn name(&self) -> &str {
+            "staller"
+        }
+    }
+
+    #[test]
+    fn the_craft_is_never_drawn_stepping_back_after_the_loop_stalls() {
+        // One stall the loop makes up step by step, one whose backlog it drops.
+        for stall_ms in [22, 60] {
+            let fc = Box::new(Staller { steps: 0, at: 600, stall: Duration::from_millis(stall_ms) });
+            let runtime = Runtime::start(
+                Sim::with_fc(DroneParams::default(), fc),
+                Arc::new(InputHub::default()),
+                Vec3::new(0.0, 2000.0, 0.0),
+                0.0,
+            );
+            // Falling, disarmed, some 6 m/s by the stall: what would be
+            // drawn, looked at four thousand times a second.
+            let began = Instant::now();
+            let mut last: Option<(f32, f64)> = None;
+            let (mut back, mut time_back, mut still) = (0.0f32, 0.0f64, Duration::ZERO);
+            let mut still_since = None;
+            while began.elapsed() < Duration::from_millis(900) {
+                let now = Instant::now();
+                let snapshot = runtime.snapshot();
+                let (y, time) = (snapshot.state_at(now).position.y, snapshot.sim_time_at(now));
+                if let Some((last_y, last_time)) = last {
+                    // It falls: a rise is a step back.
+                    back = back.max(y - last_y);
+                    time_back = time_back.max(last_time - time);
+                    if y == last_y {
+                        still = still.max(now - *still_since.get_or_insert(now));
+                    } else {
+                        still_since = None;
+                    }
+                }
+                last = Some((y, time));
+                thread::sleep(Duration::from_micros(250));
+            }
+            // (It did stall: the picture stood once the coasting ran out.)
+            assert!(still > Duration::from_millis(stall_ms.saturating_sub(40)), "stalled {stall_ms} ms, stood {still:?}");
+            // A stall of 60 ms used to put it back 14 cm; coasting alone is
+            // out by a millimetre or so.
+            assert!(back < 0.01, "after a stall of {stall_ms} ms the craft was drawn {:.1} cm back", back * 100.0);
+            assert!(time_back < 0.002, "after a stall of {stall_ms} ms the time shown went {time_back} s back");
+        }
+    }
+
+    #[test]
+    fn resets_are_counted_whoever_asks_and_across_a_new_loop() {
+        let hub = Arc::new(InputHub::default());
+        let start = || Runtime::start(Sim::new(DroneParams::default()), hub.clone(), Vec3::new(0.0, 5.0, 0.0), 0.0);
+        let runtime = start();
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(runtime.snapshot().resets, 0);
+        // As a button on the device does it.
+        hub.request_reset();
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(runtime.snapshot().resets, 1);
+        // Paused, it still happens and is still told.
+        runtime.set_paused(true);
+        thread::sleep(Duration::from_millis(30));
+        hub.request_reset_at(Vec3::new(0.0, 9.0, 0.0), 0.0);
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(runtime.snapshot().resets, 2);
+        // Another flight controller: a new loop, started with a reset.
+        drop(runtime);
+        hub.request_reset();
+        let runtime = start();
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(runtime.snapshot().resets, 3);
+    }
+
+    #[test]
+    fn steps_owed_never_go_below_none() {
+        let hub = Arc::new(InputHub::default());
+        let runtime = Runtime::start(Sim::new(DroneParams::default()), hub, Vec3::new(0.0, 5.0, 0.0), 0.0);
+        // The count wiped while a step asked for is being taken.
+        runtime.shared.owed.store(0, Ordering::Relaxed);
+        one_less_owed(&runtime.shared);
+        assert_eq!(runtime.shared.owed.load(Ordering::Relaxed), 0);
+        // Off the clock nothing moves unless asked, and then just so far.
+        runtime.set_manual_clock(true);
+        thread::sleep(Duration::from_millis(20));
+        let before = runtime.snapshot().sim_time;
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(runtime.snapshot().sim_time, before);
+        runtime.advance(5);
+        let ran = runtime.snapshot().sim_time - before;
+        assert!((ran - 0.005).abs() < 1e-6, "ran {ran} s");
+    }
+
+    fn tow_flight(autonomous: bool) -> TowFlight {
+        use polot_core::{Airframe, LandingSpot, TowPlan};
+        let plan = TowPlan {
+            line: TowFlight::LINE,
+            release_height: 80.0,
+            spot: LandingSpot { position: Vec3::new(-150.0, 0.0, -150.0), runway: None },
+        };
+        let mut flight = TowFlight::new(Airframe::Tug.params(), Airframe::Glider.params(), plan);
+        flight.autonomous = [autonomous; 2];
+        for sim in [&mut flight.pair.tug, &mut flight.pair.glider] {
+            sim.gusts = false;
+        }
+        flight
+    }
+
+    /// A tow flight, off the clock so that it runs as fast as it computes.
+    fn tow_runtime(autonomous: bool) -> (Runtime, Arc<InputHub>) {
+        let hub = Arc::new(InputHub::default());
+        let stance = polot_core::Airframe::Tug.params().stance();
+        let runtime = Runtime::start_pair(tow_flight(autonomous), hub.clone(), Vec3::new(0.0, stance, 0.0), 0.0);
+        runtime.set_manual_clock(true);
+        (runtime, hub)
+    }
+
+    /// (`advance` gives up after two seconds: a little at a time.)
+    fn run_for(runtime: &Runtime, seconds: f32) {
+        for _ in 0..(seconds * 20.0) as u32 {
+            runtime.advance(50);
+        }
+    }
+
+    #[test]
+    fn a_craft_alone_has_no_companion() {
+        let runtime = Runtime::start(Sim::new(DroneParams::default()), Arc::new(InputHub::default()), Vec3::new(0.0, 5.0, 0.0), 0.0);
+        thread::sleep(Duration::from_millis(20));
+        let s = runtime.snapshot();
+        assert!(s.pair.is_none() && s.companion_at(Instant::now()).is_none());
+        // What a tow flight is asked does nothing to it.
+        runtime.switch_craft();
+        runtime.release_tow();
+        thread::sleep(Duration::from_millis(20));
+        assert!(runtime.snapshot().pair.is_none());
+    }
+
+    #[test]
+    fn a_tow_flight_flies_both_and_the_pilot_goes_from_one_to_the_other() {
+        let (runtime, _hub) = tow_runtime(true);
+        run_for(&runtime, 0.1);
+        let s = runtime.snapshot();
+        let pair = s.pair.expect("a tow flight has a companion");
+        // The pilot starts with the tug; the glider is behind it on the line.
+        assert_eq!((pair.active, pair.line), (Craft::Tug, Line::Attached));
+        assert!((pair.companion.position.z - s.state.position.z - 20.6).abs() < 0.5, "{} behind", pair.companion.position.z - s.state.position.z);
+        assert!((pair.hooks.0.distance(pair.hooks.1) - pair.line_length).abs() < 0.3);
+        // Nobody at the sticks: the programs take it up.
+        run_for(&runtime, 14.0);
+        let s = runtime.snapshot();
+        let pair = s.pair.unwrap();
+        assert_eq!(pair.phases, ["climbing on tow", "on tow"]);
+        assert!(s.state.position.y > 5.0 && pair.companion.position.y > 5.0, "{} and {} m up", s.state.position.y, pair.companion.position.y);
+        assert!(pair.tension > 1.0 && pair.tension < pair.weak_link);
+        // Over to the glider: what was the companion is now the pilot's.
+        let (tug, glider) = (s.state.position, pair.companion.position);
+        runtime.switch_craft();
+        runtime.advance(1);
+        let s = runtime.snapshot();
+        let pair = s.pair.unwrap();
+        assert_eq!(pair.active, Craft::Glider);
+        assert!(s.state.position.distance(glider) < 0.1 && pair.companion.position.distance(tug) < 0.1);
+        // Still watching: the program still flies it.
+        assert_eq!(pair.phases[1], "on tow");
+        // The line let go: both fly on, the glider to its spot.
+        runtime.release_tow();
+        run_for(&runtime, 5.0);
+        let s = runtime.snapshot();
+        let pair = s.pair.unwrap();
+        assert_eq!(pair.line, Line::Released);
+        assert_eq!(pair.tension, 0.0);
+        assert!(pair.phases[0] == "descending" && pair.phases[1] != "on tow", "{:?}", pair.phases);
+        assert!(s.state.position.y > 5.0 && pair.companion.position.y > 5.0);
+        // Back on the field: the line is whole again, the tug the pilot's.
+        runtime.hub().request_reset();
+        runtime.advance(1);
+        let pair = runtime.snapshot().pair.unwrap();
+        assert_eq!(pair.line, Line::Attached);
+    }
+
+    #[test]
+    fn the_pilots_sticks_fly_the_craft_they_are_with() {
+        let (runtime, hub) = tow_runtime(false);
+        // With a pilot aboard nothing moves until they arm.
+        run_for(&runtime, 1.0);
+        let s = runtime.snapshot();
+        assert_eq!(s.pair.unwrap().phases, ["pilot", "on tow"]);
+        assert!(s.state.velocity.length() < 0.01);
+        // In the glider: the tug's program waits for the arm switch, then goes.
+        runtime.switch_craft();
+        run_for(&runtime, 1.0);
+        assert_eq!(runtime.snapshot().pair.unwrap().phases, ["waiting", "pilot"]);
+        hub.set_arm_switch(true);
+        run_for(&runtime, 3.0);
+        let s = runtime.snapshot();
+        let pair = s.pair.unwrap();
+        assert!(s.armed && pair.phases[0] == "ground run" && pair.companion.velocity.length() > 1.0, "{:?} {}", pair.phases, pair.companion.velocity);
+        // Set to fly by itself, the glider is its program's though the
+        // pilot is with it.
+        runtime.set_autonomous(Craft::Glider, true);
+        runtime.advance(1);
+        assert_eq!(runtime.snapshot().pair.unwrap().phases[1], "on tow");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! What the flight controller's gyro and accelerometer report, and the
-//! random disturbances of the rotor wake. Everything random here comes from
-//! a fixed-seed generator, so runs are repeatable.
+//! random disturbances of the rotor wake and of the wind. Everything random
+//! here comes from a fixed-seed generator, so runs are repeatable.
 
 use glam::Vec3;
 
@@ -148,12 +148,27 @@ impl Disturbances {
     /// harder. Measured against the racer's speed alone, its gyro was fed
     /// three to four times the vibration, and the controller twitched and
     /// threw thrust away answering it.
+    ///
+    /// The craft with slow rotors are still measured against the racer's
+    /// speed, and get next to none (0.1 to 0.5 deg/s RMS flat out).
+    /// Measured against their own, as the fast ones are, their gyros read
+    /// 5 to 17 deg/s RMS at 110 Hz, which the built-in controller's gains
+    /// for them cannot take: the twelve-rotor left the pad with the
+    /// throttle shut.
+    ///
+    /// Each rotor starts at an angle of its own. All starting at the same
+    /// one, rotors turning equally fast shook the frame in step for good,
+    /// twice as hard as rotors out of step do on the average.
     pub fn for_rotors_of(full_speed: f32) -> Self {
-        Self {
+        let mut made = Self {
             vibration_reference: VIBRATION_REFERENCE_SPEED
                 .max(VIBRATION_REFERENCE_SHARE * full_speed),
             ..Self::default()
+        };
+        for angle in &mut made.rotor_angle {
+            *angle = made.rng.uniform() * std::f32::consts::TAU;
         }
+        made
     }
 
     /// Advance by one step; returns what the sensors read for `state`.
@@ -208,9 +223,141 @@ impl Disturbances {
     }
 }
 
+/// The wind's gusts: three slow random signals, each noise smoothed twice
+/// over as the wake's turbulence is, two of them along the wind and one
+/// across it.
+#[derive(Clone, Debug)]
+pub struct Gusts {
+    rng: Rng,
+    /// The three signals smoothed once, and once more.
+    once: [f32; 3],
+    twice: [f32; 3],
+}
+
+/// Where each gust signal's filter turns over, Hz.
+const GUST_HZ: [f32; 3] = [0.1, 0.35, 1.0];
+/// How strong each is, as a share of the mean wind speed: the first two
+/// along the wind, the quickest across it, level. Together a third of the
+/// wind speed (0.34), most of it along the wind (0.31).
+const GUST_SHARE: [f32; 3] = [0.25, 0.18, 0.15];
+
+impl Default for Gusts {
+    fn default() -> Self {
+        Self { rng: Rng(0xD1B5_4A32_D192_ED03), once: [0.0; 3], twice: [0.0; 3] }
+    }
+}
+
+impl Gusts {
+    /// Advance by `dt`; returns what the gusts add to the steady `wind`
+    /// now, m/s. Exactly nothing when there is no wind. The signals go on
+    /// the same whatever the wind, and are as strong and as slow however
+    /// long the step: each is moved on by what its filter does in `dt`.
+    pub fn step(&mut self, wind: Vec3, dt: f32) -> Vec3 {
+        for ((once, twice), hz) in self.once.iter_mut().zip(&mut self.twice).zip(GUST_HZ) {
+            let keep = (-dt * std::f32::consts::TAU * hz).exp();
+            *once = *once * keep + (1.0 - keep * keep).sqrt() * self.rng.normal();
+            *twice += (*once - *twice) * (1.0 - keep);
+        }
+        let speed = wind.length();
+        if !(speed > 0.0) {
+            return Vec3::ZERO;
+        }
+        let along = wind / speed;
+        // Level and square to the wind; for a wind straight up or down,
+        // along X.
+        let across = along.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+        // Two equal stages leave half the variance.
+        let [slow, middling, quick] = self.twice.map(|s| s * std::f32::consts::SQRT_2);
+        speed
+            * (along * (GUST_SHARE[0] * slow + GUST_SHARE[1] * middling)
+                + across * (GUST_SHARE[2] * quick))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotors_turning_equally_fast_do_not_shake_in_step() {
+        let d = Disturbances::for_rotors_of(4000.0);
+        let quad = &d.rotor_angle[..4];
+        assert!(quad.iter().all(|a| (0.0..std::f32::consts::TAU).contains(a)), "{quad:?}");
+        // Four in step add up to 4; these, out of step, to less than 3.
+        let (cos, sin) = quad.iter().fold((0.0, 0.0), |(c, s), a| (c + a.cos(), s + a.sin()));
+        let together = f32::hypot(cos, sin);
+        println!("four rotors add up to {together:.2}");
+        assert!((0.5..3.0).contains(&together), "{together}");
+        // The same every time.
+        assert_eq!(d.rotor_angle, Disturbances::for_rotors_of(4000.0).rotor_angle);
+    }
+
+    #[test]
+    fn gusts_leave_the_mean_wind_and_blow_mostly_along_it() {
+        let wind = Vec3::new(6.0, 0.0, -8.0);
+        let (along, across) = (wind / 10.0, (wind / 10.0).cross(Vec3::Y));
+        // Ten minutes, at the sim's step and at one four times as long.
+        for dt in [0.001, 0.004] {
+            let mut gusts = Gusts::default();
+            let n = (600.0 / dt) as usize;
+            let (mut sum, mut sq_along, mut sq_across, mut up) = (Vec3::ZERO, 0.0f64, 0.0f64, 0.0f32);
+            for _ in 0..n {
+                let g = gusts.step(wind, dt);
+                sum += g;
+                sq_along += (g.dot(along) as f64).powi(2);
+                sq_across += (g.dot(across) as f64).powi(2);
+                up = up.max(g.y.abs());
+            }
+            let mean = sum / n as f32;
+            let (rms_along, rms_across) = ((sq_along / n as f64).sqrt() as f32, (sq_across / n as f64).sqrt() as f32);
+            let rms = f32::hypot(rms_along, rms_across);
+            println!("dt {dt}: mean {mean}, rms along {rms_along:.2}, across {rms_across:.2}, both {rms:.2} m/s");
+            assert!(mean.length() < 0.05 * 10.0, "mean gust {mean}");
+            assert!((3.0..4.0).contains(&rms), "gusts of {rms} m/s in a wind of 10");
+            assert!(rms_across < 0.6 * rms_along, "{rms_across} across, {rms_along} along");
+            assert!(up < 1e-4, "{up}");
+        }
+    }
+
+    #[test]
+    fn no_wind_no_gusts_and_the_same_gusts_every_run() {
+        let mut gusts = Gusts::default();
+        assert!((0..5000).all(|_| gusts.step(Vec3::ZERO, 0.001) == Vec3::ZERO));
+        let run = || {
+            let mut gusts = Gusts::default();
+            (0..3000).map(|_| gusts.step(Vec3::new(0.0, 0.0, 5.0), 0.001)).last().unwrap()
+        };
+        assert_eq!(run(), run());
+        assert!(run().length() > 0.0);
+        // A wind straight up has its gusts along it and along X.
+        let g = Gusts::default().step(Vec3::Y * 5.0, 0.001);
+        assert!(g.is_finite() && g.z == 0.0, "{g}");
+    }
+
+    #[test]
+    fn gusts_are_slow() {
+        // A second's mean of the gust keeps most of its strength, and it
+        // changes little from one step to the next.
+        let wind = Vec3::new(0.0, 0.0, -10.0);
+        let mut gusts = Gusts::default();
+        let (mut sq, mut sq_second, mut second, mut change) = (0.0f64, 0.0f64, 0.0f32, 0.0f32);
+        let mut last = Vec3::ZERO;
+        for step in 0..600_000 {
+            let g = gusts.step(wind, 0.001);
+            sq += (g.z * g.z) as f64;
+            second += g.z / 1000.0;
+            change = change.max((g - last).length());
+            last = g;
+            if step % 1000 == 999 {
+                sq_second += (second * second) as f64;
+                second = 0.0;
+            }
+        }
+        let (rms, rms_second) = ((sq / 600_000.0).sqrt(), (sq_second / 600.0).sqrt());
+        println!("rms along {rms:.2}, of one-second means {rms_second:.2}, most change in a step {change:.3} m/s");
+        assert!(rms_second > 0.6 * rms, "{rms_second} of {rms}");
+        assert!(change < 0.1, "{change} m/s in a millisecond");
+    }
 
     #[test]
     fn a_rotor_faster_than_the_gyro_can_sample_does_not_fold_back() {

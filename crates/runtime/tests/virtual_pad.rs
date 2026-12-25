@@ -53,10 +53,18 @@ fn virtual_pad(name: &str) -> VirtualDevice {
 /// The two tests' pads must not be found by one another's readers.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
+/// These tests are about joysticks: a flight controller that happens to be
+/// plugged in is not to be opened and put into passthrough to its receiver.
+/// (Called with `ONE_AT_A_TIME` held.)
+fn no_receiver() {
+    std::env::set_var("POLOT_RECEIVER", "off");
+}
+
 #[test]
 #[ignore = "needs /dev/uinput"]
 fn gamepad_arms_and_flies() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
     let mut pad = virtual_pad("polot test pad");
 
     let hub = Arc::new(InputHub::default());
@@ -105,12 +113,60 @@ fn gamepad_arms_and_flies() {
     assert!(!s.armed && s.state.position.y < 0.1);
 }
 
+/// While a board flies the craft (hardware in the loop) its radio's sticks
+/// are the sim's: a pad plugged in as well writes nothing over them, and
+/// flies again once the board lets go.
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn a_pad_keeps_off_the_sticks_while_a_board_flies_and_has_them_back_after() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
+    let mut pad = virtual_pad("polot quiet pad");
+    let hub = Arc::new(InputHub::default());
+    hub.set_map(InputMap { device: "polot quiet pad".into(), ..InputMap::default() });
+    spawn_device_reader(&hub);
+    let until = Instant::now() + Duration::from_secs(5);
+    while hub.device().as_deref() != Some("polot quiet pad") {
+        assert!(Instant::now() < until, "virtual pad was never picked up");
+        sleep(Duration::from_millis(50));
+    }
+    pad.emit(&[abs(Abs::ABS_RX, 32767)]).unwrap();
+    sleep(Duration::from_millis(50));
+    assert!(hub.latest().0.roll > 0.9);
+
+    // The board takes over, armed, its radio's roll stick to the left.
+    hub.set_device(Some(polot_runtime::betaflight_hitl::DEVICE.into()));
+    hub.set_sticks(0.3, -0.5, 0.0, 0.0);
+    hub.set_arm_switch(true);
+    // The pad's stick moved, A (arm) and B (reset) pressed: none of it heard.
+    pad.emit(&[abs(Abs::ABS_RX, -32768)]).unwrap();
+    pad.emit(&[key(KeyCode::BTN_SOUTH, 1), key(KeyCode::BTN_SOUTH, 0)]).unwrap();
+    pad.emit(&[key(KeyCode::BTN_EAST, 1), key(KeyCode::BTN_EAST, 0)]).unwrap();
+    sleep(Duration::from_millis(100));
+    let (input, _) = hub.latest();
+    assert_eq!((input.throttle, input.roll), (0.3, -0.5), "the pad wrote over the board's sticks");
+    assert!(input.arm_switch, "the pad's buttons disarmed or reset the craft");
+    assert_eq!(hub.device().as_deref(), Some(polot_runtime::betaflight_hitl::DEVICE));
+
+    // The board lets go: the pad flies again, its stick where it now is,
+    // without waiting for it to move.
+    hub.set_device(None);
+    let until = Instant::now() + Duration::from_secs(2);
+    while hub.device().as_deref() != Some("polot quiet pad") {
+        assert!(Instant::now() < until, "the pad did not take the sticks back");
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(20));
+    assert!(hub.latest().0.roll < -0.9);
+}
+
 /// Two pads of the same make: each player gets one of them; one pulled out
 /// fails safe for its player alone, and is not made up for with the other's.
 #[test]
 #[ignore = "needs /dev/uinput"]
 fn two_players_never_share_a_pad() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
     let mut pads = vec![virtual_pad("polot twin pad"), virtual_pad("polot twin pad")];
     // Until the system has made them readable.
     sleep(Duration::from_millis(500));
@@ -156,6 +212,7 @@ fn two_players_never_share_a_pad() {
 #[ignore = "needs /dev/uinput"]
 fn a_radio_arms_on_its_layouts_channel() {
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
     let mut radio = virtual_radio("EdgeTX polot test radio");
     let channel_5 = Abs(4);
     for (usual_arm_channel, arms_on_5) in [(8, false), (4, true)] {

@@ -48,6 +48,36 @@ impl Default for State {
 /// Thrust of a propeller turning backwards, as a fraction of its usual.
 pub const REVERSED_THRUST: f32 = 0.6;
 
+/// The most thrust a rotor gains from air coming up through its disc, as a
+/// share of its static thrust. A fixed-pitch rotor sinking gains a little
+/// at first, and then the wake comes back up through the disc and takes
+/// more than that away again (see `DroneParams::wash_thrust_loss`).
+const DESCENT_GAIN: f32 = 0.1;
+
+/// Ground effect is worked out for a rotor this many times the size of the
+/// real one. Cheeseman and Bennett's formula is for one rotor; four side by
+/// side cushion each other, and measurements on quads show about a tenth
+/// more thrust at a height of two rotor radii, which this gives.
+const GROUND_EFFECT_RADIUS: f32 = 2.5;
+/// The most `GROUND_EFFECT_RADIUS` rotor radii over four times the height
+/// is taken to be: closer to the ground than that (1.4 radii) the thrust
+/// rises no further, having gained a quarter.
+const GROUND_EFFECT_MOST: f32 = 0.45;
+/// Height, in rotor radii, at which ground effect has gone: it fades out
+/// over the last quarter of it, so that nothing jumps where the sim stops
+/// looking for the ground.
+pub const GROUND_EFFECT_REACH: f32 = 8.0;
+
+/// How much more thrust a rotor of `radius` makes `clearance` above a
+/// surface than in free air, as a share of it: Cheeseman and Bennett's
+/// formula for the effective radius, capped close to the ground and gone
+/// `GROUND_EFFECT_REACH` radii up.
+pub fn ground_effect_gain(radius: f32, clearance: f32) -> f32 {
+    let ratio = (GROUND_EFFECT_RADIUS * radius / (4.0 * clearance.max(1e-6))).min(GROUND_EFFECT_MOST);
+    let reach = GROUND_EFFECT_REACH * radius;
+    (1.0 / (1.0 - ratio * ratio) - 1.0) * (1.0 - smoothstep(0.75 * reach, reach, clearance))
+}
+
 /// How the battery behaves, as the pilot chooses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BatteryMode {
@@ -74,6 +104,22 @@ pub struct Surroundings {
     pub reversed: bool,
     /// How the battery behaves.
     pub battery: BatteryMode,
+    /// Something outside pulling on the craft (a tow line), if anything is.
+    pub pull: Option<Pull>,
+}
+
+/// A force on the craft from outside it: a tow line made fast to it, and
+/// a hand steadying it on the ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pull {
+    /// The force, world frame, N.
+    pub force: Vec3,
+    /// Where it acts, relative to the centre of mass, body frame, m.
+    pub at: Vec3,
+    /// A turning moment besides, world frame, N·m: what a helper holding a
+    /// wing tip does to keep the wings level before the ailerons have air
+    /// to work with.
+    pub moment: Vec3,
 }
 
 impl Default for Surroundings {
@@ -84,18 +130,20 @@ impl Default for Surroundings {
             turbulence: [0.0; MAX_ROTORS],
             reversed: false,
             battery: BatteryMode::default(),
+            pull: None,
         }
     }
 }
 
 /// The air's force on a panel moving through it at `v` (body frame), with
-/// its control surface adding `deflection` to the angle of attack.
+/// its control surface adding `deflection` to the angle of attack and its
+/// airbrake `brake` of the way out (0..1).
 ///
 /// Below the stall, lift grows in proportion to the angle of attack, at the
 /// slope a wing of its aspect ratio has, with the drag that making lift
 /// costs. Beyond it the panel is a flat plate broadside to the air; the two
 /// are blended over a few degrees.
-fn panel_force(panel: &crate::params::Panel, v: Vec3, deflection: f32, air_density: f32) -> Vec3 {
+fn panel_force(panel: &crate::params::Panel, v: Vec3, deflection: f32, brake: f32, air_density: f32) -> Vec3 {
     let chord = Vec3::NEG_Z;
     let span = chord.cross(panel.normal);
     // Air sliding along the span does nothing.
@@ -122,6 +170,11 @@ fn panel_force(panel: &crate::params::Panel, v: Vec3, deflection: f32, air_densi
     let drag = panel.drag
         + (1.0 - stalled) * induced
         + stalled * 2.0 * alpha.sin() * alpha.sin();
+    // An airbrake out spoils some of the lift and stands in the wind.
+    let (lift, drag) = match panel.airbrake {
+        Some(airbrake) if brake > 0.0 => (lift * (1.0 - airbrake.lift * brake), drag + airbrake.drag * brake),
+        _ => (lift, drag),
+    };
     // Lift is square to the motion, on the side the normal is.
     let across = panel.normal - heading * panel.normal.dot(heading);
     let across = across.normalize_or_zero();
@@ -218,7 +271,11 @@ impl State {
         let disc_area = std::f32::consts::PI * p.prop_radius * p.prop_radius;
 
         let signals = signals.map(|s| s.clamp(0.0, 1.0));
-        let volts = self.battery_voltage_for(p, signals, around.battery);
+        // The flight controller, receiver and video draw their power
+        // whatever the motors do, for as long as the pack has any to give.
+        let open = self.open_circuit_voltage(p, around.battery);
+        let electronics = if open > 1.0 { p.electronics_power / open } else { 0.0 };
+        let volts = self.battery_voltage_for(p, signals, electronics, around.battery);
         let kt = p.motor_kt();
 
         let mut force = Vec3::ZERO;
@@ -268,15 +325,23 @@ impl State {
             let static_thrust = p.thrust_coeff * w * w;
 
             // Thrust fades as the air comes down through the disc (climbing),
-            // and grows somewhat when it comes up through it.
-            let inflow = (1.0 - axial / (p.pitch_per_radian * w.max(50.0))).clamp(0.0, 1.25);
+            // and grows a little when it comes up through it: at first by
+            // as much as it fades, levelling off at `DESCENT_GAIN`.
+            let advance = axial / (p.pitch_per_radian * w.max(50.0));
+            let inflow = if advance < 0.0 {
+                1.0 + DESCENT_GAIN * (-advance / DESCENT_GAIN).tanh()
+            } else {
+                (1.0 - advance).max(0.0)
+            };
             // Air crossing the disc edge-on adds lift ("translational lift").
-            let advance = (edge_on.length() / (w * p.prop_radius).max(1.0)).min(0.5);
-            let translational = 1.0 + 1.5 * advance * advance;
+            let across = (edge_on.length() / (w * p.prop_radius).max(1.0)).min(0.5);
+            let translational = 1.0 + 1.5 * across * across;
 
             // Descending into its own wake, a rotor recirculates dirty air:
             // thrust drops and fluctuates. Worst when sinking at about the
             // speed the rotor blows air down; sideways motion leaves the wake behind.
+            // The loss there is more than the gain above: held at its speed,
+            // a rotor makes less thrust in its wake than in the hover.
             let downwash = (static_thrust / (2.0 * p.air_density * disc_area))
                 .sqrt()
                 .max(0.5);
@@ -284,12 +349,13 @@ impl State {
             let in_wake = smoothstep(0.2, 0.8, sink)
                 * (1.0 - smoothstep(1.4, 2.2, sink))
                 * (1.0 - edge_on.length() / (2.5 * downwash)).max(0.0);
-            let wake =
-                1.0 - in_wake * (p.wash_thrust_loss + p.wash_turbulence * around.turbulence[i]);
+            // The fluctuation is a share of the thrust that is left.
+            let wake = (1.0 - in_wake * p.wash_thrust_loss)
+                * (1.0 - in_wake * p.wash_turbulence * around.turbulence[i]);
 
             // Close to a surface the downwash is cushioned and thrust rises.
-            let ratio = p.prop_radius / (4.0 * around.clearance[i].max(0.5 * p.prop_radius));
-            let ground_effect = 1.0 + (1.0 / (1.0 - ratio * ratio) - 1.0) * levelness * levelness;
+            let ground_effect = 1.0
+                + ground_effect_gain(p.prop_radius, around.clearance[i]) * levelness * levelness;
 
             let thrust = static_thrust
                 * mount.efficiency
@@ -331,6 +397,7 @@ impl State {
             rotor_momentum -= axis * (turn * mount.reaction * p.rotor_inertia * new_w);
         }
 
+        let battery_current = battery_current + electronics;
         self.battery_current = battery_current;
         self.battery_voltage = self.open_circuit_voltage(p, around.battery)
             - battery_current * battery_resistance(p, around.battery);
@@ -347,12 +414,19 @@ impl State {
         for panel in &p.panels {
             // The panel's own velocity through the air it sits in.
             let v = air_velocity + spin.cross(panel.position) - wash * panel.wash;
-            let deflection = panel.control.map_or(0.0, |(channel, worth)| {
-                worth * surfaces[channel].clamp(-1.0, 1.0)
-            });
-            let f = panel_force(panel, v, deflection, p.air_density);
+            let deflection = panel.control.deflection(&surfaces);
+            let brake = panel.airbrake.map_or(0.0, |a| surfaces[a.channel].clamp(0.0, 1.0));
+            let f = panel_force(panel, v, deflection, brake, p.air_density);
             force += f;
             torque += panel.position.cross(f);
+        }
+
+        // What pulls on it from outside: felt by the accelerometer as any
+        // other force is, and turning the craft about where it acts.
+        if let Some(pull) = around.pull {
+            let f = to_body * pull.force;
+            force += f;
+            torque += pull.at.cross(f) + to_body * pull.moment;
         }
 
         self.accel_body = force / p.mass;
@@ -368,9 +442,10 @@ impl State {
 
     /// Battery voltage with the motors drawing what these signals ask for.
     /// Voltage and current depend on each other; ignoring the ESC current
-    /// limits there is an exact solution, used here.
-    fn battery_voltage_for(&self, p: &DroneParams, signals: PerRotor, mode: BatteryMode) -> f32 {
-        let open = self.open_circuit_voltage(p, mode);
+    /// limits there is an exact solution, used here. The steady current
+    /// of the `electronics` sags it a little besides.
+    fn battery_voltage_for(&self, p: &DroneParams, signals: PerRotor, electronics: f32, mode: BatteryMode) -> f32 {
+        let open = self.open_circuit_voltage(p, mode) - electronics * battery_resistance(p, mode);
         // I = sum u (u V - e) / R  and  V = open - I Rb
         let (mut uu, mut ue) = (0.0, 0.0);
         for (u, w) in signals.iter().zip(self.rotor_speed).take(p.rotors()) {

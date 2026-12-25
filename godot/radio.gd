@@ -94,7 +94,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_M:
 			toggle()
 		KEY_N:
-			next_station()
+			if not n_is_taken:
+				next_station()
 		KEY_BRACKETLEFT:
 			change_volume(-VOLUME_STEP)
 		KEY_BRACKETRIGHT:
@@ -146,6 +147,10 @@ func say(text: String) -> void:
 	_say(text)
 
 
+## Set by a flight that uses N for something of its own (a flying lesson).
+var n_is_taken := false
+
+
 ## Take the radio's messages off the screen, or let them show again.
 func set_hidden(hidden: bool) -> void:
 	_hidden = hidden
@@ -166,7 +171,7 @@ func status() -> String:
 	if stations.is_empty():
 		return "no music found"
 	if not playing:
-		return "music off (M)"
+		return "music off"
 	var now: Dictionary = stations[station]
 	return "%s: %s" % [now["name"], _title(now["songs"][now["at"]])]
 

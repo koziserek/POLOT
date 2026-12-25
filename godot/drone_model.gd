@@ -31,6 +31,10 @@ var _meshes: Array[MeshInstance3D] = []
 var _into: Node3D = self
 ## The plane's control surfaces: left aileron, right aileron, elevator, rudder.
 var _hinges: Array[Node3D] = []
+## The control surfaces of a plane drawn from its own measures
+## (`setup_plane_from`), each with what moves it, and its airbrakes.
+var _flaps: Array[Node3D] = []
+var _brakes: Array[Node3D] = []
 var _blur_speed := BLUR_SPEED
 ## How solid a blade standing still is: less than 1 for clear plastic.
 var _blade_alpha := 1.0
@@ -198,8 +202,9 @@ func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades:
 			mount.rotation_degrees.x = -90.0
 		add_child(mount)
 		_into = mount
-		# The motor under its prop; over it on the lower rotor of a pair.
-		var side := 1.0 if at.y < 0.0 and not forward else -1.0
+		# The motor under its prop; over it on the lower rotor of a pair,
+		# and ahead of a propeller that pushes from behind.
+		var side := 1.0 if (at.y < 0.0 and not forward) or (forward and at.z > 0.0) else -1.0
 		_cylinder(0.0135 * big, 0.016 * big, Vector3(0.0, 0.011 * big * side, 0.0), metal)
 		_cylinder(0.0045 * big, 0.008 * big, Vector3(0.0, -0.001 * big * side, 0.0), metal)
 		var colour := Color(1.0, 0.42, 0.05) if front else Color(0.12, 0.12, 0.13)
@@ -327,6 +332,192 @@ func setup_plane(layout: PackedVector4Array, prop_radius: float) -> void:
 	_rotors(layout, prop_radius, 2.0, 2, metal, true)
 
 
+## What each of the other planes is painted: body, wing, what moves (and the
+## trim), so that they are told apart in the air. The trainer is white with
+## red.
+const PLANE_PAINT := {
+	"wing": [Color(0.10, 0.10, 0.11), Color(0.16, 0.16, 0.18), Color(0.95, 0.85, 0.10)],
+	"glider": [Color(0.94, 0.94, 0.96), Color(0.94, 0.94, 0.96), Color(0.10, 0.30, 0.75)],
+	"tug": [Color(0.95, 0.72, 0.08), Color(0.95, 0.72, 0.08), Color(0.08, 0.12, 0.40)],
+	"aerobat": [Color(0.80, 0.08, 0.08), Color(0.93, 0.93, 0.93), Color(0.10, 0.20, 0.65)],
+}
+## How far a control surface turns for the change in angle of attack it is
+## worth: a flap of a quarter of the chord is worth a little over half its
+## own angle.
+const FLAP_ANGLE := 1.8
+## The share of a panel's chord that is control surface.
+const FLAP_CHORD := 0.28
+
+
+## Any other plane (the flying wing, the glider, the towplane, the aerobatic
+## plane), drawn from the sim's own measures of it: `shape` is
+## `Drone.get_plane_shape()`. Every piece of wing, tail and fin is where the
+## air's force on it acts, as wide and as deep as it is, raised, swept and
+## set as it is; the fuselage runs from the nose to the tail; wheels and
+## skids are where it touches the ground. Its control surfaces move, elevons
+## and airbrakes too: see `set_surfaces`.
+func setup_plane_from(key: String, shape: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
+	var paint: Array = PLANE_PAINT.get(key, [Color(0.92, 0.92, 0.90), Color(0.92, 0.92, 0.90), Color(0.85, 0.20, 0.10)])
+	var body := _mat(paint[0], 0.6, 0.0)
+	var skin := _mat(paint[1], 0.7, 0.0)
+	var trim := _mat(paint[2], 0.6, 0.0)
+	var dark := _mat(Color(0.06, 0.06, 0.07), 0.6, 0.2)
+	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
+	var panels: Array = shape["panels"]
+	var contacts: PackedVector3Array = shape["contacts"]
+	size = 0.5 * float(shape["span"]) / RACER_REACH
+	_blur_speed = BLUR_SPEED / sqrt(prop_radius / RACER_PROP)
+
+	# The fuselage: as deep as its side is, from the foremost thing on the
+	# centre line to the hindmost, thick as far back as the wing's trailing
+	# edge and a boom from there.
+	var deep := 0.07
+	var middle := 0.0
+	for panel: Dictionary in panels:
+		if _is_fuselage(panel):
+			deep = panel["span"]
+			middle = (panel["at"] as Vector3).y
+	var nose := 0.0
+	var tail := 0.0
+	var wing_back := -INF
+	var wing_front := INF
+	var wing_top := -INF
+	for point in contacts:
+		if absf(point.x) < 0.06:
+			nose = minf(nose, point.z)
+			tail = maxf(tail, point.z)
+	for rotor in layout:
+		nose = minf(nose, rotor.z)
+		tail = maxf(tail, rotor.z - 0.02)
+	for panel: Dictionary in panels:
+		var at: Vector3 = panel["at"]
+		var chord: float = panel["chord"]
+		var inner := absf(at.x) - 0.5 * float(panel["span"])
+		if _is_fuselage(panel) or inner > 0.05:
+			continue
+		if (panel["normal"] as Vector3).y > 0.7 and at.z < 0.4:
+			wing_back = maxf(wing_back, at.z + 0.75 * chord)
+			wing_front = minf(wing_front, at.z - 0.25 * chord)
+			wing_top = maxf(wing_top, at.y)
+		else:
+			tail = maxf(tail, at.z + 0.5 * chord)
+	var pod_back := minf(wing_back + 0.03, tail)
+	var wide := maxf(0.75 * deep, 0.045)
+	_box(Vector3(wide, deep, pod_back - nose), Vector3(0.0, middle, 0.5 * (pod_back + nose)), body)
+	if tail > pod_back + 0.05:
+		_box(Vector3(0.45 * wide, 0.45 * deep, tail - pod_back), Vector3(0.0, middle + 0.1 * deep, 0.5 * (tail + pod_back)), body)
+	# A canopy on top ahead of the wing, a band of the trim round the nose.
+	var canopy := minf(0.5 * (wing_front - nose) + 0.1, 0.3 * (pod_back - nose) + 0.05)
+	_box(Vector3(0.8 * wide, 0.35 * deep, canopy), Vector3(0.0, middle + 0.55 * deep, wing_front - 0.3 * canopy), dark)
+	_box(Vector3(1.02 * wide, 0.3 * deep, 0.25 * (pod_back - nose)), Vector3(0.0, middle, nose + 0.2 * (pod_back - nose)), trim)
+	# The camera looks out over the nose: from the nose itself where no
+	# propeller turns there, else from on top, above the wing's front.
+	var pulls := false
+	for rotor in layout:
+		pulls = pulls or rotor.z < 0.0
+	camera_at = Vector3(0.0, maxf(wing_top, middle + 0.5 * deep) + 0.05, wing_front) if pulls else Vector3(0.0, middle + 0.5 * deep + 0.02, nose + 0.06)
+	camera_tilt = 0.0
+
+	# Wing, tail and fin, piece by piece.
+	for i in panels.size():
+		var panel: Dictionary = panels[i]
+		if _is_fuselage(panel):
+			continue
+		var at: Vector3 = panel["at"]
+		var normal: Vector3 = panel["normal"]
+		var span: float = panel["span"]
+		var chord: float = panel["chord"]
+		var mix: PackedVector2Array = panel["mix"]
+		var upright := absf(normal.x) > 0.7
+		var piece := Node3D.new()
+		piece.position = at
+		if upright:
+			piece.basis = Basis(Vector3.RIGHT, Vector3.UP, Vector3.BACK)
+		else:
+			# Along the span (raised as the normal says, swept as its
+			# neighbours lie), up along the normal, back along the chord
+			# as it is set.
+			var along := Vector3(normal.y, -normal.x, _sweep(panels, i))
+			var set_at: float = panel["incidence"]
+			piece.basis = Basis(along, normal, Vector3(0.0, -sin(set_at), cos(set_at)))
+		add_child(piece)
+		_into = piece
+		var thick := maxf(0.09 * chord, 0.008)
+		var flap := FLAP_CHORD if not mix.is_empty() else 0.0
+		var fixed := chord * (1.0 - flap)
+		var across := Vector3(thick, span, fixed) if upright else Vector3(span, thick, fixed)
+		_box(across, Vector3(0.0, 0.0, -0.25 * chord + 0.5 * fixed), skin)
+		# A band of the trim along the leading edge.
+		var edge := Vector3(thick * 1.04, span, 0.12 * chord) if upright else Vector3(span, thick * 1.04, 0.12 * chord)
+		_box(edge, Vector3(0.0, 0.0, -0.19 * chord), trim)
+		if flap > 0.0:
+			var leaf := Vector3(0.6 * thick, 0.96 * span, flap * chord) if upright else Vector3(0.96 * span, 0.6 * thick, flap * chord)
+			var hinge := _hinge(piece, Vector3(0.0, 0.0, -0.25 * chord + fixed), leaf, trim, Vector3.UP if upright else Vector3.RIGHT)
+			hinge.set_meta("mix", mix)
+			hinge.set_meta("throw", panel["throw"])
+			# A fin's surface swings the other way for the same change.
+			hinge.set_meta("sense", -1.0 if upright else 1.0)
+			_flaps.append(hinge)
+			_into = piece
+		if int(panel["airbrake"]) >= 0:
+			# A blade that rises out of the top of the wing.
+			var blade := _box(Vector3(0.55 * span, 0.16 * chord, 0.004), Vector3(0.0, 0.0, -0.25 * chord + 0.45 * chord), trim)
+			blade.set_meta("channel", int(panel["airbrake"]))
+			blade.set_meta("in", 0.5 * thick - 0.08 * chord - 0.002)
+			blade.set_meta("rise", 0.16 * chord)
+			blade.position.y = blade.get_meta("in")
+			_brakes.append(blade)
+		_into = self
+
+	# What it stands on: wheels on their legs, skids under the belly.
+	var radius: float = shape["radius"]
+	var belly := middle - 0.5 * deep
+	for i in contacts.size():
+		var point := contacts[i]
+		if i < int(shape["wheels"]):
+			var tyre := _cylinder(radius, 0.5 * radius, point, dark)
+			tyre.rotation_degrees.z = 90.0
+			# (A tail wheel sits close under the fuselage: no leg to it.)
+			var top := Vector3(0.6 * point.x, belly, point.z)
+			if top.y > point.y + radius:
+				var leg := _cylinder(0.12 * radius + 0.002, point.distance_to(top), 0.5 * (point + top), metal)
+				leg.basis = Basis(Quaternion(Vector3.UP, (top - point).normalized()))
+		elif absf(point.x) < 0.06 and point.y < belly + 0.01:
+			_box(Vector3(0.02, 2.0 * radius, 0.08), point, dark)
+	if shape.has("tow_hook"):
+		_box(Vector3(0.012, 0.012, 0.03), shape["tow_hook"], metal)
+	_rotors(layout, prop_radius, prop_radius / RACER_PROP, 2, metal, true)
+
+
+## Whether a panel of `Drone.get_plane_shape()` is the fuselage's side.
+static func _is_fuselage(panel: Dictionary) -> bool:
+	return absf((panel["normal"] as Vector3).x) > 0.7 and absf((panel["at"] as Vector3).x) < 0.01 and (panel["mix"] as PackedVector2Array).is_empty()
+
+
+## How far back the quarter-chord line of the lifting surface the panel `i`
+## is a piece of goes for each metre out along the span, there: from where
+## its neighbours on the same side lie.
+static func _sweep(panels: Array, i: int) -> float:
+	var at: Vector3 = panels[i]["at"]
+	var normal: Vector3 = panels[i]["normal"]
+	var inner := at
+	var outer := at
+	for other: Dictionary in panels:
+		var there: Vector3 = other["at"]
+		# (Of the same surface: the tailplane is no neighbour of the wing.)
+		if (other["normal"] as Vector3).distance_to(normal) > 0.01 or there.x * at.x <= 0.0 \
+				or not is_equal_approx(float(other["aspect"]), float(panels[i]["aspect"])):
+			continue
+		# The nearest piece on either side of this one.
+		if absf(there.x) < absf(at.x) and (inner == at or absf(there.x) > absf(inner.x)):
+			inner = there
+		if absf(there.x) > absf(at.x) and (outer == at or absf(there.x) < absf(outer.x)):
+			outer = there
+	if is_equal_approx(outer.x, inner.x):
+		return 0.0
+	return (outer.z - inner.z) / (outer.x - inner.x)
+
+
 ## The helicopter: a pod with its canopy, the main shaft and rotor head, a
 ## boom with the horizontal stabiliser, the fin and the tail rotor, on two
 ## skids. Drawn to the measures of `heli()` in crates/core/src/airframe.rs:
@@ -451,6 +642,20 @@ func set_surfaces(surfaces: PackedFloat32Array) -> void:
 			right -= 2.0 / 3.0 * surfaces[i] * sin(at)
 		_heli_head.rotation = Vector3(-deg_to_rad(SERVO_PITCH) * forward, 0.0, -deg_to_rad(SERVO_PITCH) * right)
 		return
+	# A plane drawn from its own measures: each surface as far as its
+	# channels together move it, each airbrake as far out as its channel.
+	for flap in _flaps:
+		var mix: PackedVector2Array = flap.get_meta("mix")
+		var change := 0.0
+		for part in mix:
+			change += part.y * clampf(surfaces[int(part.x)], -1.0, 1.0)
+		var throw: float = flap.get_meta("throw")
+		change = clampf(change, -throw, throw)
+		var axis: Vector3 = flap.get_meta("axis")
+		flap.basis = Basis(axis, FLAP_ANGLE * change * float(flap.get_meta("sense")))
+	for blade in _brakes:
+		var out := clampf(surfaces[int(blade.get_meta("channel"))], 0.0, 1.0)
+		blade.position.y = float(blade.get_meta("in")) + float(blade.get_meta("rise")) * out
 	if _hinges.size() < 4:
 		return
 	# Left aileron, right aileron, elevator, rudder; full throw is 25 degrees.

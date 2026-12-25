@@ -12,11 +12,81 @@ pub type PerRotor = [f32; MAX_ROTORS];
 pub const MAX_SURFACES: usize = 4;
 /// Control surface channels, each -1..1: [`AILERON`] (positive rolls right),
 /// [`ELEVATOR`] (positive pitches the nose up), [`RUDDER`] (positive swings
-/// the nose right) and a spare.
+/// the nose right) and [`SPOILER`] (0 in, 1 right out: airbrakes).
 pub type Surfaces = [f32; MAX_SURFACES];
 pub const AILERON: usize = 0;
 pub const ELEVATOR: usize = 1;
 pub const RUDDER: usize = 2;
+pub const SPOILER: usize = 3;
+
+/// What moves the control surface on a panel: one channel (an aileron, an
+/// elevator, a rudder) or two added together (an elevon: elevator and
+/// aileron), each with the change in angle of attack its full deflection
+/// is worth, rad (signed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Control {
+    /// The channels and what each is worth; a worth of zero is no channel.
+    pub mix: [(usize, f32); 2],
+    /// The most the two together can change the angle of attack by, either
+    /// way, rad: where the surface's travel ends.
+    pub throw: f32,
+}
+
+impl Control {
+    /// No control surface.
+    pub const NONE: Control = Control { mix: [(0, 0.0); 2], throw: 0.0 };
+
+    /// A surface on one channel.
+    pub const fn one(channel: usize, worth: f32) -> Control {
+        Control { mix: [(channel, worth), (0, 0.0)], throw: worth.abs() }
+    }
+
+    /// A surface that answers two channels, their deflections added and
+    /// held to `throw`.
+    pub const fn two(first: (usize, f32), second: (usize, f32), throw: f32) -> Control {
+        Control { mix: [first, second], throw }
+    }
+
+    /// Whether there is a surface at all.
+    pub fn is_some(&self) -> bool {
+        self.mix[0].1 != 0.0
+    }
+
+    /// The channels it answers, with what each is worth.
+    pub fn channels(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        self.mix.iter().copied().filter(|&(_, worth)| worth != 0.0)
+    }
+
+    /// What `channel` is worth on it (zero if it does not answer it).
+    pub fn worth(&self, channel: usize) -> f32 {
+        self.channels().find(|&(c, _)| c == channel).map_or(0.0, |(_, worth)| worth)
+    }
+
+    /// The change in angle of attack with the channels where `surfaces`
+    /// has them, rad.
+    pub fn deflection(&self, surfaces: &Surfaces) -> f32 {
+        let [(first, worth), (second, also)] = self.mix;
+        if worth == 0.0 {
+            return 0.0;
+        }
+        let deflection = worth * surfaces[first].clamp(-1.0, 1.0);
+        if also == 0.0 {
+            return deflection;
+        }
+        (deflection + also * surfaces[second].clamp(-1.0, 1.0)).clamp(-self.throw, self.throw)
+    }
+}
+
+/// A spoiler (an airbrake) that rises out of a panel's top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Airbrake {
+    /// Its channel: 0 is in, 1 right out.
+    pub channel: usize,
+    /// What it adds to the panel's drag coefficient right out.
+    pub drag: f32,
+    /// The share of the panel's lift it spoils right out, 0..1.
+    pub lift: f32,
+}
 
 /// One flat piece of wing, tail or fuselage. The air's force on it is worked
 /// out from the air it meets there, so a wing in pieces rolls, damps, stalls
@@ -31,6 +101,9 @@ pub struct Panel {
     pub normal: Vec3,
     /// Area, m².
     pub area: f32,
+    /// How wide this piece is along its span, m: its chord is its area
+    /// over this. For drawing it; the forces do not use it.
+    pub span: f32,
     /// Aspect ratio of the whole surface it is a piece of (span² / area).
     pub aspect: f32,
     /// Angle of attack it makes lift at when the body flies level, rad:
@@ -40,11 +113,70 @@ pub struct Panel {
     pub stall: f32,
     /// Drag coefficient at zero lift.
     pub drag: f32,
-    /// The control surface on it, if any: its channel, and the change in
-    /// angle of attack full deflection is worth, rad (signed).
-    pub control: Option<(usize, f32)>,
+    /// The control surface on it, if any.
+    pub control: Control,
+    /// The airbrake in it, if any.
+    pub airbrake: Option<Airbrake>,
     /// How much of the propeller's wash blows over it, 0..1.
     pub wash: f32,
+}
+
+/// How the built-in controller flies a plane: the trainer's, unless the
+/// airframe says otherwise. The surfaces' throws are for the reference
+/// speed, and go with the inverse square of the airspeed from there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaneTune {
+    /// Airspeed the gains are right at, m/s.
+    pub reference_speed: f32,
+    /// Pitch rate at full stick, as a share of the roll rate
+    /// ([`DroneParams::max_rate`]).
+    pub pitch_share: f32,
+    /// Aileron for a roll rate asked for, for one it is short by, and how
+    /// fast the aileron held against a lasting error grows; per rad/s.
+    pub roll: (f32, f32, f32),
+    /// The same for the elevator and the pitch rate.
+    pub pitch: (f32, f32, f32),
+    /// Rudder at full yaw stick, and rudder against a yaw rate, per rad/s.
+    pub yaw: (f32, f32),
+    /// Where the nose is held with the pitch stick centred when it levels
+    /// itself, rad above the horizon: level with a motor to hold the speed;
+    /// a glider's is below it, the glide it flies best at.
+    pub level_nose: f32,
+}
+
+impl Default for PlaneTune {
+    fn default() -> Self {
+        Self { reference_speed: 15.0, pitch_share: 0.5, roll: (0.22, 0.10, 1.2), pitch: (0.30, 0.20, 0.8), yaw: (0.7, 0.25), level_nose: 0.0 }
+    }
+}
+
+/// How a plane is sent into the air from the ground (`Sim::launch`): pushed
+/// up a ramp, and then, a glider, pulled on up a line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Launch {
+    /// Acceleration along the ramp, m/s².
+    pub push: f32,
+    /// For how long, s.
+    pub seconds: f32,
+    /// The ramp's slope, rad.
+    pub slope: f32,
+    /// Seconds it is then pulled on at the speed it has, up the same slope,
+    /// as a winch or a bungee pulls a glider up; the nose comes down to a
+    /// shallow climb over the last of them. Zero: a catapult alone.
+    pub line: f32,
+    /// Whether the flight controller is told the plane stands on something
+    /// while it is carried, which it does. The built-in controller then
+    /// leaves its trim alone until the plane flies; told otherwise it
+    /// takes the ramp's raising of the nose for something to undo, and
+    /// lowers the nose again after the catapult. The trainer's is left as
+    /// it always was (not told), its wing lifting it away all the same.
+    pub carried: bool,
+}
+
+impl Default for Launch {
+    fn default() -> Self {
+        Self { push: 32.0, seconds: 0.4, slope: 0.2, line: 0.0, carried: false }
+    }
 }
 
 /// One motor/propeller on the airframe.
@@ -128,19 +260,35 @@ pub struct DroneParams {
     pub capacity_ah: f32,
     /// Internal resistance of the whole pack plus wiring, ohms.
     pub battery_resistance: f32,
+    /// What the flight controller, receiver, video transmitter and camera
+    /// draw from the pack, motors turning or not, W. Estimated from what
+    /// such parts are sold as drawing, not measured.
+    pub electronics_power: f32,
 
     // --- Rotor wake effects ---
-    /// Mean thrust lost at the worst of descending through one's own wake, 0..1.
+    /// Mean thrust lost at the worst of descending through one's own wake,
+    /// 0..1, before the little the rising air gives back: measurements of
+    /// small rotors sinking at about the speed of their own downwash show
+    /// up to three tenths less thrust than in the hover.
     pub wash_thrust_loss: f32,
     /// Size of the random thrust fluctuation there, as a fraction of thrust.
     pub wash_turbulence: f32,
 
     // --- Built-in flight controller ---
-    /// Thrust fraction commanded while armed at zero throttle, 0..1.
+    /// ESC signal each motor is kept at while armed with the throttle stick
+    /// at the bottom, 0..1. The stick goes from it to the full signal.
     pub idle: f32,
     /// Turn rate full stick asks for in roll and pitch, deg/s. The
     /// autopilots are set up for the same.
     pub max_rate: f32,
+    /// A plane's: how the controller works its surfaces.
+    pub plane: PlaneTune,
+    /// A plane's: how it is launched from the ground.
+    pub launch: Launch,
+    /// Where a tow line is made fast, body frame, m: the nose of what is
+    /// towed, the top or the belly of what tows. `None` for what neither
+    /// tows nor is towed.
+    pub tow_hook: Option<Vec3>,
 
     // --- Environment ---
     /// Air density, kg/m³.
@@ -222,12 +370,19 @@ impl Default for DroneParams {
             full_cell_voltage: 4.20,
             capacity_ah: 1.3,
             battery_resistance: 0.030,
+            // A flight controller with its receiver, and a digital video
+            // transmitter with its camera.
+            electronics_power: 8.0,
 
-            wash_thrust_loss: 0.15,
+            wash_thrust_loss: 0.27,
             wash_turbulence: 0.30,
 
-            idle: 0.01,
+            // Betaflight's own (its `motor_idle` of 5.5 %).
+            idle: 0.055,
             max_rate: 720.0,
+            plane: PlaneTune::default(),
+            launch: Launch::default(),
+            tow_hook: None,
 
             air_density: 1.225,
             gravity: 9.81,
@@ -302,20 +457,39 @@ impl DroneParams {
     }
 
     /// Throttle stick position (0..1) at which the built-in controller hovers.
+    /// (The firmwares have their own: see `hover_signal`.)
     pub fn hover_throttle(&self) -> f32 {
+        self.throttle_for_thrust(1.0)
+    }
+
+    /// Throttle stick position (0..1) at which the built-in controller asks
+    /// for `level` times the thrust of the hover.
+    pub fn throttle_for_thrust(&self, level: f32) -> f32 {
         if let Some(h) = &self.heli {
             // The stick sets the collective, from one end of its range to
             // the other.
-            return (0.5 + 0.5 * h.trim.collective / h.collective_range).clamp(0.0, 1.0);
+            let hover = (0.5 + 0.5 * h.trim.collective / h.collective_range).clamp(0.0, 1.0);
+            return (hover * level).clamp(0.0, 1.0);
         }
-        // It commands thrust fractions and sends their square root to the ESCs.
-        let fraction = self.hover_signal().powi(2);
-        ((fraction - self.idle) / (1.0 - self.idle)).clamp(0.0, 1.0)
+        // The stick is the ESC signal from the idle up, and thrust goes
+        // roughly with the square of the signal.
+        let signal = self.hover_signal() * level.max(0.0).sqrt();
+        ((signal - self.idle) / (1.0 - self.idle)).clamp(0.0, 1.0)
+    }
+
+    /// Thrust the built-in controller asks of each rotor at the idle, as a
+    /// fraction of full.
+    pub fn idle_thrust(&self) -> f32 {
+        self.idle * self.idle
     }
 
     /// ESC signal (0..1) that hovers on a full battery, ignoring voltage sag.
     pub fn hover_signal(&self) -> f32 {
         let lifting: f32 = self.motors.iter().map(|m| m.efficiency).sum();
+        if lifting <= 0.0 {
+            // No motor (a glider): nothing hovers it.
+            return 1.0;
+        }
         let need = self.mass * self.gravity / lifting;
         let (mut lo, mut hi) = (0.0f32, 1.0f32);
         for _ in 0..30 {
@@ -332,6 +506,22 @@ impl DroneParams {
     /// Whether it flies on a wing.
     pub fn is_plane(&self) -> bool {
         self.airframe.layout() == crate::airframe::Layout::Plane
+    }
+
+    /// Whether it is a plane without a motor.
+    pub fn is_glider(&self) -> bool {
+        self.is_plane() && self.motors.is_empty()
+    }
+
+    /// Whether it is a plane steered by elevons: surfaces that are elevator
+    /// and aileron in one.
+    pub fn has_elevons(&self) -> bool {
+        self.panels.iter().any(|p| p.control.worth(AILERON) != 0.0 && p.control.worth(ELEVATOR) != 0.0)
+    }
+
+    /// Whether any of its surfaces answers `channel`.
+    pub fn has_surface(&self, channel: usize) -> bool {
+        self.panels.iter().any(|p| p.control.worth(channel) != 0.0 || p.airbrake.is_some_and(|a| a.channel == channel))
     }
 
     /// Whether it is a helicopter.

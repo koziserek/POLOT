@@ -30,6 +30,13 @@ extends RefCounted
 ## The whole houses' heaviest pieces also get plainer forms of their own
 ## (kit_spare.gd).
 ##
+## The houses' shadows are cast by plain shapes of their own, drawn for the
+## shadow only (`citadel_kits.gd`: a box and a roof per house, one mesh per
+## 64 m square and tier of the city, some six hundred of them). They are put
+## together here into one mesh per `SHADE_CELL` square (`_shades`): the same
+## triangles in far fewer draws, each of which costs the processor more than
+## the handful of triangles in it costs the graphics card.
+##
 ## POLOT_NO_KIT_LOD=1 leaves everything as it was saved, to compare.
 
 ## Houses: whole within this (m, to the middle of a square of pieces), then
@@ -58,6 +65,11 @@ const PROP_ERROR_PIXELS := 2.0
 ## things cast a shadow, whole and baked.
 const PROP_SHADOW_SIZE := 1.4
 const PROP_FAR_SHADOW_SIZE := 2.5
+## The houses' shadow shapes are put together by squares of this many metres
+## of ground (by where their middles are). Bigger squares are fewer draws,
+## but each is then drawn in more of the sun's shadow ranges than it casts
+## into. POLOT_SHADE_CELL=0 leaves them as they were saved, to compare.
+static var SHADE_CELL := float(OS.get_environment("POLOT_SHADE_CELL")) if OS.has_environment("POLOT_SHADE_CELL") else 128.0
 ## Trees fade out over this either side of their reach.
 const TREE_FADE := 60.0
 ## The layers of small kit pieces, under the dressing: v2's own props and
@@ -113,6 +125,7 @@ static func apply(dressing: Node) -> void:
 	if houses != null and not houses.has_meta("kit_lod"):
 		houses.set_meta("kit_lod", true)
 		_houses(houses)
+		_shades(houses)
 	var props: Array[Node] = []
 	for path: String in PROP_LAYERS:
 		var layer := dressing.get_node_or_null(path)
@@ -245,6 +258,89 @@ static func _houses(group: Node) -> void:
 				spare[whole] = KitSpare.of(whole)
 			mmi.multimesh.mesh = spare[whole]
 		DitherFade.setup(mmi, DitherFade.out_at(HOUSE_NEAR, HOUSE_FADE))
+
+
+## The shadow shapes under `group` (mesh instances drawn for their shadow
+## only, with no range, no material and nothing else of their own) put
+## together by squares of `SHADE_CELL` metres: one mesh instance per square
+## holding the triangles of all of them, where they stood. Only their
+## places are kept: a shadow needs nothing else.
+static func _shades(group: Node) -> void:
+	if SHADE_CELL <= 0.0:
+		return
+	var t0 := Time.get_ticks_msec()
+	var cells := {}
+	var shapes := 0
+	for node in group.get_children():
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY \
+				or mi.visibility_range_begin > 0.0 or mi.visibility_range_end > 0.0 or mi.material_override != null \
+				or mi.get_child_count() > 0 or mi.get_script() != null or not mi.visible or mi.skin != null:
+			continue
+		var plain := true
+		for s in mi.mesh.get_surface_count():
+			if mi.mesh.surface_get_material(s) != null or mi.get_surface_override_material(s) != null \
+					or mi.mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+				plain = false
+		if not plain:
+			continue
+		var middle := (mi.transform * mi.get_aabb()).get_center()
+		# Shapes with different settings are kept apart.
+		var key := [floori(middle.x / SHADE_CELL), floori(middle.z / SHADE_CELL), mi.layers, mi.lod_bias, mi.extra_cull_margin, mi.gi_mode]
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append(mi)
+		shapes += 1
+	var made := 0
+	for key: Array in cells:
+		var list: Array = cells[key]
+		if list.size() < 2:
+			continue
+		var points := PackedVector3Array()
+		for mi: MeshInstance3D in list:
+			var xf := mi.transform
+			var flip := xf.basis.determinant() < 0.0
+			var same := xf.is_equal_approx(Transform3D.IDENTITY)
+			for s in mi.mesh.get_surface_count():
+				var arrays := mi.mesh.surface_get_arrays(s)
+				var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				var index: Variant = arrays[Mesh.ARRAY_INDEX]
+				var corners := PackedVector3Array()
+				if index != null and (index as PackedInt32Array).size() > 0:
+					for i: int in index:
+						corners.append(vertices[i])
+				else:
+					corners = vertices
+				if not same:
+					corners = xf * corners
+				if flip:
+					for t in corners.size() / 3:
+						var c := corners[t * 3 + 1]
+						corners[t * 3 + 1] = corners[t * 3 + 2]
+						corners[t * 3 + 2] = c
+				points.append_array(corners)
+		if points.is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var first := list[0] as MeshInstance3D
+		var shade := MeshInstance3D.new()
+		shade.name = "Shade_%d_%d" % [key[0], key[1]]
+		shade.mesh = mesh
+		shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		shade.layers = first.layers
+		shade.lod_bias = first.lod_bias
+		shade.extra_cull_margin = first.extra_cull_margin
+		shade.gi_mode = first.gi_mode
+		group.add_child(shade, true)
+		made += 1
+		for mi: MeshInstance3D in list:
+			group.remove_child(mi)
+			mi.queue_free()
+	print("kit_lod: %d shadow shapes in %d squares of %d m, %d ms" % [shapes, made, int(SHADE_CELL), Time.get_ticks_msec() - t0])
 
 
 ## Simpler forms for the far squares of houses (each square is the same

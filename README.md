@@ -132,7 +132,7 @@ process, `POLOT_SCHED=default` the loop as well, for comparing.
 The core flies any multirotor of up to twelve rotors: an airframe is a list of
 rotors (where each sits, which way it turns, and how much of its thrust it
 keeps if it works in another's wash) plus the numbers for its mass, props,
-motors and battery. There are ten, a plane and a helicopter
+motors and battery. There are ten, five planes and a helicopter
 (`crates/core/src/airframe.rs`), picked on the start screen or with
 `-- --drone=<name>`:
 
@@ -149,6 +149,10 @@ motors and battery. There are ten, a plane and a helicopter
 | `x8` | coaxial quad, eight 15" rotors on four arms | 14 kg | 3.0 |
 | `x12` | coaxial hexa ("6x2"), twelve 15" rotors on six arms | 24 kg | 2.7 |
 | `plane` | 1.5 m high-wing trainer on three wheels, 10" prop, 3S | 1.8 kg | 0.9 |
+| `wing` | 1.1 m FPV flying wing, elevons, 7" pusher prop, 4S | 1.0 kg | 1.3 |
+| `glider` | 2.8 m glider, no motor, airbrakes on the throttle stick | 2.4 kg | (none) |
+| `tug` | 2 m towplane, 15" prop, 6S | 4.2 kg | 1.1 |
+| `aerobat` | 1.2 m aerobatic plane, 12" prop, 4S | 1.5 kg | 1.9 |
 | `heli` | 700-size model helicopter, 1.5 m rotor at 1800 rpm, 12S | 3.8 kg | (collective) |
 
 All are estimates of typical builds, as the racer is, but for the Air75: its
@@ -172,9 +176,10 @@ flies the small quads, the racer, the 3", the 7", the 2.5" and the two whoops, e
 with its own settings folder (`betaflight/`, `betaflight-three/` and so on in
 the user-data folder), on its stock tune: the whoop's and the 3"'s rotors
 turn them as hard for their inertia as the racer's do, the 7"'s half as
-hard, and the stock tune flies it as a real 7" flies on it, a little soft. The whoop hovers a little under a third of the way up the
-throttle stick with the built-in controller and a little over half with
-Betaflight, which takes the stick as the motors' signal; it bounces off
+hard, and the stock tune flies it as a real 7" flies on it, a little soft. The whoop hovers about half way up the
+throttle stick with the built-in controller, as with
+Betaflight: both take the stick as the motors' signal, from idle to full
+(worked out from its thrust, not read off a flight); it bounces off
 what it touches, and is watched in the chase view from an arm's length.
 It has not been tried with ArduPilot or PX4. Spawn points, the drawn model, the on-board
 camera and the prop sound follow the airframe.
@@ -205,6 +210,87 @@ centred they bring the wings and the nose level; horizon levels it round the
 middle of the sticks and gives rates at their ends. The firmwares are on
 their stock plane gains and get an airspeed reading. Race tracks and spawn
 points are laid out for multirotors; a plane needs open ground.
+
+That is the trainer, `plane`. Four more are built of the same panels, their
+numbers those of typical models of their kind, from memory and not measured
+on real ones:
+
+| | `plane` | `wing` | `glider` | `tug` | `aerobat` |
+| --- | --- | --- | --- | --- | --- |
+| Span, m | 1.5 | 1.1 | 2.8 | 2.0 | 1.2 |
+| Stall, m/s | 8.7 | 9.5 | 8.2 | 9.3 | 7.8 |
+| Best glide | 11.7 to 1 | 10.1 | 18.9 | 10.8 | 9.0 |
+| Cruise, m/s | 14 | 17 | 11 | 17 | 14 |
+| Top speed, m/s | 20 | 31 | | 26 | 21 |
+| Best climb, m/s | 4.3 | 11 | | 7.3 | 9 or more |
+| Roll at full stick, deg/s | 180 | 240 | 60 | 150 | 360 |
+
+- The **wing** has no tail: two elevons do the ailerons' and the elevator's
+  work, and its motor pushes from behind. It lands on its belly.
+- The **glider** has no motor. Its throttle stick works the airbrakes, as on
+  real model gliders: at the bottom they are fully out, at the top fully in,
+  and full brakes make its glide three times as steep. `T` pulls it up a line,
+  as a winch does, and lets it go at about 70 m. It lands on a skid.
+- The **tug** is a towplane, with the power to climb at 7 m/s by itself.
+- The **aerobat** has more thrust than weight: it flies inverted and hangs on
+  its propeller at three-quarters throttle.
+
+The built-in controller and ArduPilot fly all five (the wing by its elevons,
+the glider with its airbrakes on the throttle channel); PX4 flies all but the
+glider. For the four new ones ArduPilot's rate gains are scaled from its
+stock ones, as the stock ones turned the aerobat nearly twice as fast as
+asked. The models of the four are drawn from the sim's own panels and have
+not been looked at on a screen yet.
+
+### Towing a glider
+
+A tow flight puts two craft in the air on one line: a tug and the glider
+behind it, both stepped in the same loop, the line pulling on each at its tow
+hook. Choose it on the start screen ("Tow flight": who you fly, the tug, the
+height to let go at) or with `-- --tow=<tug|glider|watch>[,<tug airframe>[,<height>]]`,
+and `--tow-spot=<x>,<z>` for where the glider is to land. The tug is the
+towplane or a multirotor with a hook: `heavy`, `hexa`, `x8` or `x12` (the 7"
+has a hook too but does not get the glider off the ground).
+
+The craft you are not flying flies itself. The tug takes up the slack, takes
+off, climbs round a wide oval over the field at 12 m/s (about 4 m/s up with
+the glider behind), levels, lets the line go at the height asked, comes down
+and lands where it started. A multirotor tug lifts to 3 m, pulls the glider
+off and climbs straight ahead at about 2 m/s. The glider on tow holds its
+place behind the tug and banks with it; let go, it flies to its landing spot
+(a marker on the ground, 150 m to the left and 250 m ahead unless given),
+circles down with its airbrakes, turns in against the wind and lands. With
+"watch" both fly themselves: a mission from take-off to two landings.
+
+| Key | What |
+| --- | --- |
+| `Tab` | change craft: the view, the readouts and your sticks go to the other one, and the one you left flies itself on from where it was |
+| `F5` | let the line go |
+| `F10` | hand the craft you are with to its program, or take it back |
+| `R` | both back on the field, the line whole |
+
+With a pilot aboard nothing moves until they arm; the glider's pilot arms
+with the throttle down (brakes out) and then pushes it up. In "watch", `Tab`
+only changes the view and `F10` takes the craft over.
+
+The line is a damped spring with no weight or drag, slack below its length
+(20 m). A weak link breaks it at 1.3 times the glider's weight, 31 N; a
+normal tow pulls 10 to 19 N, and a jerk onto a slack line breaks it. The
+glider lets go by itself when it is far out of place or the line hangs slack
+for half a second. On the ground run a wing runner holds the glider's wings
+level up to 5 m/s. The two craft do not collide with each other.
+
+Measured in the tests, still air, let go at 150 m: 43 s to height, the glider
+down 10 m from its spot at 0.3 m/s of sink, the tug 12 m from its start. With
+4 m/s of gusting wind the glider lands 10 m off and the tug 50 m, blown
+sideways on its roll-out, which it does not steer.
+
+A tow flight is for one player, on the built-in controller, with no race
+track, and not in the flying school. The other craft makes no sound yet, the
+line is drawn straight even when slack, and the oval (580 by 120 m) and the
+glider's place 20 m behind the start are not checked against a map's
+buildings or hills: fly it on open ground. Seen so far in stills and in
+automated flights only, not flown by a pilot.
 
 ### The helicopter
 
@@ -420,7 +506,8 @@ nothing measurable, so it is left as it is.
 Times of day are in `maps/daylight.gd`: it moves the map's sun and recolours
 its light, sky and haze, so a new map gets them without doing anything. A map
 with a photographed sky lists a photograph per time instead (the fancy
-citadel has four). The wind is steady, with no gusts yet.
+citadel has four). The wind gusts round its set speed by about
+a third of it, mostly along its own direction, over seconds.
 
 ### The citadel
 
@@ -1170,7 +1257,7 @@ courses timed by lap, complete after three laps.
 On a school map the start screen shuts the choices the lesson cannot be
 flown with, each showing what it uses: the only track is the lesson;
 lessons 1 to 6 are flown in still air with the 5" racer, and 1 to 5 with
-the built-in flight controller; the courses do not offer the plane. What
+the built-in flight controller; the courses do not offer the planes. What
 you had chosen is kept, and comes back on any other map.
 
 The help comes from the sim itself (`Drone.set_tutor`, `Sim::tutor`):
@@ -1208,7 +1295,7 @@ instructions.
 
 A drill that goes wrong (out of the band, too slow, the wrong side of a
 pole) starts again, and the radio line says why. The drills do not shut
-any choice on the start screen except the plane: any multirotor, any
+any choice on the start screen except the planes: any multirotor, any
 flight controller, any wind.
 
 ### The islands
@@ -2367,7 +2454,7 @@ much as it comes; only what differs from stock, or matters, is set
 airframe geometry, gains and hover throttle as the FPV setup. It keeps its
 saved parameters apart from the FPV setup's (`px4/<drone>-autonomy/` under
 Godot's user data), so neither leaks into the other. Multirotors and the
-helicopter (see [The helicopter](#the-helicopter)), not the plane.
+helicopter (see [The helicopter](#the-helicopter)), not the planes.
 
 The `/` key steps the radio's six-way mode switch (channel 6) through four
 positions, each safe to pass through; the other two are for ground stations

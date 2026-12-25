@@ -180,16 +180,62 @@ pub fn one_way(g: &Opening) -> bool {
 }
 
 /// A gate as a wall flown through one way only: its opening and `wing` m
-/// round it. Whether the straight way from `a` to `b` goes through it.
+/// round it. Whether the straight way from `a` to `b` goes through it,
+/// other than into its middle or out of it the way it is flown.
 fn through(g: &Opening, wing: f32, a: Vec3, b: Vec3) -> bool {
     let n = g.normal.normalize_or_zero();
     let (da, db) = ((a - g.center).dot(n), (b - g.center).dot(n));
-    if !one_way(g) || da * db >= 0.0 {
+    if !one_way(g) {
         return false;
     }
-    let p = a + (b - a) * (da / (da - db)) - g.center;
+    let (lu, lv) = (g.half_u.length(), g.half_v.length());
+    let across = |p: Vec3| ((p - g.center).dot(g.half_u) / lu, (p - g.center).dot(g.half_v) / lv);
+    match (on_plane(da), on_plane(db)) {
+        (false, false) => da * db < 0.0 && in_wall(g, wing, a + (b - a) * (da / (da - db))),
+        // An end on the plane is on neither side of it, and every leg has
+        // such ends, the middles of its gates. To the gate's middle from
+        // the side it is flown out to, or from it to the side it is flown
+        // in from, is through the wall; an end anywhere else on the plane
+        // only touches it (the middle of the next gate, beside this one).
+        (false, true) => da > 0.0 && b == g.center,
+        (true, false) => db < 0.0 && a == g.center,
+        // Along the plane: wherever that is in the wall.
+        (true, true) => {
+            let ((u, v), (bu, bv)) = (across(a), across(b));
+            let (mut first, mut last) = (0.0f32, 1.0f32);
+            for (p, d, half) in [(u, bu - u, lu + wing), (v, bv - v, lv + wing)] {
+                if d.abs() < 1e-6 {
+                    if p.abs() > half {
+                        return false;
+                    }
+                } else {
+                    let (t0, t1) = ((-half - p) / d, (half - p) / d);
+                    first = first.max(t0.min(t1));
+                    last = last.min(t0.max(t1));
+                }
+            }
+            first <= last
+        }
+    }
+}
+
+/// Whether that far from a plane is on it.
+fn on_plane(d: f32) -> bool {
+    d.abs() < 1e-4
+}
+
+/// Whether `p`, on the plane of the gate's opening, is in its wall.
+fn in_wall(g: &Opening, wing: f32, p: Vec3) -> bool {
+    let p = p - g.center;
     let (lu, lv) = (g.half_u.length(), g.half_v.length());
     (p.dot(g.half_u) / lu).abs() <= lu + wing && (p.dot(g.half_v) / lv).abs() <= lv + wing
+}
+
+/// Whether `p` is in the gate's wall: no place for a point of the way,
+/// which would come to it from one side and leave it to the other without
+/// either stretch being through it.
+fn walled(g: &Opening, wing: f32, p: Vec3) -> bool {
+    one_way(g) && on_plane((p - g.center).dot(g.normal.normalize_or_zero())) && in_wall(g, wing, p)
 }
 
 /// From the middle of `from`, out of it the way it is flown, to the middle
@@ -295,7 +341,7 @@ pub fn leg(
                         continue;
                     }
                     let pn = field.at(c + d);
-                    if through(from, wing, pc, pn) || through(to, wing, pc, pn) {
+                    if through(from, wing, pc, pn) || through(to, wing, pc, pn) || walled(from, wing, pn) || walled(to, wing, pn) {
                         continue;
                     }
                     if !field.free(world, j, &mut hits) {
@@ -342,4 +388,49 @@ pub fn leg(
         i = j;
     }
     Some(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gate(at: Vec3, n: Vec3) -> Opening {
+        Opening { center: at, normal: n, half_u: n.cross(Vec3::Y).normalize() * 2.0, half_v: Vec3::Y * 1.6 }
+    }
+
+    #[test]
+    fn a_stretch_with_an_end_in_a_gate_is_through_it_only_the_wrong_way() {
+        let g = gate(Vec3::new(30.5, 3.0, 0.0), Vec3::NEG_X);
+        let (before, after) = (Vec3::new(35.0, 3.0, 1.0), Vec3::new(26.0, 3.0, -1.0));
+        // Into its middle and out of it the way it is flown.
+        assert!(!through(&g, 5.0, before, g.center));
+        assert!(!through(&g, 5.0, g.center, after));
+        // In from the side it is flown out to, and out to the side it is
+        // flown in from.
+        assert!(through(&g, 5.0, after, g.center));
+        assert!(through(&g, 5.0, g.center, before));
+        // Along its plane in the wall, and past the wall's end.
+        assert!(through(&g, 5.0, g.center + Vec3::Z * 8.0, g.center));
+        assert!(through(&g, 5.0, g.center + Vec3::Z * 8.0, g.center - Vec3::Z * 8.0));
+        assert!(!through(&g, 5.0, g.center + Vec3::Z * 8.0, g.center + Vec3::Z * 9.0));
+        // To a point on its plane that is not its middle: only touched.
+        assert!(!through(&g, 5.0, after, g.center + Vec3::Z * 4.0));
+        assert!(walled(&g, 5.0, g.center + Vec3::Z * 4.0) && !walled(&g, 5.0, g.center + Vec3::Z * 8.0));
+        // Right across, either way, as ever.
+        assert!(through(&g, 5.0, before, after) && through(&g, 5.0, after, before));
+    }
+
+    #[test]
+    fn a_gate_facing_the_one_before_is_gone_round_and_entered_the_way_it_is_flown() {
+        // The grid's cells have their middles on the second gate's plane.
+        let world = World::flat_ground();
+        let from = gate(Vec3::new(0.0, 3.0, 0.0), Vec3::X);
+        let to = gate(Vec3::new(30.5, 3.0, 0.0), Vec3::NEG_X);
+        let mut field = Field::build(&world, Vec3::new(-60.0, -12.0, -60.0), Vec3::new(90.0, 43.0, 60.0), 1.0, 0.5);
+        let way = leg(&world, &mut field, 0.45, &from, &to, 5.0, 1.0, 8_000_000, &|| false).expect("a way");
+        let length: f32 = way.windows(2).map(|s| s[0].distance(s[1])).sum();
+        assert!(length > 36.0, "{length} m: {way:?}");
+        let last = way[way.len() - 2];
+        assert!((last - to.center).dot(to.normal) < 0.0, "in from {last}");
+    }
 }

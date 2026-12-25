@@ -427,6 +427,43 @@ mod tests {
         assert_eq!(seen, vec![(RC_CHANNELS, 22), (LINK_STATISTICS, 10)]);
     }
 
+    /// The reading loop against a board played by the test on a
+    /// pseudoterminal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_board_pulled_out_ends_the_reading_so_that_it_is_looked_for_again() {
+        use std::io::Write;
+        let (board, ports_end, path) = crate::serial::test_pty();
+        let port = Port::open(&path, Duration::from_millis(200)).unwrap();
+        drop(ports_end);
+        let hub = Arc::new(InputHub::default());
+        let reader = thread::spawn({
+            let (hub, path) = (Arc::downgrade(&hub), path.clone());
+            move || read(port, &path, &hub)
+        });
+        // In passthrough already: the receiver's frames, the sticks centred.
+        let mut board = std::fs::File::from(board);
+        let sticks = frame(RC_CHANNELS, &pack([992; 16]));
+        let until = Instant::now() + Duration::from_secs(3);
+        while hub.device().is_none() {
+            assert!(Instant::now() < until, "the sticks never came");
+            board.write_all(&sticks).unwrap();
+            thread::sleep(Duration::from_millis(4));
+        }
+        // Pulled out while the reader is busy with bytes: from then on the
+        // port reads as nothing, at once.
+        board.write_all(&sticks.repeat(60)).unwrap();
+        drop(board);
+        let until = Instant::now() + Duration::from_secs(1);
+        while !reader.is_finished() {
+            assert!(Instant::now() < until, "the reader goes on reading a port that is gone");
+            thread::sleep(Duration::from_millis(10));
+        }
+        reader.join().unwrap();
+        // Failsafe, and the device free for another.
+        assert_eq!(hub.device(), None);
+    }
+
     #[test]
     fn a_port_that_may_be_no_board_is_left_alone_until_chosen() {
         let named = |device: &str| InputMap { device: device.into(), ..InputMap::default() };

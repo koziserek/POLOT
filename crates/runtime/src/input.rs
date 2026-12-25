@@ -209,6 +209,8 @@ struct HubState {
     input: PilotInput,
     changed: Instant,
     reset_requested: bool,
+    /// Resets the sim has made (`InputHub::resets`).
+    resets: u32,
     launch_requested: bool,
     /// A new place to respawn at (position, heading), not yet picked up.
     move_spawn: Option<(Vec3, f32)>,
@@ -235,6 +237,7 @@ impl Default for InputHub {
                 input: PilotInput::default(),
                 changed: Instant::now(),
                 reset_requested: false,
+                resets: 0,
                 launch_requested: false,
                 move_spawn: None,
                 device: None,
@@ -327,7 +330,17 @@ impl InputHub {
     /// Whether a respawn was asked for, and the new spawn point if it moved.
     pub(crate) fn take_reset(&self) -> (bool, Option<(Vec3, f32)>) {
         let mut s = self.state.lock().unwrap();
-        (std::mem::take(&mut s.reset_requested), s.move_spawn.take())
+        let reset = std::mem::take(&mut s.reset_requested);
+        s.resets = s.resets.wrapping_add(reset as u32);
+        (reset, s.move_spawn.take())
+    }
+
+    /// How many resets the sim has made of those asked for, whoever asked
+    /// (the game, a button on the device). Kept here, not by the sim's loop:
+    /// it goes on counting when the loop is started anew (another flight
+    /// controller), which is itself a reset.
+    pub fn resets(&self) -> u32 {
+        self.state.lock().unwrap().resets
     }
 
     /// Which device to fly with and how (`InputMap`).
@@ -365,13 +378,14 @@ impl InputHub {
         !self.map().takes_joystick() || self.receiver_flies() || self.board_flies()
     }
 
+    /// Whether a board that flies the craft passes its radio's sticks on.
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    fn board_flies(&self) -> bool {
+    pub(crate) fn board_flies(&self) -> bool {
         self.device().as_deref() == Some(crate::betaflight_hitl::DEVICE)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    fn board_flies(&self) -> bool {
+    pub(crate) fn board_flies(&self) -> bool {
         false
     }
 

@@ -52,6 +52,10 @@ const PORT_RC: u16 = 9004; // us -> SITL
 /// Half a step: the rest is left for the step's own work and its wake-up.
 const WAIT_FOR_ANSWER: Duration = Duration::from_micros(500);
 
+/// With no answer for this long the firmware is taken to have hung or
+/// ended, and the motors stop (as with a board, `betaflight_hitl`).
+const QUIET: Duration = Duration::from_millis(100);
+
 /// RC frames per second sent to the firmware: every other 1 kHz step, the
 /// rate of a fast ExpressLRS link.
 const RC_EVERY_N_STEPS: u64 = 2;
@@ -104,6 +108,10 @@ pub struct BetaflightSitl {
     last_rotation: Quat,
     /// The GPS and the barometer.
     nav: NavFeed,
+    /// When the firmware last answered.
+    last_answer: Instant,
+    /// How its process ended, once it has.
+    ended: Option<String>,
 }
 
 impl BetaflightSitl {
@@ -161,6 +169,8 @@ impl BetaflightSitl {
             last_rc: None,
             last_rotation: Quat::IDENTITY,
             nav: NavFeed::default(),
+            last_answer: Instant::now(),
+            ended: None,
         })
     }
 
@@ -215,7 +225,24 @@ impl BetaflightSitl {
         while let Ok(n) = self.motors_rx.recv(&mut buf) {
             got |= self.take_motors(&buf[..n]);
         }
+        if got {
+            self.last_answer = Instant::now();
+        }
         got
+    }
+
+    /// A firmware that has gone quiet flies no more: its last outputs
+    /// would otherwise be flown on for ever. Its process may have ended.
+    fn stop_if_quiet(&mut self) {
+        if self.last_answer.elapsed() <= QUIET {
+            return;
+        }
+        self.motors = [0.0; MAX_ROTORS];
+        if self.ended.is_none() {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                self.ended = Some(status.to_string());
+            }
+        }
     }
 }
 
@@ -230,6 +257,7 @@ impl FlightController for BetaflightSitl {
         if !self.await_motors() {
             self.link.missed += 1;
         }
+        self.stop_if_quiet();
         if self.steps.is_multiple_of(RC_EVERY_N_STEPS) {
             self.send_rc(rc_channels(input));
         }
@@ -280,7 +308,14 @@ impl FlightController for BetaflightSitl {
     }
 
     fn status(&self) -> FcStatus {
-        self.msp.status()
+        let mut status = self.msp.status();
+        if let Some(how) = &self.ended {
+            status.armed = Some(false);
+            status.message = format!("the firmware has stopped ({how})");
+        } else if self.last_answer.elapsed() > QUIET {
+            status.message = "the firmware does not answer".to_owned();
+        }
+        status
     }
 }
 
@@ -720,6 +755,88 @@ mod tests {
         p.extend_from_slice(&disabled.to_le_bytes());
         p.extend_from_slice(&[0, 0, 0]);
         p
+    }
+
+    /// A firmware played by the test: a process that only sleeps, and the
+    /// test's own socket for its motor packets.
+    #[cfg(unix)]
+    #[test]
+    fn a_firmware_that_stops_answering_stops_the_motors_and_says_so() {
+        let motors_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        motors_rx.set_nonblocking(true).unwrap();
+        // Where the state and the sticks go: nowhere.
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to_sink = || {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.connect(sink.local_addr().unwrap()).unwrap();
+            socket
+        };
+        let firmware = UdpSocket::bind("127.0.0.1:0").unwrap();
+        firmware.connect(motors_rx.local_addr().unwrap()).unwrap();
+        let mut fc = BetaflightSitl {
+            child: Command::new("sleep").arg("30").spawn().unwrap(),
+            state_tx: to_sink(),
+            rc_tx: to_sink(),
+            motors_rx,
+            motors: [0.0; MAX_ROTORS],
+            time: 0.0,
+            steps: 0,
+            link: FcLinkStats::default(),
+            // (Nothing asked over MSP.)
+            msp: MspWatch { status: Arc::default(), stop: Arc::default(), thread: None },
+            last_state: None,
+            last_rc: None,
+            last_rotation: Quat::IDENTITY,
+            nav: NavFeed::default(),
+            last_answer: Instant::now(),
+            ended: None,
+        };
+        let (controls, state) = (polot_core::Controls::default(), polot_core::State::default());
+        let step = |fc: &mut BetaflightSitl| {
+            fc.step(&FcInput {
+                controls: &controls,
+                imu: polot_core::Reading { gyro: Vec3::ZERO, accel: Vec3::new(0.0, 9.80665, 0.0) },
+                noise: polot_core::SensorNoise::default(),
+                vibration_reference: 3400.0,
+                state: &state,
+                on_ground: false,
+                airspeed: 0.0,
+                time: 0.0,
+                dt: 0.001,
+                level: false,
+                range: None,
+                flow: None,
+                gps: polot_core::GpsReading::default(),
+            });
+        };
+        let half: Vec<u8> = [0.5f32; 4].iter().flat_map(|m| m.to_le_bytes()).collect();
+        let quiet = QUIET + Duration::from_millis(20);
+
+        firmware.send(&half).unwrap();
+        step(&mut fc);
+        assert_eq!(fc.motors[..4], [0.5; 4]);
+        assert_eq!(fc.status().message, "");
+        // A step or two without an answer flies on what it last said.
+        step(&mut fc);
+        assert_eq!(fc.motors[..4], [0.5; 4]);
+        // Hung: the motors stop, and it is said.
+        std::thread::sleep(quiet);
+        step(&mut fc);
+        assert_eq!(fc.motors, [0.0; MAX_ROTORS]);
+        assert_eq!(fc.status().message, "the firmware does not answer");
+        // It answers again: it flies again.
+        firmware.send(&half).unwrap();
+        step(&mut fc);
+        assert_eq!(fc.motors[..4], [0.5; 4]);
+        assert_eq!(fc.status().message, "");
+        // Its process ended.
+        fc.child.kill().unwrap();
+        std::thread::sleep(quiet);
+        step(&mut fc);
+        assert_eq!(fc.motors, [0.0; MAX_ROTORS]);
+        let status = fc.status();
+        assert!(status.message.starts_with("the firmware has stopped"), "{}", status.message);
+        assert_eq!(status.armed, Some(false));
     }
 
     #[test]

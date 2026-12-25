@@ -64,6 +64,10 @@ var _wind: HSlider
 var _wind_label: Label
 var _from: OptionButton
 var _drone: OptionButton
+## A tow flight: who the pilot is, what tows, and how high (Settings.tow).
+var _tow: OptionButton
+var _tow_tug: OptionButton
+var _tow_height: SpinBox
 var _controller: OptionButton
 var _gps: OptionButton
 var _battery: OptionButton
@@ -125,6 +129,9 @@ var _wanted_track := ""
 
 
 func _ready() -> void:
+	# (A flight left through its help screen had the radio's messages hidden.)
+	Radio.set_hidden(false)
+	Radio.n_is_taken = false
 	# `--bench`: the frame-rate benchmark in place of the game (bench_app.gd).
 	if "--bench" in OS.get_cmdline_user_args():
 		get_tree().root.add_child.call_deferred(preload("res://bench_app.gd").new())
@@ -277,6 +284,31 @@ func _ready() -> void:
 	_tilt.value_changed.connect(func(_v: float) -> void: _show_tilt())
 	air[1].add_child(_tilt)
 	_show_tilt()
+
+	# A tug and a glider on a line in place of the drone chosen: who the
+	# pilot is; what tows, and the height it lets the glider go at.
+	var towing := _pair(right, "Tow flight (Tab changes craft)", "Tow: tug, release height")
+	_tow = _choice(towing[0])
+	_tow.tooltip_text = "A glider towed up by a towplane or a multirotor, one pilot, the built-in flight controller, no race course. Tab goes over to the other craft, F5 releases the line."
+	for id in Settings.TOW_ROLES:
+		_tow.add_item(Settings.TOW_ROLES[id])
+	_tow.select(maxi(Settings.TOW_ROLES.keys().find(Settings.tow), 0))
+	_tow_tug = _choice(towing[1])
+	for id in Settings.TOW_TUGS:
+		_tow_tug.add_item(Settings.DRONES[id])
+	_tow_tug.select(maxi(Settings.TOW_TUGS.find(Settings.tow_tug), 0))
+	_tow_height = SpinBox.new()
+	_tow_height.min_value = 30.0
+	_tow_height.max_value = 600.0
+	_tow_height.step = 10.0
+	_tow_height.suffix = "m"
+	_tow_height.value = Settings.tow_height
+	towing[1].add_child(_tow_height)
+	var show_tow := func(_i := 0) -> void:
+		_tow_tug.disabled = _tow.selected == 0
+		_tow_height.editable = _tow.selected != 0
+	_tow.item_selected.connect(show_tow)
+	show_tow.call()
 
 	_fixed_note = Label.new()
 	_fixed_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -557,13 +589,14 @@ func _show_map() -> void:
 ##     multirotors: no plane.
 func _fix_for(school: int) -> void:
 	var scripted := school >= 0 and school < 6
-	var plane := Settings.DRONES.keys().find("plane")
 	_fix(_drone, "drone", Settings.DRONES.keys().find("racer") if scripted else -1)
 	_fix(_controller, "controller", Settings.CONTROLLERS.find("builtin") if school >= 0 and school < 5 else -1)
-	_drone.set_item_disabled(plane, school >= 0)
-	if school >= 0 and not scripted and _drone.selected == plane:
-		_own["drone"] = plane
-		_drone.select(Settings.DRONES.keys().find("racer"))
+	for key: String in Settings.PLANES:
+		var plane := Settings.DRONES.keys().find(key)
+		_drone.set_item_disabled(plane, school >= 0)
+		if school >= 0 and not scripted and _drone.selected == plane:
+			_own["drone"] = plane
+			_drone.select(Settings.DRONES.keys().find("racer"))
 	_suit_controllers()
 	if scripted and not _own.has("wind"):
 		_own["wind"] = _wind.value
@@ -806,7 +839,9 @@ func _open_pad() -> void:
 		buttons.add_child(stock)
 		var done := Button.new()
 		done.text = "Done"
-		done.pressed.connect(func() -> void: _pad_dialog.hide())
+		done.pressed.connect(func() -> void:
+			_pad_dialog.hide()
+			Settings.save())
 		buttons.add_child(done)
 	_fill_pad()
 	_pad_dialog.popup_centered()
@@ -989,7 +1024,9 @@ func _open_setups() -> void:
 		box.add_child(_setups_said)
 		var done := Button.new()
 		done.text = "Done"
-		done.pressed.connect(func() -> void: _setups_dialog.hide())
+		done.pressed.connect(func() -> void:
+			_setups_dialog.hide()
+			Settings.save())
 		box.add_child(done)
 	_setups_said.text = ""
 	_list_setups()
@@ -1136,7 +1173,9 @@ func _open_curves() -> void:
 		buttons.add_child(stock)
 		var done := Button.new()
 		done.text = "Done"
-		done.pressed.connect(func() -> void: _curves.hide())
+		done.pressed.connect(func() -> void:
+			_curves.hide()
+			Settings.save())
 		buttons.add_child(done)
 		_curves.popup_hide.connect(_show_curves_button)
 	_fill_curves(Settings.rates)
@@ -1204,6 +1243,11 @@ func _start(two_players := false) -> void:
 	Settings.camera_tilt = _tilt.value if _tilt.value >= 0.0 else -1.0
 	Settings.gps = Settings.GPS_KINDS.keys()[_gps.selected]
 	Settings.battery = Settings.BATTERY_MODES.keys()[_battery.selected]
+	# (A lesson of the school is flown with the drone alone.)
+	Settings.tow = Settings.TOW_ROLES.keys()[_tow.selected]
+	var lesson_tow := Settings.tow
+	Settings.tow_tug = Settings.TOW_TUGS[_tow_tug.selected]
+	Settings.tow_height = _tow_height.value
 	# What is remembered is the pilot's own choice, also where a lesson has
 	# shut it; the flight then takes what is on the screen.
 	Settings.wind_kmh = _own.get("wind", _wind.value)
@@ -1211,6 +1255,10 @@ func _start(two_players := false) -> void:
 	Settings.controller = Settings.CONTROLLERS[_own.get("controller", _controller.selected)]
 	Settings.track = _wanted_track
 	Settings.save()
+	if School.find(_maps[picked[0]].get_file().get_basename()) >= 0 or two_players:
+		Settings.tow = ""
+	else:
+		Settings.tow = lesson_tow
 	Settings.wind_kmh = _wind.value
 	Settings.drone = Settings.DRONES.keys()[_drone.selected]
 	Settings.controller = Settings.CONTROLLERS[_controller.selected]
@@ -1272,6 +1320,8 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
+			# What was set here is kept, flown with or not.
+			Settings.save()
 			get_tree().quit()
 		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
 			_start()

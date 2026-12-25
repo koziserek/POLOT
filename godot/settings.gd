@@ -20,8 +20,25 @@ const DRONES := {
 	"x8": "Coaxial quad (4x2), 15\" props, 14 kg",
 	"x12": "Coaxial hexa (6x2), 15\" props, 24 kg",
 	"plane": "Plane, 1.5 m trainer, 1.8 kg",
+	"wing": "Flying wing, 1.1 m, pusher, 4S, 1.0 kg: fast; catapult, belly landing",
+	"glider": "Glider, 2.8 m, no motor, 2.4 kg: launched up a line; throttle = airbrakes",
+	"tug": "Towplane, 2.0 m, 6S, 4.2 kg: as much thrust as weight, three big wheels",
+	"aerobat": "Aerobatic plane, 1.2 m, 4S, 1.5 kg: rolls fast, hangs on its propeller",
 	"heli": "Helicopter, 700 size, 12S, 3.8 kg",
 }
+## Those of them that fly on a wing (`Drone.is_plane()`): the trainer, the
+## flying wing, the glider, the towplane and the aerobatic plane.
+const PLANES := ["plane", "wing", "glider", "tug", "aerobat"]
+## A tow flight (main.gd's `tow`): who the pilot is, and what can tow.
+const TOW_ROLES := {
+	"": "No tow: fly the drone chosen",
+	"tug": "Tow: fly the tug, the glider follows",
+	"glider": "Tow: fly the glider behind the tug",
+	"watch": "Tow: watch the mission (both fly themselves)",
+}
+## (Not the 7 inch quad, though it has a hook: it is too light to get the
+## glider off the ground.)
+const TOW_TUGS := ["tug", "heavy", "hexa", "x8", "x12"]
 const CONTROLLERS := ["builtin", "betaflight", "betaflight-sitl", "betaflight-hitl", "ardupilot-sitl", "px4-sitl", "px4-autonomy", "rotorflight-sitl"]
 const CONTROLLER_NAMES := {
 	"builtin": "Built-in (simple, no setup)",
@@ -97,14 +114,21 @@ static func px4_dir() -> String:
 ## Whether the flight controller `id` flies the airframe `drone` (a key of
 ## `DRONES`). Betaflight, with its stock tune, flies the small quads
 ## only (`Drone.use_betaflight` says so too, and falls back to the built-in
-## controller).
+## controller). The built-in controller and ArduPilot (ArduPlane for the
+## planes: the flying wing by its two elevons, the glider with no motor and
+## its airbrakes on the throttle stick) fly them all.
 static func controller_flies(id: String, drone_id: String) -> bool:
 	if id == "betaflight" or id == "betaflight-sitl" or id == "betaflight-hitl":
 		return drone_id in ["racer", "whoop", "air75", "kayoumini", "three", "longrange"]
 	if id == "px4-sitl" or id == "px4-autonomy":
 		# The autonomy setup's modes and failsafes are for multirotors and
-		# the helicopter, not the plane.
-		return id == "px4-sitl" or drone_id != "plane"
+		# the helicopter, not the planes. Flown by hand PX4 has the planes
+		# with a motor (it is given an aileron and an elevator; the flying
+		# wing's own elevons take the two together); the glider, with no
+		# motor and its airbrakes, it is not set up for.
+		if drone_id in PLANES:
+			return id == "px4-sitl" and drone_id != "glider"
+		return true
 	if id == "rotorflight-sitl":
 		return drone_id == "heli"
 	return true
@@ -136,6 +160,12 @@ static var time := "default"
 static var wind_kmh := 0.0
 static var wind_from := 270.0
 static var drone := "racer"
+## A tow flight in place of the drone chosen: "" for none, or who the pilot
+## is, one of `TOW_ROLES`; what tows the glider, one of `TOW_TUGS`; and the
+## height above the field it is let go at, m.
+static var tow := ""
+static var tow_tug := "tug"
+static var tow_height := 150.0
 static var controller := "builtin"
 ## One of `GPS_KINDS`.
 static var gps := "ideal"
@@ -194,6 +224,12 @@ static func load_saved() -> void:
 	wind_kmh = file.get_value("flight", "wind_kmh", wind_kmh)
 	wind_from = file.get_value("flight", "wind_from", wind_from)
 	drone = file.get_value("flight", "drone", drone)
+	tow = file.get_value("flight", "tow", tow)
+	tow_tug = file.get_value("flight", "tow_tug", tow_tug)
+	tow_height = file.get_value("flight", "tow_height", tow_height)
+	if not TOW_ROLES.has(tow) or not tow_tug in TOW_TUGS:
+		tow = ""
+		tow_tug = "tug"
 	controller = file.get_value("flight", "controller", controller)
 	gps = file.get_value("flight", "gps", gps)
 	battery = file.get_value("flight", "battery", battery)
@@ -229,6 +265,9 @@ static func save() -> void:
 	file.set_value("flight", "wind_kmh", wind_kmh)
 	file.set_value("flight", "wind_from", wind_from)
 	file.set_value("flight", "drone", drone)
+	file.set_value("flight", "tow", tow)
+	file.set_value("flight", "tow_tug", tow_tug)
+	file.set_value("flight", "tow_height", tow_height)
 	file.set_value("flight", "controller", controller)
 	file.set_value("flight", "gps", gps)
 	file.set_value("flight", "battery", battery)

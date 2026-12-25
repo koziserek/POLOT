@@ -17,16 +17,20 @@
 //! - slow fading (shadowing) of 2 dB around that, changing over half a second.
 //!
 //! With these, in the open, at 50 m up: 25 Mbit/s to about 800 m, a few
-//! Mbit/s at 2-4 km, lost at about 6.5 km. That is between what the makers
-//! give for their systems with stock antennas in the open: DJI's O3 air unit
-//! 10 km at the FCC's power (under 33 dBm radiated) and 2 km at Europe's
-//! (under 14 dBm), Walksnail's Avatar HD 4 km.
+//! Mbit/s at 2-4 km, the picture unbroken to about 3.3 km
+//! (`LinkBudget::range_m`) and the last of it lost at about 6.5 km
+//! (`LinkBudget::last_contact_m`), the fading breaking it up in between.
+//! The last contact is between what the makers give for their systems with
+//! stock antennas in the open: DJI's O3 air unit 10 km at the FCC's power
+//! (under 33 dBm radiated) and 2 km at Europe's (under 14 dBm), Walksnail's
+//! Avatar HD 4 km.
 //!
 //! Other radios, as `PRESETS` (`LinkBudget::preset`): the same stock
-//! antennas at Europe's 25 mW (lost at about 1.5 km), and a long range
-//! setup of 1 W with a directional antenna of 10 dBi aimed at the craft
-//! from the ground (about 20 km, as Walksnail claims for its 2 W Avatar
-//! GT). Low down all of them reach less: at 2 m up 1, 2 and 4 km, the
+//! antennas at Europe's 25 mW (unbroken to about 0.7 km, lost at about
+//! 1.5 km), and a long range setup of 1 W with a directional antenna of
+//! 10 dBi aimed at the craft from the ground (about 11.6 km and 20 km, the
+//! latter as Walksnail claims for its 2 W Avatar GT). Low down all of them
+//! reach less: at 2 m up the last contact is at 1, 2 and 4 km, the
 //! ground's reflection cancelling the signal. Behind a building (two walls)
 //! the stock link is gone beyond about 400 m. The range is what the signal
 //! allows, never a distance cut off: each wall costs every preset the same,
@@ -114,14 +118,30 @@ impl LinkBudget {
         }
     }
 
-    /// How far the link reaches in the open with the craft `height_m` over
-    /// flat ground (no walls, no fading), m: where the signal falls to the
-    /// sensitivity.
+    /// How far the link carries video without a break, in the open with
+    /// the craft `height_m` over flat ground (no walls), m: to where the
+    /// signal is `CONTINUOUS_MARGIN_DB` above the sensitivity, which the
+    /// fading seldom uses up. This is the range to quote. Further out the
+    /// picture comes and goes, up to `last_contact_m`.
     pub fn range_m(&self, height_m: f32) -> f32 {
+        self.reach_m(height_m, CONTINUOUS_MARGIN_DB)
+    }
+
+    /// The furthest anything gets through at all, in the open with the
+    /// craft `height_m` over flat ground, m: where the signal without its
+    /// fading falls to the sensitivity. There the fading has the link down
+    /// most of the time.
+    pub fn last_contact_m(&self, height_m: f32) -> f32 {
+        self.reach_m(height_m, 0.0)
+    }
+
+    /// The distance at which the signal in the open, without fading, is
+    /// `margin_db` over the sensitivity, m.
+    fn reach_m(&self, height_m: f32, margin_db: f32) -> f32 {
         let (mut near, mut far) = (1.0f32, 200_000.0f32);
         for _ in 0..60 {
             let mid = (near * far).sqrt();
-            if self.received_dbm(mid, 0, height_m, self.home_antenna_m) >= self.sensitivity_dbm {
+            if self.received_dbm(mid, 0, height_m, self.home_antenna_m) >= self.sensitivity_dbm + margin_db {
                 near = mid;
             } else {
                 far = mid;
@@ -147,9 +167,10 @@ impl LinkBudget {
     pub fn signal_in(&self, world: &World, craft: Vec3, home: Vec3) -> (f32, u32) {
         let antenna = home + Vec3::Y * self.home_antenna_m;
         let surfaces = world.surfaces_between(craft, antenna, self.max_surfaces);
-        // Height over whatever is below; far up (or nothing below): no
-        // ground term to speak of.
-        let above = |p: Vec3| world.clearance_below(p, 2000.0).unwrap_or(2000.0);
+        // Height over whatever is below, water as much as land (it
+        // reflects as well); far up (or nothing below): no ground term to
+        // speak of.
+        let above = |p: Vec3| world.look(p, Vec3::NEG_Y, 2000.0).map_or(2000.0, |seen| seen.distance);
         let dbm = self.received_dbm(craft.distance(antenna), surfaces, above(craft), above(antenna));
         (dbm, surfaces)
     }
@@ -215,6 +236,11 @@ pub const STEP_UP_HOLD_S: f32 = 2.0;
 /// Shadowing: how much the signal wanders, dB, and how fast, s.
 pub const FADE_SIGMA_DB: f32 = 2.0;
 pub const FADE_TIME_S: f32 = 0.5;
+/// The margin over the sensitivity at which video is as good as
+/// continuous, dB: three times the fading, which then leaves the link up
+/// 98 % of the time, dropping for a second about once a minute. With 1 dB
+/// it is up 7 % of the time, with 3 dB half of it.
+pub const CONTINUOUS_MARGIN_DB: f32 = 3.0 * FADE_SIGMA_DB;
 
 /// The link as time goes by: fading, the bitrate stepped down and back up,
 /// lost and found again, and which packets get through.
@@ -507,7 +533,7 @@ mod tests {
 
     #[test]
     fn presets_reach_as_the_systems_they_stand_for() {
-        let km = |name: &str| LinkBudget::preset(name).unwrap().range_m(50.0) / 1000.0;
+        let km = |name: &str| LinkBudget::preset(name).unwrap().last_contact_m(50.0) / 1000.0;
         assert_eq!(LinkBudget::preset(DEFAULT_PRESET).unwrap().tx_dbm, LinkBudget::default().tx_dbm);
         assert!(PRESETS.iter().all(|(n, _)| LinkBudget::preset(n).is_some()));
         assert!(LinkBudget::preset("far").is_none());
@@ -518,7 +544,7 @@ mod tests {
         assert!((5.0..8.0).contains(&stock), "{stock}");
         assert!((12.0..25.0).contains(&long), "{long}");
         // Low down the ground takes its share.
-        assert!(LinkBudget::default().range_m(2.0) < 0.5 * stock * 1000.0);
+        assert!(LinkBudget::default().last_contact_m(2.0) < 0.5 * stock * 1000.0);
         // Behind a building (two walls) 300 m away the stock link is barely
         // up, the low one gone, the long range one still at a few Mbit/s.
         let behind = |n: &str| {
@@ -528,6 +554,57 @@ mod tests {
         assert!(behind("stock") > 0.0 && behind("stock") < 6.0, "{}", behind("stock"));
         assert!(behind("low") < 0.0, "{}", behind("low"));
         assert_eq!(grade(behind("long")).tier, 2, "{}", behind("long"));
+    }
+
+    #[test]
+    fn the_range_given_is_as_far_as_the_picture_holds() {
+        // 0.73, 3.27 and 11.6 km at 50 m up, where the last contact is at
+        // 1.46, 6.52 and 20.5 km.
+        for (name, km, last_km) in [("low", 0.73, 1.46), ("stock", 3.27, 6.52), ("long", 11.6, 20.5)] {
+            let b = LinkBudget::preset(name).unwrap();
+            let (range, last) = (b.range_m(50.0), b.last_contact_m(50.0));
+            assert!((range / 1000.0 / km - 1.0).abs() < 0.01, "{name}: {range} m");
+            assert!((last / 1000.0 / last_km - 1.0).abs() < 0.01, "{name}: {last} m");
+            // At the range given the signal is three times the fading
+            // over the sensitivity; at the last contact, on it.
+            let margin = |d: f32| b.received_dbm(d, 0, 50.0, b.home_antenna_m) - b.sensitivity_dbm;
+            assert!((margin(range) - 3.0 * FADE_SIGMA_DB).abs() < 0.01 && margin(last).abs() < 0.01);
+        }
+        // Flown at that range with the fading on, the link is up nearly
+        // all the time; at the last contact, hardly ever.
+        let up_at = |margin: f32| {
+            let b = LinkBudget::default();
+            let signal = b.sensitivity_dbm + margin;
+            let mut link = Link::new(b, 5);
+            let steps = 180_000;
+            (0..steps).filter(|_| { link.advance(0.02, signal, true); link.is_up() }).count() as f32 / steps as f32
+        };
+        let (held, lost) = (up_at(CONTINUOUS_MARGIN_DB), up_at(0.0));
+        println!("up {:.1} % of an hour at the range given, {:.1} % at the last contact", 100.0 * held, 100.0 * lost);
+        assert!(held > 0.96 && lost < 0.05, "{held} {lost}");
+    }
+
+    #[test]
+    fn over_water_the_height_is_the_height_over_its_surface() {
+        // 50 m over a lake whose bed lies 30 m under it, 3 km out: the
+        // signal is what it is 50 m over land, not 80 m.
+        let mut lake = World::default();
+        lake.add_ground(-30.0);
+        lake.add_water_level(0.0);
+        let b = LinkBudget::default();
+        let (craft, home) = (Vec3::new(0.0, 50.0, -3000.0), Vec3::new(0.0, 0.0, 0.0));
+        let (over_lake, _) = b.signal_in(&lake, craft, home);
+        let (over_land, _) = b.signal_in(&World::flat_ground(), craft, home);
+        assert!((over_lake - over_land).abs() < 1e-3, "{over_lake} {over_land}");
+        // Low over the water, far out, the reflection takes what it takes
+        // over land: 12.3 dB at 2 m up and 3 km. (With the height taken
+        // from the bed, 32 m, it took nothing.)
+        let low = Vec3::new(0.0, 2.0, -3000.0);
+        let clear = b.received_dbm(low.distance(home + Vec3::Y * b.home_antenna_m), 0, 2000.0, 2000.0);
+        let lost = clear - b.signal_in(&lake, low, home).0;
+        assert!((lost - 12.3).abs() < 0.1, "{lost}");
+        let from_the_bed = b.received_dbm(3000.0, 0, 32.0, 31.5);
+        assert!((clear - from_the_bed).abs() < 0.01, "{clear} {from_the_bed}");
     }
 
     #[test]
