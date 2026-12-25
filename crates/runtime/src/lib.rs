@@ -17,6 +17,7 @@ pub mod frames;
 pub mod host_input;
 pub mod input;
 pub mod mavlink;
+pub mod pair_log;
 pub mod px4;
 pub mod realtime;
 pub mod rotorflight;
@@ -31,6 +32,9 @@ mod serial;
 #[cfg(windows)]
 #[path = "serial_windows.rs"]
 mod serial;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg_attr(not(test), allow(dead_code))]
+mod usb_ports;
 #[cfg(target_os = "linux")]
 mod evdev_input;
 
@@ -40,7 +44,7 @@ pub use betaflight::{BetaflightConfig, BetaflightSitl};
 pub use betaflight_hitl::BetaflightHitl;
 pub use betaflight_inprocess::{BetaflightInProcess, BetaflightInProcessConfig};
 pub use input::{
-    ArmControl, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS, RECEIVER,
+    ArmControl, AxisCalibration, InputHub, InputMap, PilotInput, MAX_RAW_AXES, MAX_RAW_BUTTONS, RECEIVER,
 };
 pub use px4::{Px4Config, Px4Setup, Px4Sitl};
 pub use realtime::{LoopStats, PairSnapshot, Runtime, Snapshot};
@@ -103,6 +107,21 @@ pub fn stick_device_names() -> Vec<String> {
         names.push(RECEIVER.to_owned());
     }
     names
+}
+
+/// The flight controllers plugged in whose radio receiver could be flown
+/// with, for the pilot to choose among: for each what it is known by
+/// wherever it is plugged in (`InputMap::receiver_board`), and what to call
+/// it (its name, serial number and port). None is opened to find out.
+pub fn receiver_boards() -> Vec<(String, String)> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    {
+        crsf_input::boards().into_iter().map(|b| (b.id, b.label)).collect()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Vec::new()
+    }
 }
 
 /// Start reading sticks straight from the OS, bypassing the game engine.

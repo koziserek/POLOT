@@ -284,7 +284,7 @@ fn probe() -> Result<&'static str, String> {
     for needed in ["rawvideoparse", "videoconvert", "rtph264pay", "udpsink", "fdsrc"] {
         match gst_has(needed) {
             Err(_) => {
-                return Err("GStreamer not found (gst-launch-1.0 and gst-inspect-1.0 on the PATH; see README)".into())
+                return Err("GStreamer not found (gst-launch-1.0 and gst-inspect-1.0 on the PATH; see docs/autonomy.md, \"Video to QGroundControl\")".into())
             }
             Ok(false) => return Err(format!("GStreamer has no '{needed}' (install its base and good plugins)")),
             Ok(true) => {}

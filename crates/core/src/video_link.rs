@@ -264,6 +264,9 @@ pub struct Link {
     /// An ideal link (`set_ideal`): the signal is still worked out, for
     /// showing, but nothing is made of it.
     ideal: bool,
+    /// What the craft's own transmitter or antenna has lost to damage, dB:
+    /// taken off the signal whatever the path. 0 for a whole one.
+    pub penalty_db: f32,
 }
 
 impl Link {
@@ -280,6 +283,7 @@ impl Link {
             rng: seed | 1,
             reacquired: 0,
             ideal: false,
+            penalty_db: 0.0,
         }
     }
 
@@ -340,7 +344,7 @@ impl Link {
         } else {
             self.fade_db = 0.0;
         }
-        self.signal_dbm = path_dbm + self.fade_db;
+        self.signal_dbm = path_dbm + self.fade_db - self.penalty_db;
         if self.ideal {
             return;
         }
@@ -658,4 +662,23 @@ mod tests {
         let sd = (sq / n as f64 - mean * mean).sqrt();
         assert!(mean.abs() < 0.3 && (sd - 2.0).abs() < 0.3, "{mean} {sd}");
     }
+    #[test]
+    fn a_damaged_transmitter_costs_its_decibels_whatever_the_path() {
+        let b = LinkBudget::default();
+        let path = b.sensitivity_dbm + 20.0;
+        let mut link = Link::new(b, 5);
+        link.advance(0.05, path, false);
+        assert!((link.margin_db() - 20.0).abs() < 1e-3);
+        assert_eq!((link.tier, link.grade.loss), (0, 0.0));
+        // 12 dB gone: a lower bitrate, at once.
+        link.penalty_db = 12.0;
+        link.advance(0.05, path, false);
+        assert!((link.margin_db() - 8.0).abs() < 1e-3);
+        assert_eq!(link.tier, 3);
+        // 22 dB gone: below the sensitivity, nothing gets through.
+        link.penalty_db = 22.0;
+        link.advance(0.05, path, false);
+        assert!(!link.is_up() && link.drop_packet());
+    }
+
 }

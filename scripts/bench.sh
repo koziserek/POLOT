@@ -1,7 +1,7 @@
 #!/bin/sh
 # The frame-rate benchmark (godot/tools/bench.gd): fly fixed paths over a map
-# and report frame times, CPU and GPU time and draw calls. See README,
-# "Benchmark".
+# and report frame times, CPU and GPU time and draw calls. See
+# docs/testing.md, "Benchmark".
 #
 #   scripts/bench.sh [--resolution=3840x2160] [--repeat=2] [--offscreen]
 #       [--out-dir=bench-results] [--godot=godot] -- <bench.gd options>

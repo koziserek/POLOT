@@ -105,11 +105,15 @@ const MAX_REPLY: usize = 512;
 static TAKEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static KNOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// The serial ports a flight controller may be on (on Linux, those of
-/// Betaflight boards; on a Mac, every USB serial device; on Windows, those
-/// of STM32 virtual COM ports first, then any).
+/// The serial ports a flight controller may be on: those of USB devices
+/// the system says are Betaflight boards, by name on Linux, by their USB
+/// vendor and product numbers on a Mac and Windows (`usb_ports`). No other
+/// port is ever opened or written to, unless the pilot names it
+/// (`POLOT_HITL_PORT`).
 pub fn board_ports() -> Vec<String> {
-    betaflight_boards().iter().map(|p| p.display().to_string()).collect()
+    // (The one the pilot names is one, whatever the system says of it.)
+    let named = std::env::var("POLOT_HITL_PORT").ok().filter(|p| !p.is_empty());
+    named.into_iter().chain(betaflight_boards().iter().map(|p| p.display().to_string())).collect()
 }
 
 /// Whether the sim is flying this board, or about to.
@@ -246,8 +250,10 @@ impl BetaflightHitl {
     /// the sticks it reports go to `hub`.
     pub fn launch(port: Option<PathBuf>, hub: Option<Arc<InputHub>>, rotors: usize) -> io::Result<Self> {
         let named = port.or_else(|| std::env::var_os("POLOT_HITL_PORT").map(PathBuf::from));
-        // Named, or the first that answers as a hardware-in-the-loop build
-        // (on Windows and a Mac the list may hold ports of other things).
+        // Named, and then used as asked; or the first of the ports that may
+        // be a Betaflight board's that answers as a hardware-in-the-loop
+        // build (on Windows the system gives a port's USB numbers alone,
+        // which a few other things share).
         let candidates = named.map_or_else(betaflight_boards, |p| vec![p]);
         let mut last = io::Error::new(ErrorKind::NotFound, "no Betaflight flight controller is plugged in");
         for path in candidates {
@@ -1403,6 +1409,9 @@ mod tests {
         let port = Port::open(&path, Duration::from_millis(200)).unwrap();
         let hub = Arc::new(InputHub::default());
         hub.set_map(InputMap { usual_arm_channel: 8, ..InputMap::default() });
+        // Found to be a hardware-in-the-loop build, as whoever passes its
+        // sticks on has (a board that is only plugged in is not read).
+        mark_known(&path);
 
         let ended = Arc::new(AtomicBool::new(false));
         let board = std::thread::spawn({

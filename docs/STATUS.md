@@ -1,6 +1,15 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-25, with release
+Written 2026-12-13 and last brought up to date on 2026-12-26, with release
+0.12.0: player against player on the split screen (race, deathmatch,
+chase) and a tow flown by two, replay and a Recordings list, a pair log for
+flights of two craft, a minimap, a new start screen with the craft on the
+map's picture, a model of its own for every airframe, planes levelling
+themselves in the game, a tug that steers its landing and a tow that looks
+along its way first, controllers picked up when touched, stick calibration,
+only chosen boards and plausible serial ports spoken to, flight logs tidied
+away, the map server inside the game, licences and map tiles in the builds,
+and the README split into `docs/` (see the next section); on top of
 0.11.0: a review's corrections to the flight model, the built-in controller,
 the loop and the racing lines, four more planes, towing a glider, ArduPilot
 fed by the sim as an outside inertial unit (against SITL), a faster citadel
@@ -23,9 +32,118 @@ flight director on the glass cockpit (F8) and 0.4's
 helicopter (flown by the built-in controller, ArduPilot, PX4 and
 Rotorflight) and optical flow, on top of 0.3's autonomy work (the PX4
 autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
-state, video to QGroundControl). The README describes how things work;
-this page says what state they are in, what has and has not been checked, and
+state, video to QGroundControl). The files in `docs/` that the README
+lists describe how things work; this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
+
+## What 0.12.0 brought (2026-12-26)
+
+Checked by automated tests and flights and in stills, on one Linux machine.
+**Nothing of it has been flown by a person.** The Mac and Windows paths are
+written and compiled, not run; two real controllers at once have never been
+tried; the mouse in Recordings and the replay has not been used by hand.
+The trainer plane still flies bit for bit as it did. The Betaflight
+hardware-in-the-loop firmware is unchanged from 0.10.0.
+
+- **Player against player** (`two-players.md`; `godot/versus.gd`,
+  `versus_hud.gd`), on the split screen, both on the built-in controller.
+  A race head to head: motors locked until GO, the slower model let go
+  earlier by what the shipped racing lines say it loses, a ghost of a best
+  lap. A deathmatch: rays along the camera's centre line every 0.7 s, life
+  by the square root of the mass (100 for the racer, 50 to 200), a hit
+  sphere of 1.5 times the craft's reach and at least 0.4 m, three levels of
+  what a hit and a crash cost; the one hit sees the beam stop 1.5 m short
+  of them. A chase: time held within a set distance, by turns. Four tests
+  fly them by script.
+- **A tow for two** (`two-players.md`, "A tow for two"): one flies the tug,
+  one the glider, on the one-pilot tow's physics; either lets go (F5, or
+  the controller's fire button), F10 hands your own craft to its program. A
+  one-pilot tow flies bit for bit as before whatever a second pilot's
+  sticks say. A tug's throttle slammed open by hand parts the weak link
+  (34.6 N on a 30.6 N link); opened over half a second it holds (25.8 N).
+- **Replay and Recordings** (`recordings.md`): the flight log itself is the
+  recording. F11 in flight shows the flight so far over the flight, which
+  stands still; Recordings on the start screen lists, replays, copies,
+  exports (CSV and GPX) and removes flights. Backwards, five speeds,
+  stepping by 10 ms, four views. Position within 0.7 mm of the flight.
+- **The flight log, format 2**: `#` lines saying what was flown, where a
+  race stood and how many rows there are; the attitude as a quaternion, the
+  control surfaces, position to the millimetre; 92 MB an hour (77 before).
+  Tools that take line 1 as the header must skip `#` lines. Logs of 0.11
+  still load.
+- **The pair log** (`crates/runtime/src/pair_log.rs`): a tow or a
+  two-player flight is one file, both craft on one clock (within 2 ms on a
+  split screen, a tenth of a millisecond as a rule) with what happened
+  between them as dated lines. It replaces the two single logs, replays
+  with both craft, the line, rays and hits, and lists as one recording.
+- **Flight logs are tidied away**: the newest 200 flights or 500 MB are
+  kept (a choice on the start screen, or keep all), older ones deleted when
+  the start screen opens; never the newest, one with a mark in it, a kept
+  copy, or a file that is not the game's.
+- **A minimap** (`flying.md`, "Minimap"; `godot/minimap.gd`): off, small or
+  large, five scales, north or heading up; the citadels on the
+  QGroundControl tiles read from disk, the valley and the islands on a
+  picture each, elsewhere a grid. No second camera. No cost above the
+  spread between runs at 4K High on Citadel v2; whether a frame ever stalls
+  for it was not settled on a shared machine. The tiles are of
+  `citadel.tscn`, not v2.
+- **A new start screen** ("Hangar sheet"; `godot/ui/menu_theme.gd`): a
+  light sheet of cards, the map as a framed print with the craft chosen
+  standing on it and turning (`godot/menu_craft.gd`), Fly the one orange
+  button; Licences, Setups, Controller map, Stick curves and Recordings in
+  a bar along the top; the flying school folded into one row; a layout for
+  windows under about 1200 wide. Barlow Condensed and IBM Plex Sans (OFL).
+  No dark form. The flight's own panels are untouched (0 differing pixels).
+- **A model for every airframe**: fourteen drawn part by part
+  (`godot/craft_*.gd`) beside the Air75's and the Kayoumini's, each measured
+  against the sim by test. The racer, the whoop and the 3" stand in the sim
+  where their models stand; spawn points stay 6 cm over the ground
+  (`SPAWN_OVER_GROUND`). The wing's propeller rests level when stopped; the
+  glider's wing-tip contacts moved up 37 mm to where the tips are drawn
+  (9.3 degrees of bank to touch, not 7.7); the tug's nose wheel steers.
+- **Planes in angle and horizon**: the built-in controller had levelled
+  planes since 0.5.3, but the `/` key and the radio's switch held every
+  plane to acro and view only. Now all four modes on the built-in
+  controller; on a firmware still acro and view only. Level from a 60
+  degree bank within a second, losing 2.2 to 5.5 m.
+- **The big craft and the helicopter stop where the stick stops**: the
+  integral's relax goes down with motor lag from 2 kg up (overshoot at zero
+  throttle 0.2 to 4.5 %, where it was up to 18.5 %); the helicopter's rate
+  loops got a D term (under 1 %, where roll was 16 %). The prices are under
+  "Flight" below. The racer is untouched bit for bit.
+- **Towing**: the tug steers its roll-out (a steering nose wheel, the stick
+  into the wind): within 2 m of the line across 5 m/s, where it stopped
+  53 m beside it. The programs' ways are looked along before they set off,
+  4 m to spare; a blocked tow stays on the ground and says so. The Citadel
+  therefore refuses a program-flown tow.
+- **Controllers**: one becomes the controller only when moved or chosen
+  (a stray joystick no longer locks out the keyboard; two players each get
+  the one they touch). Stick calibration per device (ends, rest, play),
+  applied before any mapping; an uncalibrated device is read bit for bit as
+  before. The receiver bridge opens only the board chosen, remembered by
+  its serial number. On a Mac and Windows only ports whose USB numbers (and
+  on a Mac, name) fit a Betaflight board are spoken to.
+- **The map server in the game** (`godot/map_server.gd`): a switch on the
+  start screen and `--map-server[=PORT]`; what `scripts/qgc-map.sh serve`
+  is. Tiles looked for in `POLOT_QGC_TILES`, the source tree or beside the
+  build, then the user folder.
+- **Picture**: ambient occlusion on at High only (Medium lost it; not
+  measured there). The islands work out their sea's run ahead behind the
+  loading screen over the first frames, not before the first picture (5.6 s
+  to the first frame, where it was about 10 s; the time to an open view is
+  about the same).
+- **Builds**: a `licences/` folder with Godot's, the Rust crates', the
+  typefaces' and the rest, and the build stopping without them; archives
+  over 1.9 GiB cut into parts with a `.sha256`; the map tiles (750 MB)
+  inside; the Linux build on X11 with `POLOT_DISPLAY=wayland ./POLOT.sh`
+  as the way to Wayland. No full build was run while this was written: the
+  sizes (about 3.2 GB for Linux, 2.7 GB for Windows and Mac, two parts
+  each) are estimates.
+- **Sound**: a craft leaving the tree stops its prop sound and its stream
+  is kept 5 s, after a test showed the engine's audio thread spinning on a
+  freed stream.
+- **The README split**: `README.md` is what a newcomer needs; the reference
+  moved into twelve files in `docs/`, every heading kept.
 
 ## What 0.11.0 brought (2026-12-25)
 
@@ -34,7 +152,7 @@ a pilot, and the Mac and Windows builds not started on a Mac or on Windows.
 The racing lines were all worked out again with the corrected planner
 (`VERSION` 7) and the props in place: 1,630 are shipped, where 1,726 were;
 the planner now leaves out more that it cannot make clear. Player against player (race,
-deathmatch, chase) is built and held back for 0.12.
+deathmatch, chase) was built and held back; it came with 0.12.
 
 - **A review of the sim** and what it corrected. Flight: the built-in
   controller's I-term relax and its throttle stick (linear in the motors'
@@ -48,19 +166,24 @@ deathmatch, chase) is built and held back for 0.12.
   that goes letting the radio go, a pad kept off while a receiver flies, the
   lap clock on the sim's time, laps flown in noclip not recorded. Racing
   lines: a corridor and a cost that no longer let a line graze a wall.
-  Known and left: a zero-throttle roll overshoots 11 to 18 % on the heavy
-  craft, the helicopter's roll overshoots 16 %, the Air75 hovers on 2.15 A
+  Known and left then: a zero-throttle roll overshot 11 to 18 % on the heavy
+  craft and the helicopter's roll 16 % (both corrected in 0.12: the big
+  craft's integral waits longer after a stick moves, under 5 % at zero
+  throttle, and the helicopter's roll and pitch loops are damped, under
+  1 %). Still so: the Air75 hovers on 2.15 A
   where a real one takes about 4, rolls at full throttle and 40 m/s
   overshoot, the big craft's vibration, Betaflight's virtual GPS polled at
   9 Hz.
-- **Four more planes**: `wing`, `glider`, `tug`, `aerobat` (README, "The
-  plane"). Flown by the built-in controller, ArduPlane and, but for the
+- **Four more planes**: `wing`, `glider`, `tug`, `aerobat` (`craft.md`,
+  "The plane"). Flown by the built-in controller, ArduPlane and, but for the
   glider, PX4, in automated flights. Their numbers are from memory of such
-  models. In the game planes still have only acro and the view-only mode.
-- **Towing** (README, "Towing a glider"): a tug and a glider on a line, Tab
+  models. In the game planes had only acro and the view-only mode until
+  0.12; on the built-in controller every plane now has angle and horizon on
+  `/` and the radio's switch (on a firmware, acro and view only).
+- **Towing** (`craft.md`, "Towing a glider"): a tug and a glider on a line, Tab
   to change craft, and a mission that flies itself. Built-in controller
-  only. Seen in stills; the tug does not steer its roll-out in a crosswind,
-  and nothing checks the tow's oval against a map.
+  only. Seen in stills. (Since 0.12 the tug steers its roll-out, and the
+  programs' ways are looked along before they set off.)
 - **ArduPilot fed from outside** (`crates/runtime/src/ardupilot_hitl.rs`,
   `tests/ardupilot_external_ahrs.rs`): the sim as an InertialLabs unit on
   ArduPilot's External AHRS driver, outputs read back from
@@ -78,7 +201,7 @@ deathmatch, chase) is built and held back for 0.12.
   merged per 128 m square. Streets 143 to 147 fps, walls 151 to 158 at 4K
   High. Ambient occlusion off would give 0.8 ms more: not adopted, the
   picture changes.
-- **Props in Citadel v2**, day and night (README, "Citadel v2", Props):
+- **Props in Citadel v2**, day and night (`maps.md`, "Citadel v2", Props):
   flags, smoke, birds, fire, laundry, street things, works, mills, fields,
   boats, and of the siege gear the defenders' only. 6,567 places kept in
   `maps/citadel_v2/props/places.res` (made by
@@ -94,7 +217,8 @@ A multirotor and fixed-wing flight simulator: a Rust physics core stepped at
 1 kHz on its own thread, drawn by Godot 4.7. Sixteen airframes, four kinds of
 flight controller (a built-in one and three real firmwares running in the
 loop), several maps with generated race tracks, four styles of flight
-display. The largest map, the citadel, is a whole city: hollow ramparts,
+display, two players on a split screen with three kinds of match, and
+every flight written down and shown again. The largest map, the citadel, is a whole city: hollow ramparts,
 cisterns and sewers cut in the rock, smithies, bridges, villages. Sticks
 come from a radio by cable or through a flight controller's receiver.
 For autonomy work PX4 has a setup of its own with stock modes and
@@ -104,8 +228,9 @@ place without one, and the on-board camera streamed to
 QGroundControl over a simulated digital video link.
 Developed on one Linux machine; run by the user on an M3 MacBook Air too, and
 never on real Windows. Almost all of the newer flying (ArduPilot, PX4, the big
-multirotors, the plane) has been verified by automated flights, not by a
-pilot on the sticks.
+multirotors, the planes, towing, the matches) has been verified by automated
+flights, not by a pilot on the sticks, and nothing of 0.12 has been flown
+by a person at all.
 
 ## What flies what
 
@@ -122,6 +247,10 @@ pilot on the sticks.
 | `x8`, coaxial quad, 14 kg | yes | no | yes | yes | no |
 | `x12`, coaxial hexa ("6x2"), 24 kg | yes | no | yes | yes | no |
 | `plane`, 1.5 m trainer, 1.8 kg | yes | no | yes (ArduPlane) | yes | no |
+| `wing`, 1.1 m flying wing, 1.0 kg | yes | no | yes (ArduPlane) | yes | no |
+| `glider`, 2.8 m, 2.4 kg | yes | no | yes (ArduPlane) | no | no |
+| `tug`, 2 m towplane, 4.2 kg | yes | no | yes (ArduPlane) | yes | no |
+| `aerobat`, 1.2 m, 1.5 kg | yes | no | yes (ArduPlane) | yes | no |
 | `heli`, 700-size helicopter, 3.8 kg | yes | no | yes (ArduCopter-heli) | yes (its helicopter airframe) | yes |
 
 - Betaflight flies the small quads (racer, whoop, Air75, Kayoumini, 3", 7") on its stock
@@ -129,7 +258,7 @@ pilot on the sticks.
   and says so on the HUD; the start screen greys it out. `run.sh` defaults
   to `--fc=betaflight-sitl`, so pass `--fc=` together with `--drone=`.
 - Every firmware flies by rates (acro) by default, with angle and horizon on
-  `/`. No failsafe takes the sticks away, except in PX4's autonomy setup
+  `/` (a plane: on the built-in controller only). No failsafe takes the sticks away, except in PX4's autonomy setup
   (`--fc=px4-autonomy`, multirotors and the helicopter), which has PX4's stock modes and
   failsafes.
 - The helicopter is flown by the built-in controller and by ArduCopter
@@ -142,6 +271,8 @@ pilot on the sticks.
   flies the helicopter only, in lockstep with the sim (four sensor packets
   per 1 ms step: its loop runs at 4 kHz), its own electric governor holding
   1800 rpm. The start screen greys it out for every other airframe.
+- A tow, a match and a tow for two are flown on the built-in controller
+  only.
 - Every airframe's numbers are estimates of typical builds, not measurements.
 
 ## Running it
@@ -163,16 +294,25 @@ only). F2 cycles them in flight.
 (the video link's radios: 1.5, 6.5 and 20 km in the open). Other switches:
 `--map=`, `--time=`, `--wind=<km/h>,<from>`, `--track=`, `--gates=`,
 `--aa=off|smaa|2x|4x|8x|taa|fsr2[-scale]` (default `fsr2-0.77`), `--hud=0..3` (flight display:
-text, analog, digital, glass cockpit).
+text, analog, digital, glass cockpit). Every option and environment
+variable is in [options.md](options.md); new with 0.12: `--versus=`,
+`--drone2=`, `--laps=`, `--fair=off`, `--ghost=`, `--realism=`, `--kills=`,
+`--time-limit=`, `--chase-distance=`, `--chase-seconds=`, `--chase-turns=`,
+`--tow=two`, `--tow-roles=`, `--minimap=`, `--minimap-scale=`,
+`--minimap-heading-up`, `--map-server[=PORT]`.
 
-Keys added last: `F6` the video link ideal or as its budget has it, `F7`
+Keys added with 0.12: `F11` replay, `'` `"` `\` the minimap, `Left Ctrl`
+and `Right Ctrl` to fire in a deathmatch, `/` on planes too. Keys added
+before that: `F6` the video link ideal or as its budget has it, `F7`
 the GPS realistic or ideal (both in flight, announced by the radio), `F8`
 the flight director on the glass cockpit display,
 `Y` next flight display, `Z` turtle mode, `X` noclip.
 
 Environment: `POLOT_RECEIVER=off|auto|<port>` (the radio through a
-flight controller's receiver; default `auto`), `POLOT_RECEIVER_BIND=1`
-(bind a new receiver once), `POLOT_MUSIC=<folder>`, `POLOT_WINDOW`,
+flight controller's receiver; default `auto`, which since 0.12 reads only a
+board chosen under Controller map), `POLOT_RECEIVER_BIND=1`
+(bind a new receiver once), `POLOT_HITL_PORT=<port>`, `POLOT_MUSIC=<folder>`,
+`POLOT_QGC_TILES=<folder>`, `POLOT_WINDOW`,
 `POLOT_FPS`, `POLOT_DISPLAY`, `POLOT_SCHED=default`.
 `F1` or `?` lists every key.
 
@@ -318,15 +458,44 @@ On NixOS prefix with `nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc -c`.
 The firmware tests use fixed ports, so run them one at a time
 (`--test-threads=1`) and not while the game is flying a firmware.
 
+The counts of the 0.12 rows are as reported by the workers who wrote or
+changed the tests, each on its own run; the full check comes after this
+page was written.
+
+The full check (`scripts/check.sh`) then passed twice in a row on the
+finished tree, on 2026-12-25 and 26, ending "All is well." both times: core
+176 passed, 4 ignored; runtime units 111 passed, 1 ignored (and 1 in
+`device_readers`); `betaflight` in-process 10 passed; the 28 game tests
+1141 checks in all (craft_model 136, flight_director 31, flight_log 13,
+input 33, kit_lod 26, layout 92, licences 10, map_server 61, menu_craft 75,
+menu_look 41, minimap 49, osd 7, pair_log 93, plane_model 86, plane_modes
+45, props 43, quality 19, racing_lines 7, replay 65, split 15, tow_blocked
+5, tow 27, tow_two 44, versus_chase 12, versus_deathmatch 40, versus_race
+31, versus_realism 23, woodwork 12); the start screen, all 30 maps and all
+16 airframes started headless without a script error. Where a row below
+gives another count, this one is the newer. The tests on the clock
+(`realtime`, `betaflight_hitl`) can fail on a machine busy with other work.
+
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (89 tests) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, the throttle hold and the governor bringing the rotor back after it, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight | pass |
-| Runtime units (60, and 1 ignored) | The flight log's lines and attitude, its file made only at arming; the board's GPS report and the barometer and GPS after the frame's other fields; frames (and back from the globe), the joystick fed by the host (Windows: a gamepad in mode 2, a radio by its channels, a mapping of the pilot's own with its arm and throttle-hold switches), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
+| Core (176 passed, 4 ignored, as reported by the worker; 89 at 0.10) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, the throttle hold and the governor bringing the rotor back after it, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight; with 0.12: the big craft not overshooting a turn with the throttle shut, every plane levelling from a steep bank in angle and horizon, the tug keeping to the strip landing across a wind, a blocked tow staying on the ground and what the look allows being flown clear of, two pilots on one tow (each flies their own craft, the weak link breaks the same, one pilot flies as before whatever a second does); the trainer still flies bit for bit as it did (ignored test, fingerprint `e239cb99d0bee873`) | pass, as reported |
+| Runtime units (111 passed, 1 ignored, as reported by the worker; 60 at 0.10) | With 0.12: serial ports chosen by what the system says of them, without opening any; the receiver's board choice; which stick device becomes the controller; the calibration's arithmetic, an uncalibrated device read bit for bit as before; which flight logs are kept; the flight log's `#` lines, new columns and reader; the pair log written and read, its clock across two loops with a pause (under 2 ms apart); a second seat on a tow. From before: the flight log's lines and attitude, its file made only at arming; the board's GPS report and the barometer and GPS after the frame's other fields; frames (and back from the globe), the joystick fed by the host (Windows: a gamepad in mode 2, a radio by its channels, a mapping of the pilot's own with its arm and throttle-hold switches), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
 | `betaflight` (10) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism; both take the sim's GPS (a fix within a centimetre of the craft, 250 m north and 120 m east of the origin) and barometer (20 m higher reads 20.1 and 19.3 m higher) | pass |
 | `autopilots` (33) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing, and through the throttle hold (the interlock down while armed) from 40 m in autorotation with a power recovery at 15 m; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
-| Flight log (`godot --headless --path godot -s tests/flight_log_test.gd`) | A drone armed and flown two seconds with its log written: no file before arming, the header, a row every 10 ms (222 in 2.2 s), every column in every row, the mark once in its row, the climb in the numbers; main.gd compiles | pass |
-| Split screen (`godot --headless --path godot -s tests/split_test.gd`) | Two players in the valley: one world, side by side on the ground, one flies while the other stands, the keys go to one player, pause, restart and leaving are for both | pass |
-| Two controllers (`cargo test -p polot-runtime --test virtual_pad -- --ignored`, with `POLOT_RECEIVER=off`) | Two virtual pads of one name: one for each player, never shared, one pulled out and put back | pass |
+| Flight log (`godot --headless --path godot -s tests/flight_log_test.gd`) | A drone armed and flown two seconds with its log written: no file before arming, the header (after the `#` line since 0.12), a row every 10 ms (222 in 2.2 s), every column in every row, the mark once in its row, the climb in the numbers; main.gd compiles | 13 ok, as reported |
+| Split screen (`godot --headless --path godot -s tests/split_test.gd`) | Two players in the valley: one world, side by side on the ground, one flies while the other stands, the keys go to one player, pause, restart and leaving are for both | 15 ok, as reported |
+| Two controllers (`cargo test -p polot-runtime --test virtual_pad -- --ignored`, with `POLOT_RECEIVER=off`) | Two virtual pads of one name: one for each player, never shared, one pulled out and put back; with 0.12: a pad is picked up only once moved, a stray joystick does not take the keyboard away, two players each get the pad they move, a calibrated pad | 7 passed, as reported |
+| Replay (`tests/replay_test.gd`, 0.12) | A recorded flight shown again: position within 0.7 mm and attitude within 0.08 degrees of the flight over 146 moments, the sim's clock unchanged across an F11 replay and at 0 in one from the start screen, a log of 0.11 loading, a missing map refused | 65 ok, as reported |
+| Pair log (`tests/pair_log_test.gd`, 0.12) | A tow, a tow of two pilots, a deathmatch and a race written as one log, listed, and replayed with both craft (worst place off: 0.8, 14.1, 0.4 and 6.0 mm); the two clocks of a split screen (median under 0.2 ms apart); a file cut mid-row; a "version 7" file with unknown lines | 93 ok, as reported |
+| Matches (`tests/versus_race_test.gd`, `versus_deathmatch_test.gd`, `versus_chase_test.gd`, `versus_realism_test.gd`, 0.12) | Two craft flown by script through a head-to-head race (locked start, head start from the racing lines, the gap on both displays, the ghost, the winner, a rematch, a straight fight without a line), a deathmatch (rays, hits, life, the beam as each sees it, shot down and back, both ways of winning), a chase, and what a hit, a crash and a reset cost at each level | 31, 40, 12 and 23 ok, as reported |
+| Tow for two (`tests/tow_two_test.gd`, 0.12) | Both role orders, take-off and climb by two scripted pilots, each half's camera and readout, F10 for each, player 2's F5, the radio-switch release, both programs landing after a hand-over, player 2's reset | 44 ok, as reported |
+| Tow (`tests/tow_test.gd`, `tests/tow_blocked_test.gd`) | The one-pilot tow in the game; with 0.12, a blocked pattern keeping the program on the ground with its reason on the readout (flat and simple citadel only) | 27 and 5 ok, as reported |
+| Planes' modes (`tests/plane_modes_test.gd`, 0.12) | All five planes through the `/` key on the built-in controller | 45 ok, as reported |
+| Craft models (`tests/craft_model_test.gd`, 0.12; `tests/plane_model_test.gd`) | Every model against the sim's measures; each plane's propeller turning as the sim's and throwing the air back; the wing's propeller at rest level. `craft_model_test` used to hang at exit 3 runs in 5 (a freed drone's sound stream under the engine's mixer); it no longer puts the drone in the tree, and ended 15 runs in a row | 136 and 82 ok, as reported |
+| Controllers in the game (`tests/input_test.gd`, 0.12) | The pick-up rule and the calibration through the game's library and `settings.gd` | 32 ok (33 in two of the reports) |
+| Minimap (`tests/minimap_test.gd`, 0.12) | The georeference against `tiles.py`'s numbers (0.005 px off at worst), threaded tile reads and the cache's bound, the fallbacks, the keys and options, pixel to world and back at all five scales, the path held to 2048 points over 20 km, a recording | 37 ok, as reported |
+| Map server (`tests/map_server_test.gd`, 0.12) | Tiles served byte for byte as `scripts/qgc/serve.py` serves them, finer zooms cut and enlarged, the plain tile, the folders looked in | 61 ok, as reported |
+| Start screen (`tests/menu_look_test.gd`, `tests/menu_craft_test.gd`, `tests/licences_test.gd`, 0.12) | The theme and typefaces in force, nothing outside the window or over another at each size; the craft on the picture; the licences window and the engine's notices | 37, 75 and 10 ok, as reported |
 | Flight director (`godot --headless --path godot -s tests/flight_director_test.gd`) | Its guidance worked through headless: attitude measured as angle mode measures it, thrust to bank and pitch within the tilt limit (turning first), the plane's bank and climb, the aim into a gate and along a leg, the line's nearest point, lookahead, bend acceleration, speed held to the tilt, held in through gates; sources and their order, smoothing on a switch | pass |
 | Flight display (`tests/osd_test.gd`) | Each style draws its moving parts every frame and its still parts (plates, scales, names) once, again only when the size, style or a name changes | pass |
 | Kit pieces by distance (`tests/kit_lod_test.gd`) | `kit_lod.gd`'s bake: every copy of a piece baked, standing where it stood, its material kept; v2's props and the woodwork's kit pieces of one square baked as one, the woodwork's pieces fading as props; `dither_fade.gd`: a kit material written out as a faded shader with its values, one it cannot write out left to Godot's fade, a glowing material keeping its glow, a game shader's includes kept, and a near and a far form leaving out exactly opposite pixels through the band | pass |
@@ -342,6 +511,18 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 
 ### What has been checked, and how
 
+- **0.12, all of it by script or in stills, none of it by a person
+  flying:** the tests above; stills at 1920x1080 of the start screen and its
+  dialogs (also at 1280x720, 960x1080 and 960x720), of the minimap on
+  Citadel v2, the valley and the islands in every flight display, of a tow
+  for two on the flat field and the valley, of replays of a tow, a
+  deathmatch and a race, and of Recordings; the islands started in a window
+  with one and two players, the loading cover and then the flight; the
+  start screen's theme shown not to reach the flight (0 differing pixels in
+  the F1 panel and a paused frame, through the start screen and without
+  it); the build script's licences block and its cutting into parts run
+  alone, on a 5 MB file; `cargo check` of the runtime for
+  `aarch64-apple-darwin` and `x86_64-pc-windows-gnu`.
 - **By automated flight in the test harness:** everything in the table above.
 - **In the game, by script:** every airframe draws correctly; ArduPilot
   started with the x12 and PX4 with the hexa; the plane flew away off the
@@ -425,6 +606,36 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
 
 ### What has not been checked
 
+- **Anything of 0.12 by a person**: no match, tow for two, replay, minimap
+  or plane in angle mode has been flown by hand; the start screen and
+  Recordings have not been gone through with a mouse (the time bar, turning
+  the path, the free camera's look) or a gamepad; two real controllers at
+  once have never been plugged in (virtual ones in the tests), nor a
+  gamepad's bumper as the tow's release; the stick calibration has not been
+  done on a real device; the receiver's board list has not been seen with a
+  real board.
+- **Mac and Windows**: none of 0.12's code has run on either. The serial
+  port choice (`ioreg` on a Mac, SetupAPI on Windows), the pick-up rule on
+  Godot's joystick input and the tile folder inside the Mac's app are
+  compiled or written and unrun; the 0.12 builds have not been started on a
+  Mac, and no build ever on Windows.
+- **The 0.12 builds themselves**: the full build was not run by the
+  workers; the sizes are estimates. The flake's licence steps are parsed,
+  not built (`cargo metadata --offline` in the Nix sandbox is untried).
+- **The prop sound in a replay** (every run had the sound off), a replay at
+  3840x2160, `F11` in real time, a replay from Recordings of a two-pilot
+  tow, `F11` during a split-screen race, the realistic deathmatch's rotor
+  and video words in the log.
+- **The minimap's worst frames**: averages show no cost; whether a frame
+  stalls could not be told on a shared machine. Its tiles on the Bistro and
+  the scenery packs were not started.
+- **Medium without ambient occlusion**: not measured, not looked at.
+- **The map server with QGroundControl itself** since it moved into the
+  game (the test is a client of its own).
+- **A tow in a crosswind in the game** (the tug's landing is measured in
+  the core's tests), and the blocked-tow look on any map but the flat field
+  and the simple citadel.
+
 - A pilot flying the shipped racing lines; how they look from the menu
   path (the keys were checked in games started from the command line,
   which build the maps the same way bar the islands' swell). The lines of
@@ -440,7 +651,7 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   measured; buildings cost a flat 12 dB a wall.
 - F7 switching the GPS in flight was tried once each with PX4 (position
   mode) and ArduPilot (loiter) holding a hover: both held on (see the
-  README). Once, with ArduPilot sitting on the ground in loiter (it had not
+  `autonomy.md`). Once, with ArduPilot sitting on the ground in loiter (it had not
   taken off), it reported a GPS glitch and an EKF failsafe 15 s after the
   switch to realistic and slid about; not seen in the air.
 - PX4's low-battery and ground-station-loss failsafes (its simulated
@@ -477,7 +688,7 @@ take-off for tuning (`TRACE_FC`, `TRACE_FRAME`, `TRACE_LEVEL`, `TRACE_STICK`).
   How they feel is unknown.
 - Connecting an actual configurator or ground station. For ArduPilot and PX4
   only that telemetry arrives on UDP 14550 was confirmed.
-- Landing the plane, flying it in wind, or anything beyond rate mode.
+- Landing the plane by hand, or flying it in wind.
 - Any platform other than this Linux machine, but for a first run of the
   Mac app on an M3 MacBook Air (2026-12-22).
 - Flying through the citadel's galleries and tower passages, flying with
@@ -518,9 +729,55 @@ dump of a crash can be read with
 The log also fills with warnings that the alpine pack's tree bark shader
 wants tangents its mesh has not got. Harmless; not silenced.
 
+**Wayland: the program not ending on quitting** (found 2026-12-25). Under
+KDE on Wayland with the NVIDIA driver (595.45.04) about every other exit
+hangs: the main thread is in Godot 4.7.2's `DisplayServerWayland`
+destructor joining its "Wayland Events" thread, which sits in `poll()`. 3 of
+6 runs quitting by themselves hung; with `--quit-after`, and under X11,
+none. An engine fault at teardown. `run.sh` and the Nix package talk to
+Wayland by default and carry it (`POLOT_DISPLAY=x11` avoids it, on the path
+where a frame once froze); the exported Linux build stays on X11, with
+`POLOT_DISPLAY=wayland ./POLOT.sh` for those who want Wayland. Which the
+defaults should be is open. Not checked under Wayland: full screen, tearing,
+gamepads, the window's icon.
+
+**The islands' sea is not the same from run to run** when the graphics
+card is busy (found 2026-12-25, while its run ahead was moved behind the
+loading screen). Two frames after the view opens the solver's state is
+identical to the old path's in 6 runs of 6; 120 frames later the old path
+was identical in every 720p run and the new one in some. Two runs had about
+a million of 16.8 million values off by 3e-4 at most, in the wave-maker's
+strip at the west edge; one had gone another way altogether, an equally
+plausible sea. The old path is not repeatable either at 3840x2160 (2 of 4
+runs differed over 900 frames). So something in the solver depends on the
+card's timing, before and after the change; the cause was not found and the
+kernels were not touched. This is the water the freeze is suspected of.
+
+**A drone freed while its prop sound played** could leave the engine's
+audio thread spinning for good: the generator's stream was freed under the
+mixer. Found as a model test that never ended; in the game it could have
+followed a map change, a restart or going back to the start screen (deduced
+from the test's stack, not reproduced in the game). Since 0.12 a craft
+leaving the tree stops its player and its stream is kept alive 5 s
+(`retire_stream` in `crates/godot/src/lib.rs`).
+
+The glider's model no longer leaks at exit (a reference cycle in its build,
+mended), nor the retired sound streams (dropped when the library is let go),
+nor do `tow_test` and `replay_test` print a font-size error from `osd.gd`.
+One `RefCounted` is still leaked at exit on the valley and the islands (not
+found). Tests on the clock (`realtime::tests`) can fail on a busy machine,
+and the sim clock shown can step back a few ms at the very start of a flight
+when the loop's thread comes up late. Nothing written over the flight lies
+over anything else, in any of the four displays, on half a screen or in a
+replay (`layout_test`); the islands' flight stands still and cannot be armed
+while the swell comes in behind the loading screen; the tug's drawn nose
+wheel turns with the rudder as the sim's does.
+`godot --headless --import` dumped core once at one of the new typefaces
+and passed the second time.
+
 **Flight.**
 - Turtle mode (`Z`) is the simulator's own: which motors turn for which
-  stick is as described in the README and was not compared with Betaflight's
+  stick is as described in `flying.md` and was not compared with Betaflight's
   mixing. It is tested on the built-in controller only; with a firmware
   flying, nobody has checked that it arms again cleanly afterwards.
 - The flight displays (`Y`) were checked in pictures on the ground, not in
@@ -540,7 +797,31 @@ wants tangents its mesh has not got. Harmless; not silenced.
 - On the coaxial airframes the lower rotor of a pair simply makes 85 % of
   its thrust; the wake is not modelled further.
 - The plane's model in the game is drawn to the same measures as the physics
-  but by hand: change one and the other has to follow.
+  but by hand: change one and the other has to follow. That holds for every
+  airframe's model since 0.12 (`godot/craft_<name>.gd`); the model tests say
+  when they part.
+- The sim against real craft, known and left: the planes' propellers turn
+  clockwise seen from in front, the reverse of a usual tractor propeller
+  (the torque rolls right, not left; turning it over changes how the
+  trainer flies and its fingerprint); the helicopter stands 10 to 15 cm
+  taller than a real 700 (lowering it needs the drawn gear made again and a
+  re-trim); the glider keeps a low tail; the 5" racer rests about 26 mm
+  high on its back. The real figures are from memory, not measured.
+- The Air75 and the Kayoumini overshoot a turn stopped with the throttle
+  shut by 11 % and 15 %: their motors are slow (39 and 57 ms against the
+  whoop's 17), which hangs on their motor resistances, 0.3 and 0.37 ohm in
+  the sim against windings of roughly 0.1 and 0.14 ohm from memory. Not
+  confirmed either way.
+- The big craft's later integral (0.12) costs up to 1.2 % of the rate half
+  a second into a held stick; the helicopter's damping makes its swash
+  servos move about three times as much in a hover.
+- A flying wing run at full throttle on the ground for half a second and
+  then catapulted ended on its back (seen once in passing, not looked
+  into).
+- A tow: on the valley a glider kept on the ground runs into the start pad
+  and the weak link breaks; the glide from the release to the spot is not
+  looked along; a program taking a craft over in the air where the pattern
+  is blocked flies it anyway. The Citadel refuses a program-flown tow.
 
 **Maps.**
 - Tracks and spawn points are laid out for multirotors. A plane wants open
@@ -596,7 +877,7 @@ wants tangents its mesh has not got. Harmless; not silenced.
   folder from before lacks them, and without them the woodwork's scene does
   not load (v2 opens without any of it, with errors); baking v2 again
   empties the folder, and the tool has to be run again after it.
-- Speed, measured with `scripts/bench.sh --offscreen` (README "Benchmark") at
+- Speed, measured with `scripts/bench.sh --offscreen` (`testing.md`, "Benchmark") at
   3840x2160 on the RTX 5090, vsync off, Citadel v2, 2026-12-17: streets
   150 fps (slowest 1 % of frames 67 to 79), along the walls 158 (92 to 98),
   round the keel 213 (93 to 95), over the fields 364. Not yet a steady 120:
@@ -688,7 +969,7 @@ wants tangents its mesh has not got. Harmless; not silenced.
   SSIL: no difference to be seen.
 - The bought trees' shadows (after 0.5.0): the whole trees had gone on
   casting their full shadows out to their hand-over (360 to 480 m) on top
-  of their cards' from 200 m: the shadow-only copy the README describes had
+  of their cards' from 200 m: the shadow-only copy `maps.md` describes had
   never been written. Now it is (tree_impostors.gd). Shadow triangles on
   the streets 15.2 to 10.2 million; bench at 3840x2160, old and new in
   turn, twice: streets 127.4 / 121.2 against 136.2 / 126.1 fps, walls
@@ -785,7 +1066,7 @@ wants tangents its mesh has not got. Harmless; not silenced.
   delay. The FPV setup sends it to PX4 but does not fuse it.
 - ArduPilot gets the optical flow over MAVLink (`FLOW_TYPE 5`) and reports
   it, but its EKF3 still navigates by the GPS alone: using the flow needs
-  its source sets set up (see the README), not tried.
+  its source sets set up (see `autonomy.md`), not tried.
 - PX4 1.18 takes no mission waypoint at a height over the terrain; terrain
   following is position and altitude mode only (`MPC_ALT_MODE` 1).
 - ArduPilot 4.7.3's JSON interface reads its rangefinder only when the line
@@ -804,12 +1085,17 @@ UART1, built-in ExpressLRS receiver) it was bound to the Radiomaster Boxer
 with the sim's bind command and the sticks were then read through the
 bridge in the `monitor` example. Not yet flown with in the game. The
 receiver goes into its Wi-Fi mode a minute after power-up if it finds no
-radio, and then answers nothing: switch the radio on first, or replug. Any Betaflight board plugged in while the sim
-runs is put into passthrough, unless `POLOT_RECEIVER=off`.
+radio, and then answers nothing: switch the radio on first, or replug. Until 0.12 any Betaflight board plugged in while the sim
+ran was put into passthrough, unless `POLOT_RECEIVER=off`; now only a board
+chosen under Controller map is (or one named in `POLOT_RECEIVER`), on
+every system. Settings from before with the receiver chosen and no board
+named still take whichever board is found, until the Controller map is
+next opened.
 A board with the hardware-in-the-loop build is never bridged: with another
 flight controller than it chosen, the sim reads its receiver's channels from
 its answers (`betaflight_hitl::pass_sticks`, 2026-12-22; also on Mac and
-Windows, there only when the receiver is chosen under Controller map).
+Windows; since 0.12 on every system only when the receiver is chosen under
+Controller map, or once the board has flown the craft).
 Tested against a pretend board on a pseudoterminal, passing and flying by
 turns three times over in the game's library, and by the user with the
 Flywoo on a Mac (2026-12-24); not on Windows. There and on a Mac a board that
@@ -862,8 +1148,10 @@ restarts it, flies it, and its motor pins stay still; it is ordinary again
 after a power cycle, its settings unchanged. Only then a hover.
 
 The radio or gamepad is read directly from Linux's input layer
-and needs read access to `/dev/input`. With a radio plugged in, scripted or
-keyboard sticks are ignored.
+and needs read access to `/dev/input`. Since 0.12 a device becomes the
+controller only once a stick on it is moved or a button pressed, or when it
+is the one chosen by name; until then the keyboard flies. Before, a device
+that was only plugged in took the keyboard away.
 
 **The helicopter.** A model of the usual kind, not a validated one: uniform
 inflow, flapping as a first-order lag with no cross-coupling of the axes
@@ -879,7 +1167,8 @@ sound's top speed and is held at its loudest. Lessons and courses are laid
 out for multirotors; the racing line is not worked out for it.
 
 **Windows.** `scripts/build-release.sh --windows` builds it here
-(`dist/POLOT-windows.zip`, 2.0 GB): the library cross-compiled with zig,
+(`dist/POLOT-windows.zip`, 2.0 GB at 0.11; with 0.12's map tiles about
+2.7 GB, in two parts, estimated): the library cross-compiled with zig,
 Terrain3D with MinGW's GCC, Godot's Windows template. Run under Wine on
 the RTX 5090 (Vulkan): Citadel v2 by day and night drawn whole, terrain
 included, at 150 to 165 fps at 1920x1080. Never run on Windows itself, and
@@ -888,15 +1177,20 @@ mappings; checked in unit tests, not with a device on Windows); only the
 built-in flight controller; no real-time priority for the sim loop (under
 Wine its worst wake-up was 1.6 to 2.8 ms, 1.3 to 1.6 % of steps late).
 **macOS.** `scripts/build-release.sh --macos` builds an app for Apple
-Silicon here (`dist/POLOT-macos.zip`, 1.5 GB); run by the user on
+Silicon here (`dist/POLOT-macos.zip`, 1.5 GB at 0.10, about 2.7 GB in two
+parts with 0.12's music and tiles, estimated); run by the user on
 an M3 MacBook Air with the Boxer as a USB joystick, 2026-12-22; hardware in
-the loop from it too, on a BETAFPVG473 and an HDZERO_AIO15.
+the loop from it too, on a BETAFPVG473 and an HDZERO_AIO15. No build since
+0.10 has been started on a Mac.
 **Other platforms** (ARM Linux, Android): shelved; the code compiles for
 them, nothing was run.
 
 **Two players on a split screen** (`godot/split.gd`, 2026-12-22; Fable's
 design): built and tested by scripts, not yet flown by two people, nor on a
-Mac. The mode itself at 3840x2160, FSR 2 from 77 %, both craft climbing away
+Mac. With 0.12 the matches (`godot/versus.gd`: race, deathmatch, chase), a
+tow for two, one pair log for both, and F11 over both halves; all on the
+built-in controller, all by script only. A radio's message can lie over the
+right half's readout for a few seconds. The mode itself at 3840x2160, FSR 2 from 77 %, both craft climbing away
 from the spawn for 12 s, one run, average (slowest 1 %) fps, two players /
 one: valley 323 (196) / 412 (227), Citadel v2 106 (55) / 179 (99), by night
 125 (64) / 193 (105). Left to do: Terrain3D's detail and the night lanterns
@@ -966,11 +1260,27 @@ culling; with it, streets 108 -> 114 fps, walls even.
   by rule. Add it to the `flies!` list in the tests, and to the Betaflight
   lists (`betaflight_cannot_fly` in `crates/godot/src/lib.rs`,
   `controller_flies` in `settings.gd`) if Betaflight should fly it.
+- **The documentation is split** (0.12): the README is what a newcomer
+  needs; the reference is in `docs/` (`flying.md`, `craft.md`, `maps.md`,
+  `controllers.md`, `two-players.md`, `recordings.md`, `firmware.md`,
+  `autonomy.md`, `options.md`, `how-it-works.md`, `building.md`,
+  `testing.md`). A new option goes into `options.md`, a new key into
+  `flying.md` and `main.gd`'s `HELP`.
+- **A new airframe wants a model** (`godot/craft_<name>.gd`, a line in
+  `drone_model.gd`) and passes `craft_model_test` or `plane_model_test`.
+- **Anything of other people's put into a build** wants its licence in
+  `scripts/build-release.sh`'s `licences/` folder, in `flake.nix` and in
+  `godot/licences.gd`'s list; the build stops without it.
+- **The flight log's format** is numbered in its first line (`# POLOT flight
+  log 2`, `# POLOT pair log 1`); readers pass over what they do not know.
+  Change the number when a column's meaning changes.
+- **Untracked files stop the build** (`scripts/build-release.sh` refuses
+  stray ones): commit before building a release.
 - **Fixed ports, one firmware at a time:** Betaflight UDP 9002 to 9004, TCP
   5761 (configurator) and 5762 (its status); ArduPilot UDP 9202, 14570 (its
   status) and 14562 (the realistic GPS's parameters, and the optical flow); PX4 TCP 4560, UDP 13280
   (its status), offboard programs UDP 14540; ground stations UDP 14550;
-  video UDP 5600.
+  video UDP 5600; the map server TCP 8123 (this computer only).
 
 ## Reviewed before 1.0 (2026-12-22, by Fable)
 
@@ -980,20 +1290,51 @@ loop could arm on the desk (not now, until its power is cut; checked on an
 HDZERO_AIO15 and a BETAFPVG473); `fc-image.sh` could have written to another
 STM32 in its bootloader; the Boxer's switch layout was every radio's; nothing
 checked a release (`scripts/check.sh`); the firmware went out without its
-licence. Its other findings, open, the first ones first:
+licence. Its other findings, each as it stands after 0.12:
 
-- (done in 0.10.0: a low picture setting, full screen and a frame cap,
-  `godot/quality.gd`; not yet measured on an M3 Air: `POLOT -- --bench
-  --map=res://maps/valley.tscn --minutes=8`, `godot/bench_app.gd`;)
-- on a Mac and Windows "Betaflight on your flight controller" speaks to every
-  serial port there is, somebody's 3D printer too; on Linux the receiver
-  bridge takes any Betaflight board without being asked;
-- the plane does not taxi below 55 % throttle; a stray joystick locks out the
-  keyboard; the islands work out their sea before the first picture; the
-  Linux build runs through XWayland; flight logs are never deleted; Godot's
-  own licence notice is not in the builds;
-- the README wants splitting; features players would look for: stick
-  calibration, a ghost of the best lap, replay.
+- **A low picture setting, full screen and a frame cap**: done in 0.10.0
+  (`godot/quality.gd`). Still not measured on an M3 Air: `POLOT -- --bench
+  --map=res://maps/valley.tscn --minutes=8` (`godot/bench_app.gd`); the
+  user means to fly that benchmark after 1.0.
+- **On a Mac and Windows "Betaflight on your flight controller" spoke to
+  every serial port**: done in 0.12. Only ports whose USB numbers fit a
+  Betaflight board (0483:5740, 2e3c:5740, 314b:5740) are opened, on a Mac
+  only if the device also names itself Betaflight
+  (`crates/runtime/src/usb_ports.rs`). Compiled for both, run on neither;
+  on Windows an STM32 printer on 0483:5740 would still get one MSP
+  question.
+- **On Linux the receiver bridge took any Betaflight board unasked**: done
+  in 0.12. A board is opened only when the receiver is the device chosen
+  and it is the board named, or it has flown the craft, or its port is
+  named in `POLOT_RECEIVER`. Not tried with a real board.
+- **The plane did not taxi below 55 % throttle**: done in 0.11.0 (14 %).
+- **A stray joystick locked out the keyboard**: done in 0.12. A device is
+  the controller only once moved or chosen. On Linux tested with virtual
+  devices; the Mac and Windows path unrun.
+- **The islands worked out their sea before the first picture**: done in
+  0.12, behind the loading screen over the first frames. Found on the way
+  and open: the sea is not bit for bit the same from run to run (above).
+- **The Linux build runs through XWayland**: looked into in 0.12 and kept,
+  by choice. `POLOT_DISPLAY=wayland ./POLOT.sh` talks to Wayland, where on
+  KDE with NVIDIA about every other exit leaves the program hanging in
+  Godot's Wayland teardown; `run.sh` and the Nix package use Wayland by
+  default and have the same fault (`POLOT_DISPLAY=x11`). Open: which the
+  defaults should be.
+- **Flight logs were never deleted**: done in 0.12 (the newest 200 or
+  500 MB kept, a choice on the start screen).
+- **Godot's own licence notice was not in the builds**: done in 0.12. Every
+  build carries `licences/`, the build stops without it, and the start
+  screen has "Licences". The flake's part is parsed, not built; the MinGW
+  runtime on Windows has no notice.
+- **The README wanted splitting**: done in 0.12 (`docs/`).
+- **Stick calibration**: done in 0.12 (Controller map, Sticks). Not done
+  on a real device.
+- **A ghost of the best lap**: done in 0.12 for a head-to-head race on the
+  split screen (your own best lap of the match, or the other player's).
+  Still open: a ghost for a pilot racing alone.
+- **Replay**: done in 0.12 (F11, and Recordings on the start screen), with
+  both craft of a tow or a match. What it leaves out is listed in
+  `recordings.md`.
 
 ## Open
 
@@ -1008,8 +1349,8 @@ licence. Its other findings, open, the first ones first:
    the near kit houses (still one draw per piece per square), the shadow
    pass (about 4.5 to 5 thousand draws), the bake's load time; then check it
    on the user's display, and FSR 2 in fast flight.
-5. More planes (flying wing, V-tail), self-levelling modes, and landing are
-   untouched.
+5. Planes: a V-tail; landing one by hand; ArduPlane's and PX4's levelling
+   modes from the game (the built-in controller's are in since 0.12).
 6. Fly the citadel's galleries, stairs, bridges, cisterns and sewers and
    the new displays; decide whether the limewashed gallery interiors stay
    and whether the sewers (3.4 m square) want widening.
@@ -1024,4 +1365,32 @@ licence. Its other findings, open, the first ones first:
     against the cable.
 11. Before 1.0: the next release flown by hand (both whoops, the Kayoumini, the citadel's
     line, a split screen with two people), and a first start with no settings
-    on each system.
+    on each system. With 0.12 that list has grown by everything in "What
+    0.12.0 brought": a match of each kind and a tow for two with two real
+    controllers, a replay worked with the mouse, the minimap, a plane in
+    angle mode, the stick calibration, the receiver's board list with a
+    board plugged in, and the Mac and Windows builds started at all.
+12. Wayland: decide the defaults. Under KDE with NVIDIA about every other
+    exit hangs in Godot's Wayland teardown; `run.sh` and the Nix package
+    default to Wayland and carry it, the exported Linux build stays on X11
+    with `POLOT_DISPLAY=wayland ./POLOT.sh` as the way in.
+13. The islands' sea is not bit for bit the same from run to run when the
+    card is busy, before and after the loading change; the cause is not
+    found. It may bear on item 2.
+14. The Air75's and the Kayoumini's motor resistances (0.3 and 0.37 ohm
+    against windings of roughly 0.1 and 0.14 from memory): their
+    zero-throttle overshoot of 11 % and 15 % hangs on them.
+15. The planes' propellers turn the reverse of a usual tractor propeller
+    (torque rolls right, not left); turning them over changes how the
+    trainer flies. Needs the user's word.
+16. The helicopter stands 10 to 15 cm taller than a real 700; lowering it
+    needs the drawn gear made again and a re-trim.
+17. ArduPilot on a real board: the firmware is not flashed onto the Flywoo
+    for now, and the game's side of ArduPilot in the loop stays unbuilt.
+18. The M3 benchmark (`--bench`), which the user will fly after 1.0.
+19. Smaller things left by 0.12: Recordings does not keep the start
+    screen's unsaved choices before a replay; a ghost for a pilot racing
+    alone; a start-screen line for the minimap; Medium measured without
+    ambient occlusion; the minimap's worst frames on a quiet machine; the
+    tiles as one download of their own for all three systems (0.76 GB)
+    instead of inside each.

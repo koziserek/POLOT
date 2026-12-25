@@ -8,7 +8,7 @@
 #
 # Pinned to master, not a release: the SITL target does not build in 4.6.0
 # (the latest release) and was revived upstream only after it (PR #596).
-# POLOT flies the helicopter with it (`--fc=rotorflight-sitl`, see README).
+# POLOT flies the helicopter with it (`--fc=rotorflight-sitl`, see docs/firmware.md).
 #
 # Needs git, make, gcc and python3. With Nix installed and no make on PATH it
 # re-runs itself inside `nix shell`.

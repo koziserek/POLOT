@@ -2,7 +2,7 @@ extends SceneTree
 ## The frame-rate benchmark: the game as it is flown (main.tscn with its
 ## map, the default racer, its on-board camera and the flight display), the
 ## camera carried along fixed paths at flying speeds, every frame measured.
-## Run it with `scripts/bench.sh` (see README, "Benchmark"), or directly:
+## Run it with `scripts/bench.sh` (see docs/testing.md, "Benchmark"), or directly:
 ##
 ##     godot --path godot --resolution 3840x2160 -s tools/bench.gd -- \
 ##         --map=res://maps/citadel_v2.tscn [--path=street,walls] \

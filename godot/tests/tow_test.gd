@@ -65,6 +65,7 @@ func _run() -> void:
 			and absf(line.global_basis.y.length() - hooks[0].distance_to(hooks[1])) < 0.1, "(%.2f m long)" % line.global_basis.y.length())
 	_check("the landing spot is marked", Vector2(tow.spot().x, tow.spot().z).distance_to(SPOT) < 0.01 and absf(tow.spot().y) < 0.01
 			and tow._spot.global_position.distance_to(tow.spot()) < 0.01)
+	_check("nothing stands in the programs' way on the flat field", tow.blocked() == "" and state.get("blocked") == "", "(%s)" % tow.blocked())
 	_check("the keys are in the help", _main.HELP.any(func(section: Array) -> bool: return not section.is_empty() and section[0] == "Tow flight"))
 
 	var t := 0.0

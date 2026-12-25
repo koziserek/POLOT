@@ -58,6 +58,9 @@ impl HostStick {
         self.buttons = buttons;
         hub.set_raw(axes.iter().copied(), buttons);
         let map = hub.map();
+        // (Shown as the device reports them; flown with as calibrated.)
+        let calibrated = map.calibrated(name, axes.iter().copied());
+        let axes = calibrated.as_deref().unwrap_or(axes);
         let axis = |i: usize| axes.get(i).copied().unwrap_or(0.0);
         let held = |i: usize| i < 32 && buttons & (1 << i) != 0;
         let newly = |i: usize| i < 32 && pressed & (1 << i) != 0;

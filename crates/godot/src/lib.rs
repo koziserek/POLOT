@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 use polot_core::glam::{Quat, Vec3};
 use polot_core::racing_line::{self, Line, Opening};
 use polot_core::{
-    Airframe, AxisRate, BuiltinFc, DroneParams, FlightController, Rates, Sim, World, MAX_ROTORS,
+    Airframe, AxisRate, BuiltinFc, DroneParams, FlightController, PerRotor, Rates, Sim, World, MAX_ROTORS,
 };
 use polot_core::{Craft, Gps, GpsMode, LandingSpot, TowFlight, TowPlan};
 use polot_runtime::{
-    spawn_device_reader, stick_device_names, ArmControl, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
+    spawn_device_reader, stick_device_names, ArmControl, AxisCalibration, ArduPilotConfig, InputMap, ArduPilotSitl, BetaflightConfig, BetaflightInProcess,
     BetaflightInProcessConfig, BetaflightSitl, InputHub, PropSound, Px4Config, Px4Setup, Px4Sitl, RotorflightConfig,
     RotorflightSitl, Runtime, Snapshot,
 };
@@ -25,7 +25,10 @@ use godot::prelude::*;
 
 mod mesh_merge;
 mod occluders;
+mod recording;
 mod video;
+
+use recording::{FlightRecording, PairLogWriter};
 
 struct PolotExtension;
 
@@ -37,7 +40,11 @@ unsafe impl ExtensionLibrary for PolotExtension {
         // it closed.
         if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
             polot_runtime::stop_device_readers();
+            polot_runtime::flight_log::stop_tidying();
             stop_planners();
+        }
+        if matches!(stage, InitStage::Scene) {
+            release_retired_streams();
         }
     }
 }
@@ -109,6 +116,19 @@ struct Drone {
     /// controller, say) after one written goes on in "-2", "-3"...
     log_stem: Option<String>,
     log_part: u32,
+    /// What the game says of the flight for the log's first line.
+    log_about: String,
+    /// The log of two craft this one's flight is written to, and which of
+    /// the two it is (`record_pair`).
+    pair_log: Option<(polot_runtime::pair_log::PairLog, usize)>,
+    /// A recorded flight is being shown (`show_recording`): the node is
+    /// where `show_moment` last put it, the sim stands still. And whether
+    /// the showing itself is paused.
+    showing: bool,
+    show_paused: bool,
+    /// The airframe the node had before a showing made it another
+    /// (`show_as`).
+    shown_instead_of: Option<DroneParams>,
     /// Which GPS the flight controller gets.
     gps: GpsMode,
     /// A racing line being worked out on a thread of its own, and then the
@@ -118,6 +138,16 @@ struct Drone {
     plan_jobs: Vec<PlanJob>,
     /// A tow flight, if that is what is flown (`set_tow`).
     tow: Option<TowSetup>,
+    /// A tow flight with two pilots (`ride_tow`). The first pilot's node
+    /// leaves the second's handle on the flight here each time it starts
+    /// one; the second pilot's node holds the first's `seat_offer` as
+    /// `riding`, takes what is left there, and runs no flight of its own.
+    seat_offer: Arc<Mutex<Option<Runtime>>>,
+    riding: Option<Arc<Mutex<Option<Runtime>>>>,
+    /// The motors cut by the game, and the share of its thrust each rotor
+    /// makes (`set_motors_cut`, `set_rotor_health`).
+    cut: bool,
+    rotor_health: PerRotor,
     base: Base<Node3D>,
 }
 
@@ -137,12 +167,70 @@ struct TowSetup {
     /// Where the glider's program lands it, and the strip's heading there
     /// if it has one; before it is given, a place beside the field.
     spot: Option<(Vec3, Option<f32>)>,
+    /// The second pilot's input, with two (`ride_tow`): they are with the
+    /// craft that is not `active`.
+    second: Option<Arc<InputHub>>,
+}
+
+thread_local! {
+    /// Streams of craft that have left the tree, and when. Never dropped by
+    /// the thread's own end: the engine may be gone by then.
+    static RETIRED_STREAMS: std::mem::ManuallyDrop<std::cell::RefCell<Vec<(Instant, Gd<AudioStreamGenerator>)>>> =
+        const { std::mem::ManuallyDrop::new(std::cell::RefCell::new(Vec::new())) };
+}
+
+/// Keep a stopped player's stream alive for a while. The engine's mixer
+/// may hold the playback for a mix step after the player is gone, and the
+/// playback points at its stream without holding it: with the stream freed
+/// at once, the audio thread read freed memory and could spin for good
+/// (seen as a test that never ended). Streams retired a few seconds ago
+/// are let go here; the last ones when the library is unloaded
+/// (`release_retired_streams`).
+fn retire_stream(stream: Gd<AudioStreamGenerator>) {
+    RETIRED_STREAMS.with(|retired| {
+        let mut retired = retired.borrow_mut();
+        let now = Instant::now();
+        retired.retain(|(since, _)| now.duration_since(*since) < Duration::from_secs(5));
+        retired.push((now, stream));
+    });
+}
+
+/// As the library is unloaded (the scene is gone, the engine and its audio
+/// are still there): the streams kept by `retire_stream` are let go, so
+/// that none is left over at exit, once the mixer has certainly done with
+/// them. A stopped player's playback is read for one more mix step (its
+/// fade out) and not after; two steps begun since now are waited for,
+/// seen by the time since the last one starting again. If they do not come
+/// (no audio thread any more, or a very slow one), the streams stay as
+/// they are, never freed, which was safe before and is safe now.
+fn release_retired_streams() {
+    if RETIRED_STREAMS.with(|retired| retired.borrow().is_empty()) {
+        return;
+    }
+    let audio = AudioServer::singleton();
+    let begun = Instant::now();
+    let mut steps = 0;
+    let mut since = audio.get_time_since_last_mix();
+    while steps < 2 && begun.elapsed() < Duration::from_millis(400) {
+        std::thread::sleep(Duration::from_millis(2));
+        let now = audio.get_time_since_last_mix();
+        if now < since {
+            steps += 1;
+        }
+        since = now;
+    }
+    if steps >= 2 {
+        RETIRED_STREAMS.with(|retired| retired.borrow_mut().clear());
+    }
 }
 
 /// Prop sound: synthesised here each frame and queued on a Godot player.
 struct Sound {
     synth: PropSound,
     player: Gd<AudioStreamPlayer>,
+    /// The stream the player plays: kept, to be retired with care when the
+    /// craft leaves the tree (`retire_stream`).
+    stream: Gd<AudioStreamGenerator>,
     playback: Gd<AudioStreamGeneratorPlayback>,
     samples: Vec<(f32, f32)>,
     /// Frames the player's queue holds when empty.
@@ -186,10 +274,19 @@ impl INode3D for Drone {
             battery: polot_core::BatteryMode::default(),
             log_stem: None,
             log_part: 1,
+            log_about: String::new(),
+            pair_log: None,
+            showing: false,
+            show_paused: false,
+            shown_instead_of: None,
             gps: GpsMode::Ideal,
             racing_line: None,
             plan_jobs: Vec::new(),
             tow: None,
+            seat_offer: Arc::new(Mutex::new(None)),
+            riding: None,
+            cut: false,
+            rotor_health: [1.0; MAX_ROTORS],
             base,
         }
     }
@@ -208,9 +305,30 @@ impl INode3D for Drone {
 
     fn exit_tree(&mut self) {
         self.runtime = None;
+        *self.seat_offer.lock().unwrap() = None;
+        if let Some(mut sound) = self.sound.take() {
+            sound.player.stop();
+            retire_stream(sound.stream);
+        }
     }
 
     fn process(&mut self, _delta: f64) {
+        if self.showing {
+            // A recorded flight: the node is where `show_moment` put it;
+            // what is heard is the recorded rotors.
+            if let Some(shown) = self.last {
+                self.play_sound(&shown, shown.state.velocity);
+            }
+            return;
+        }
+        // The second pilot of a tow: the flight is the first pilot's node's,
+        // and may have been started anew since the last frame.
+        let offered = self.riding.as_ref().and_then(|offer| offer.lock().unwrap().take());
+        if let Some(seat) = offered {
+            seat.set_tutor(self.tutor);
+            seat.set_mode(polot_core::FlightMode::from_index(self.mode));
+            self.runtime = Some(seat);
+        }
         let Some(runtime) = &self.runtime else { return };
         // Take the newest state at the last moment before drawing.
         let snapshot = runtime.snapshot();
@@ -236,7 +354,14 @@ impl INode3D for Drone {
             Vector3::new(s.position.x, s.position.y, s.position.z),
         );
         self.base_mut().set_global_transform(transform);
+        self.play_sound(&snapshot, s.velocity);
+    }
+}
 
+impl Drone {
+    /// Top up the prop sound's queue for the craft as `snapshot` has it,
+    /// moving at `velocity`.
+    fn play_sound(&mut self, snapshot: &Snapshot, velocity: Vec3) {
         if let Some(sound) = &mut self.sound {
             // Top up the queue with sound for the rotor speeds of this moment.
             let available = sound.playback.get_frames_available().max(0) as usize;
@@ -256,7 +381,7 @@ impl INode3D for Drone {
                 snapshot.state.rotor_speed
             };
             // (All there is to hear of a glider: the air over it.)
-            let airspeed = if snapshot.paused { 0.0 } else { (s.velocity - self.wind).length() };
+            let airspeed = if snapshot.paused { 0.0 } else { (velocity - self.wind).length() };
             sound.synth.set_airspeed(airspeed);
             sound.synth.render(&speeds, &mut sound.samples);
             let buffer: PackedVector2Array = sound
@@ -267,9 +392,7 @@ impl INode3D for Drone {
             sound.playback.push_buffer(&buffer);
         }
     }
-}
 
-impl Drone {
     /// Gates as `plan_racing_line` takes them: four vectors each.
     fn openings(openings: &PackedVector3Array) -> Vec<Opening> {
         let v = |g: Vector3| Vec3::new(g.x, g.y, g.z);
@@ -304,6 +427,7 @@ impl Drone {
         Some(Sound {
             synth: PropSound::for_airframe(rate, &self.params),
             player,
+            stream,
             skips: playback.get_skips(),
             playback,
             samples: Vec::new(),
@@ -316,6 +440,10 @@ impl Drone {
 impl Drone {
     /// (Re)start the sim at the spawn point, flown by `fc` or the built-in controller.
     fn start(&mut self, fc: Option<Box<dyn FlightController>>) {
+        if self.riding.is_some() {
+            // The second pilot of a tow: the flight is the other node's.
+            return;
+        }
         // Stop the old loop first: an external controller must release its
         // ports before a new one can claim them.
         self.runtime = None;
@@ -359,7 +487,12 @@ impl Drone {
             sim.world = self.world.clone();
             sim.gps = Gps::new(self.gps);
         }
-        let runtime = Runtime::start_pair(flight, self.hub.clone(), self.spawn.0 + self.lift(), self.spawn.1);
+        let at = self.spawn.0 + self.lift();
+        let runtime = match &tow.second {
+            Some(second) => Runtime::start_pair_two(flight, self.hub.clone(), second.clone(), at, self.spawn.1),
+            None => Runtime::start_pair(flight, self.hub.clone(), at, self.spawn.1),
+        };
+        *self.seat_offer.lock().unwrap() = runtime.second_seat();
         self.set_up(runtime);
     }
 
@@ -377,7 +510,7 @@ impl Drone {
 
     /// Give a runtime just started everything set so far, and keep it.
     fn set_up(&mut self, runtime: Runtime) {
-        runtime.set_paused(self.paused);
+        runtime.set_paused(self.paused || self.showing);
         runtime.set_noclip(self.noclip);
         runtime.set_turtle(self.turtle);
         runtime.set_tutor(self.tutor);
@@ -385,8 +518,14 @@ impl Drone {
         runtime.set_manual_clock(self.manual_clock);
         runtime.set_wind(self.wind);
         runtime.set_battery(self.battery);
+        runtime.set_motors_cut(self.cut);
+        runtime.set_rotor_health(self.rotor_health);
         if let Some(path) = self.next_log_path() {
-            runtime.record_to(path);
+            runtime.record_about(path, &self.log_about);
+        }
+        // (A flight started afresh goes on in the same log of two craft.)
+        if let Some((log, craft)) = &self.pair_log {
+            runtime.record_pair(log.clone(), *craft);
         }
         self.runtime = Some(runtime);
     }
@@ -408,13 +547,19 @@ impl Drone {
     }
 }
 
+/// How far over the ground the maps' spawn points are, m: where the racer's
+/// centre stood when they were placed. (Every map has them there; the
+/// racer itself now stands lower, on what is drawn of it.)
+const SPAWN_OVER_GROUND: f32 = 0.06;
+
 impl Drone {
-    /// Spawn points are placed for the racer standing on its feet: how much
-    /// higher the centre of this airframe has to be to stand there.
+    /// Spawn points are placed `SPAWN_OVER_GROUND` above the ground they
+    /// stand a craft on: how much higher (or lower) the centre of this
+    /// airframe has to be to stand there.
     fn lift(&self) -> Vec3 {
         // (In a tow flight it is the tug that stands at the spawn point.)
         let stands = self.tow.as_ref().map_or(&self.params, |tow| &tow.craft[Craft::Tug.index()]);
-        Vec3::Y * (stands.stance() - DroneParams::default().stance())
+        Vec3::Y * (stands.stance() - SPAWN_OVER_GROUND)
     }
 
     /// Betaflight flies the small quads, with its stock tune: the racer it
@@ -1165,6 +1310,9 @@ impl Drone {
         shape.set("panels", &panels.to_variant());
         shape.set("contacts", &contacts.to_variant());
         shape.set("wheels", self.params.wheels as i64);
+        // How far the nose wheel turns with the rudder at its full throw,
+        // rad (0: it does not): the drawn one turns as far.
+        shape.set("nose_wheel_steering", self.params.nose_wheel_steering);
         shape.set("radius", self.params.collision_radius);
         shape.set("span", span);
         if let Some(hook) = self.params.tow_hook {
@@ -1215,6 +1363,7 @@ impl Drone {
             line: if line > 0.0 { line } else { TowFlight::LINE },
             release_height,
             spot: None,
+            second: None,
         });
         if self.runtime.is_some() {
             self.start(None);
@@ -1223,6 +1372,58 @@ impl Drone {
             sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
         }
         true
+    }
+
+    /// Be the second pilot of the tow `first` flies (`set_tow` on it,
+    /// with "tug" or "glider"): this node is then the other craft of that
+    /// flight, flown from this node's own input (its device, map and
+    /// `set_sticks`), with its own arm switch, flight mode and tutor. The
+    /// two craft and the line stay in the one flight `first` runs, which
+    /// is started anew with both pilots aboard; this node runs none.
+    ///
+    /// Everything this node reports is of its craft, `get_tow` as its
+    /// pilot has it (`active` is theirs). `release_tow`,
+    /// `set_tow_autonomous`, `reset` and `set_paused` act on the flight;
+    /// `switch_craft` does nothing for either pilot. Wind, battery, GPS,
+    /// noclip and the flight log are the first node's to set.
+    ///
+    /// Call it before the node enters the tree, in place of
+    /// `set_airframe`. False, and nothing changed, if `first` flies no tow
+    /// or has a second pilot already.
+    #[func]
+    fn ride_tow(&mut self, mut first: Gd<Drone>) -> bool {
+        let mut first = first.bind_mut();
+        let Some(theirs) = &mut first.tow else { return false };
+        if theirs.second.is_some() {
+            return false;
+        }
+        theirs.second = Some(self.hub.clone());
+        let active = theirs.active.other();
+        self.tow = Some(TowSetup {
+            craft: theirs.craft.clone(),
+            active,
+            autonomous: theirs.autonomous,
+            line: theirs.line,
+            release_height: theirs.release_height,
+            spot: theirs.spot,
+            second: None,
+        });
+        self.params = theirs.craft[active.index()].clone();
+        self.runtime = None;
+        self.riding = Some(first.seat_offer.clone());
+        if first.runtime.is_some() {
+            first.start(None);
+        }
+        if let Some(sound) = &mut self.sound {
+            sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
+        }
+        true
+    }
+
+    /// Whether this node is the second pilot of another's tow (`ride_tow`).
+    #[func]
+    fn is_riding_tow(&self) -> bool {
+        self.riding.is_some()
     }
 
     /// Whether a tow is being flown (`set_tow`).
@@ -1284,11 +1485,13 @@ impl Drone {
     /// - `tug_phase`, `glider_phase`: what each is doing, in a few words
     ///   ("pilot" for the one the pilot flies);
     /// - `tug_autonomous`, `glider_autonomous`: flown by its program
-    ///   whoever is with it;
+    ///   whoever is with it; `two_pilots`: one with each craft (`ride_tow`);
     /// - `companion`: where the other craft is (a Transform3D), with
     ///   `companion_rotor_speeds` (rad/s), `companion_surfaces` (as
     ///   `get_surfaces`) and `companion_on_ground`;
-    /// - `spot`: where the glider's program lands it; `release_height`, m.
+    /// - `spot`: where the glider's program lands it; `release_height`, m;
+    /// - `blocked`: why the tug's program will not set off (something
+    ///   stands in the tug's pattern or round the glider's spot), or empty.
     #[func]
     fn get_tow(&self) -> VarDictionary {
         let mut d = VarDictionary::new();
@@ -1313,6 +1516,7 @@ impl Drone {
         d.set("glider_phase", pair.phases[1]);
         d.set("tug_autonomous", pair.autonomous[0]);
         d.set("glider_autonomous", pair.autonomous[1]);
+        d.set("two_pilots", pair.two_pilots);
         let other = snapshot.companion_at(Instant::now()).unwrap_or(pair.companion);
         let q = other.rotation;
         d.set("companion", Transform3D::new(Basis::from_quaternion(Quaternion::new(q.x, q.y, q.z, q.w)), v(other.position)));
@@ -1322,6 +1526,7 @@ impl Drone {
         d.set("companion_on_ground", pair.companion_on_ground);
         d.set("spot", v(pair.spot));
         d.set("release_height", tow.release_height);
+        d.set("blocked", pair.blocked);
         d
     }
 
@@ -1373,7 +1578,7 @@ impl Drone {
     fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if let Some(runtime) = &self.runtime {
-            runtime.set_paused(paused);
+            runtime.set_paused(paused || self.showing);
         }
     }
 
@@ -1393,6 +1598,82 @@ impl Drone {
         if let Some(runtime) = &self.runtime {
             runtime.advance((seconds * 1000.0).round().max(0.0) as u32);
         }
+    }
+
+    /// Cut the motors, or give them back: while cut the flight controller
+    /// is shown a disarmed craft and the motors get nothing, whatever the
+    /// pilot's arm switch says (which stays theirs). For a race's
+    /// countdown and a craft shot down. A reset does not give them back.
+    #[func]
+    fn set_motors_cut(&mut self, on: bool) {
+        self.cut = on;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_motors_cut(on);
+        }
+    }
+
+    #[func]
+    fn is_motors_cut(&self) -> bool {
+        self.cut
+    }
+
+    /// The share of its thrust each rotor makes from now on, 0..1, in the
+    /// order of `get_rotor_layout` (rotors not given are whole): a damaged
+    /// rotor makes less at the speed it turns, and the flight controller
+    /// is not told. A reset does not mend them: an empty array does.
+    #[func]
+    fn set_rotor_health(&mut self, health: PackedFloat32Array) {
+        let mut all = [1.0; MAX_ROTORS];
+        for (slot, share) in all.iter_mut().zip(health.as_slice()) {
+            *slot = share.clamp(0.0, 1.0);
+        }
+        self.rotor_health = all;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_rotor_health(all);
+        }
+    }
+
+    #[func]
+    fn get_rotor_health(&self) -> PackedFloat32Array {
+        self.rotor_health[..self.params.rotors()].iter().copied().collect()
+    }
+
+    /// The hardest blow the craft has taken since this was last asked: the
+    /// speed at which a part of it met what it hit, along the normal
+    /// there, m/s; 0 if it hit nothing. Asking starts the count afresh.
+    #[func]
+    fn take_hardest_hit(&self) -> f32 {
+        self.runtime.as_ref().map_or(0.0, |runtime| runtime.take_hardest_hit())
+    }
+
+    /// The airframe's mass, kg.
+    #[func]
+    fn get_mass(&self) -> f32 {
+        self.params.mass
+    }
+
+    /// How far the craft reaches from its centre, m: to the tip of its
+    /// farthest propeller or the farthest point it can touch the ground with.
+    #[func]
+    fn get_reach(&self) -> f32 {
+        let p = &self.params;
+        let rotors = p.motors.iter().map(|m| m.position.length() + p.prop_radius);
+        let points = p.contact_points.iter().map(|c| c.length() + p.collision_radius);
+        rotors.chain(points).fold(0.0, f32::max)
+    }
+
+    /// What a video link with `margin_db` over its sensitivity carries
+    /// (`polot_core::video_link::grade`): `tier` (0 the highest bitrate),
+    /// `bitrate_kbps`, `loss` (the chance a packet is lost), `latency_ms`.
+    #[func]
+    fn video_grade(margin_db: f32) -> VarDictionary {
+        let grade = polot_core::video_link::grade(margin_db);
+        let mut out = VarDictionary::new();
+        out.set("tier", &(grade.tier as i64).to_variant());
+        out.set("bitrate_kbps", &(polot_core::video_link::BITRATES_KBPS[grade.tier] as i64).to_variant());
+        out.set("loss", &grade.loss.to_variant());
+        out.set("latency_ms", &grade.latency_ms.to_variant());
+        out
     }
 
     /// Fly through everything, the ground included, or make it all solid
@@ -1567,9 +1848,155 @@ impl Drone {
         self.log_part = 1;
         if let Some(path) = self.next_log_path() {
             if let Some(runtime) = &self.runtime {
-                runtime.record_to(path);
+                runtime.record_about(path, &self.log_about);
             }
         }
+    }
+
+    /// What the log's first line says of the flight, for showing it again:
+    /// `key=value` pairs, "; " between them (the map, the craft, the time
+    /// of day, the wind, the track). Before `start_flight_log`.
+    #[func]
+    fn set_flight_log_about(&mut self, about: GString) {
+        self.log_about = about.to_string();
+    }
+
+    /// A note in the flight log at this moment, on a line of its own; its
+    /// first word says what kind it is ("race": where the race stands).
+    #[func]
+    fn note_in_flight_log(&self, text: GString) {
+        if let Some(runtime) = &self.runtime {
+            runtime.note(&text.to_string());
+        }
+    }
+
+    /// Have the flight log on the disk as far as the flight has come, to
+    /// be read while it goes on.
+    #[func]
+    fn flush_flight_log(&self) {
+        if let Some(runtime) = &self.runtime {
+            runtime.flush_recording();
+        }
+    }
+
+    /// Write this flight down as craft `craft` (0 or 1) of the two in
+    /// `writer`'s log (`PairLogWriter`), in place of a flight log of its
+    /// own. A tow (`set_tow`) is both craft, the tug 0 and the glider 1,
+    /// and its line and programs are noted with it; the second pilot of a
+    /// tow (`ride_tow`) is written by the first's node, and only marks
+    /// moments (`mark_moment`).
+    #[func]
+    fn record_pair(&mut self, writer: Gd<PairLogWriter>, craft: i64) {
+        let log = writer.bind().log.clone();
+        if self.riding.is_some() {
+            return;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.record_pair(log.clone(), craft.clamp(0, 1) as usize);
+        }
+        self.pair_log = Some((log, craft.clamp(0, 1) as usize));
+    }
+
+    /// Write no more into the log of two craft.
+    #[func]
+    fn stop_pair_log(&mut self) {
+        self.pair_log = None;
+        if let Some(runtime) = &self.runtime {
+            runtime.stop_pair();
+        }
+    }
+
+    /// While a recording is shown: be the airframe `airframe` (its sound,
+    /// its measures, whether it is a plane), which the craft shown is,
+    /// whatever this node flies. `show_recording(false)` makes it what it
+    /// was. False if nothing is shown or there is no such airframe.
+    #[func]
+    fn show_as(&mut self, airframe: GString) -> bool {
+        let Some(shown) = Airframe::from_key(&airframe.to_string()).filter(|_| self.showing) else { return false };
+        let before = std::mem::replace(&mut self.params, shown.params());
+        self.shown_instead_of.get_or_insert(before);
+        if let Some(sound) = &mut self.sound {
+            sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
+        }
+        true
+    }
+
+    /// Show a recorded flight in place of the one flown (or stop): the sim
+    /// stands still meanwhile, as paused, and the node, its rotors, sticks,
+    /// battery and sound are what `show_moment` last gave. Stopped, the
+    /// flight is where it was, paused or not as it was.
+    #[func]
+    fn show_recording(&mut self, on: bool) {
+        self.showing = on;
+        self.show_paused = false;
+        if let (false, Some(before)) = (on, self.shown_instead_of.take()) {
+            self.params = before;
+            if let Some(sound) = &mut self.sound {
+                sound.synth = PropSound::for_airframe(sound.synth.sample_rate(), &self.params);
+            }
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.set_paused(on || self.paused);
+            if !on {
+                self.last = Some(runtime.snapshot());
+            }
+        }
+    }
+
+    #[func]
+    fn is_showing(&self) -> bool {
+        self.showing
+    }
+
+    /// The craft as `recording` has it at `time` on its clock (s), drawn
+    /// at once. `paused`: the showing stands still (the props fall silent).
+    #[func]
+    fn show_moment(&mut self, recording: Gd<FlightRecording>, time: f64, paused: bool) {
+        if !self.showing {
+            return;
+        }
+        let Some(sample) = recording.bind().recording.at(time) else { return };
+        self.show_paused = paused;
+        self.drawn_time = sample.time;
+        // (The rangefinder's reading is not in the log: the height stands
+        // in for it within its reach.)
+        let range = if sample.on_ground {
+            polot_core::Range::TooNear
+        } else if sample.height < 40.0 {
+            polot_core::Range::Measured(sample.height)
+        } else {
+            polot_core::Range::TooFar
+        };
+        self.last = Some(Snapshot {
+            state: sample.state,
+            motor_commands: sample.motors,
+            surface_commands: sample.surfaces,
+            on_ground: sample.on_ground,
+            height: sample.height,
+            range,
+            flow: None,
+            armed: sample.armed,
+            paused,
+            manual: true,
+            input: sample.input,
+            sim_time: sample.time,
+            // (The flight under it has not been reset by this.)
+            resets: self.last.map_or(0, |s| s.resets),
+            valid_at: Instant::now(),
+            stats: Default::default(),
+            gps: Default::default(),
+            pair: None,
+        });
+        let (q, p) = (sample.state.rotation, sample.state.position);
+        let transform = Transform3D::new(Basis::from_quaternion(Quaternion::new(q.x, q.y, q.z, q.w)), Vector3::new(p.x, p.y, p.z));
+        self.base_mut().set_global_transform(transform);
+    }
+
+    /// How many times a reset has been asked for so far, by a key, a
+    /// button or a switch, whether or not the sim has done it yet.
+    #[func]
+    fn get_reset_requests(&self) -> i64 {
+        self.hub.resets() as i64
     }
 
     /// Stop writing the flights down, and close the file.
@@ -1590,6 +2017,30 @@ impl Drone {
             .and_then(|r| r.recording())
             .map(|p| GString::from(p.to_string_lossy().as_ref()))
             .unwrap_or_default()
+    }
+
+    /// How many flight logs there are in the folder `dir` and how many
+    /// bytes they take: (logs, bytes).
+    #[func]
+    fn flight_logs_in(dir: GString) -> Vector2i {
+        let (logs, bytes) = polot_runtime::flight_log::logs_in(std::path::Path::new(&dir.to_string()));
+        Vector2i::new(logs.min(i32::MAX as usize) as i32, (bytes / 1_000_000).min(i32::MAX as u64) as i32)
+    }
+
+    /// Delete the oldest flight logs in `dir` beyond the newest `flights`
+    /// (0: any number) and `megabytes` (0: any size), whichever is reached
+    /// first; never one with a mark in it, nor a file that is not a flight
+    /// log (`polot_runtime::flight_log::tidy`). On a thread of its own.
+    #[func]
+    fn tidy_flight_logs(dir: GString, flights: i64, megabytes: i64) {
+        if flights <= 0 && megabytes <= 0 {
+            return;
+        }
+        let keeping = polot_runtime::flight_log::Keeping {
+            flights: flights.max(0) as usize,
+            bytes: megabytes.max(0) as u64 * 1_000_000,
+        };
+        polot_runtime::flight_log::tidy_in_background(dir.to_string().into(), keeping);
     }
 
     /// Mark this moment in the flight log: the mark's number, from 1, or 0
@@ -1615,7 +2066,11 @@ impl Drone {
 
     #[func]
     fn is_paused(&self) -> bool {
-        self.paused
+        if self.showing {
+            self.show_paused
+        } else {
+            self.paused
+        }
     }
 
     /// Speed of each rotor, rad/s, in the order of `get_rotor_layout` (a
@@ -1743,6 +2198,8 @@ impl Drone {
             custom,
             deadzone: deadzone.clamp(0.0, 0.5),
             usual_arm_channel: self.hub.map().usual_arm_channel,
+            receiver_board: self.hub.map().receiver_board,
+            calibrations: self.hub.map().calibrations,
             ..InputMap::default()
         };
         for k in 0..4 {
@@ -1763,6 +2220,50 @@ impl Drone {
             1 | 2 if custom => Some((hold_index.max(0) as usize, hold_kind == 2)),
             _ => None,
         };
+        self.hub.set_map(map);
+    }
+
+    /// The flight controllers plugged in whose radio receiver could be
+    /// flown with (the device `RECEIVER`), two strings for each: what the
+    /// board is known by wherever it is plugged in (`set_receiver_board`),
+    /// and what to call it (its name, serial number and port). None is
+    /// opened to find out.
+    #[func]
+    fn list_receiver_boards() -> PackedStringArray {
+        polot_runtime::receiver_boards().iter().flat_map(|(id, label)| [GString::from(id.as_str()), GString::from(label.as_str())]).collect()
+    }
+
+    /// With the radio receiver chosen as the device: which board's, by what
+    /// `list_receiver_boards` knows it by; empty for whichever is found. No
+    /// other board is then touched.
+    #[func]
+    fn set_receiver_board(&mut self, id: GString) {
+        let mut map = self.hub.map();
+        map.receiver_board = id.to_string();
+        self.hub.set_map(map);
+    }
+
+    /// The pilot's calibration of the sticks of the device called `device`
+    /// (as `get_stick_device` and the list of devices name it): for each of
+    /// its axes in turn four numbers in the device's own -1..1, its low
+    /// end, its centre, its high end and the play round its centre that
+    /// counts as centre (-1, 0, 1, 0: the axis as it reports). Applied to
+    /// the axes before any mapping; `get_raw_axes` stays as reported. Empty
+    /// `values`: the device is read as it reports, as it was before.
+    #[func]
+    fn set_calibration(&mut self, device: GString, values: PackedFloat32Array) {
+        let device = device.to_string();
+        let mut map = self.hub.map();
+        let mut all: Vec<_> = map.calibrations.iter().filter(|(name, _)| *name != device).cloned().collect();
+        let axes: Vec<AxisCalibration> = values
+            .as_slice()
+            .chunks_exact(4)
+            .map(|c| AxisCalibration { low: c[0], centre: c[1], high: c[2], dead: c[3] })
+            .collect();
+        if !axes.is_empty() {
+            all.push((device, axes));
+        }
+        map.calibrations = std::sync::Arc::new(all);
         self.hub.set_map(map);
     }
 
@@ -1832,7 +2333,8 @@ impl Drone {
     /// `waypoint_seq`, its number in the mission or -1.
     #[func]
     fn get_fc_status(&self) -> VarDictionary {
-        let status = self.runtime.as_ref().map(|r| r.fc_status()).unwrap_or_default();
+        // (A recorded flight shown: the controller under it has no say.)
+        let status = self.runtime.as_ref().filter(|_| !self.showing).map(|r| r.fc_status()).unwrap_or_default();
         let mut d = VarDictionary::new();
         d.set("armed", status.armed.map_or(-1, i64::from));
         d.set("mode", &GString::from(status.mode.as_str()).to_variant());

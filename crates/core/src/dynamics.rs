@@ -106,6 +106,10 @@ pub struct Surroundings {
     pub battery: BatteryMode,
     /// Something outside pulling on the craft (a tow line), if anything is.
     pub pull: Option<Pull>,
+    /// The share of its thrust each rotor makes, 0..1: 1 for a whole one,
+    /// less for one that is damaged (a chipped propeller). The motor turns
+    /// it as hard as ever; the flight controller is not told.
+    pub health: PerRotor,
 }
 
 /// A force on the craft from outside it: a tow line made fast to it, and
@@ -131,6 +135,7 @@ impl Default for Surroundings {
             reversed: false,
             battery: BatteryMode::default(),
             pull: None,
+            health: [1.0; MAX_ROTORS],
         }
     }
 }
@@ -298,7 +303,8 @@ impl State {
                 self.open_circuit_voltage(p, around.battery),
                 dt,
             );
-            force += f;
+            // (A damaged rotor: the main one makes its share of the force.)
+            force += f * around.health[0];
             torque += t;
             battery_current = current;
             wash = w;
@@ -362,7 +368,8 @@ impl State {
                 * inflow
                 * translational
                 * wake.max(0.0)
-                * ground_effect;
+                * ground_effect
+                * around.health[i];
             // A prop moving into its own airflow is easier to turn.
             let load_torque = p.torque_coeff * static_thrust * (0.4 + 0.6 * inflow.min(1.0));
             // A spinning rotor dragged edge-on through the air resists it.

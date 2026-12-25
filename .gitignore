@@ -10,6 +10,9 @@ godot/maps/citadel_v2/fab/
 
 # Import settings of the photographed surfaces matter (compression, mipmaps).
 !godot/maps/citadel/fancy/*.import
+# The minimap's pictures of the maps are drawn far below their size: they
+# need their smaller forms (mipmaps).
+!godot/maps/minimap/*.import
 
 # Rendered films (scripts/film/).
 /promo/

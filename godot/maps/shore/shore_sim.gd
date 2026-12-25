@@ -7,7 +7,8 @@ extends Node
 ## see LICENSE.txt beside this file. What is this project's own: the bed
 ## comes from the map (heights at the grid's corners, see `start`) and is
 ## packed on the card by sim/pass_pack.glsl; the sea can be run ahead before
-## the first picture (`run_ahead`); and everything is given back on leaving.
+## it is shown (`run_ahead`, a few runs each picture, so that the pictures
+## keep coming meanwhile); and everything is given back on leaving.
 ##
 ## A map makes one, calls `start`, and gives `tex_state`, `tex_bottom`,
 ## `tex_derived` and `tex_ground` to its water and ground shaders.
@@ -23,6 +24,10 @@ const K_FOAM := 1.5
 const KAPPA := 0.02
 ## Most steps in one picture: with a slower picture than that the sea runs slow.
 const MOST_STEPS := 8
+## The run ahead goes in runs of this many steps, and no more than so many
+## runs in one picture.
+const AHEAD_RUN := 64
+const AHEAD_MOST_RUNS := 16
 
 ## Cells per side and their size, m.
 var n := 2048
@@ -71,6 +76,12 @@ var _owed := 0.0
 var _parity := 0
 var _ground_parity := 0
 var _frame := 0
+## Steps of the run ahead still to do, and of how many; runs in a picture.
+var _ahead_left := 0
+var _ahead_all := 0
+var _ahead_runs := 1
+## The card cannot work the sea out: nothing will come of waiting for it.
+var _gave_up := false
 
 
 ## Begin with a sea at rest over `corners`: the bed's height at each corner
@@ -83,20 +94,45 @@ func start(cells: int, cell_size: float, corners: PackedFloat32Array) -> void:
 	RenderingServer.call_on_render_thread(_init_gpu.bind(corners.to_byte_array()))
 
 
-## Simulate `seconds` of sea at once, before the first picture: the swell
-## needs a minute to cross from the edge to the shores.
+## Simulate `seconds` of sea before it is shown: the swell needs a minute to
+## cross from the edge to the shores. It is not done here and now, where it
+## held the first picture up for as long as the card needed (seconds on a
+## fast one), but by `_process` over the pictures that follow, in the same
+## runs of steps as it always was: the sea comes out the same. The map
+## covers the view meanwhile (`ahead` says how far it is) and the sea does
+## not move on its own until it is through.
 func run_ahead(seconds: float) -> void:
-	if not _ready_to_run:
+	if RenderingServer.get_rendering_device() == null:
 		return
-	var left := int(seconds / step)
-	while left > 0:
-		var steps := mini(left, 64)
-		_push(steps)
-		left -= steps
+	_ahead_all = int(seconds / step)
+	_ahead_left = _ahead_all
+	_ahead_runs = 1
+
+
+## How much of the run ahead is done, 0 to 1: 1 when there is none or the
+## sea cannot be worked out at all.
+func ahead() -> float:
+	if _ahead_left <= 0 or _gave_up:
+		return 1.0
+	return 1.0 - float(_ahead_left) / float(_ahead_all)
 
 
 func _process(delta: float) -> void:
 	if not _ready_to_run:
+		return
+	if _ahead_left > 0:
+		for run in _ahead_runs:
+			var steps := mini(_ahead_left, AHEAD_RUN)
+			_push(steps)
+			_ahead_left -= steps
+			if _ahead_left <= 0:
+				break
+		# As many runs in a picture as leave some twenty pictures a second:
+		# the picture before tells how long the card took over them.
+		if delta < 0.03:
+			_ahead_runs = mini(_ahead_runs + 1, AHEAD_MOST_RUNS)
+		elif delta > 0.06:
+			_ahead_runs = maxi(_ahead_runs - 1, 1)
 		return
 	_owed += minf(delta, 0.1)
 	var steps := clampi(int(_owed / step), 0, MOST_STEPS)
@@ -153,6 +189,7 @@ func _init_gpu(corners: PackedByteArray) -> void:
 	_rd = RenderingServer.get_rendering_device()
 	if _rd == null:
 		push_warning("The sea needs the Forward+ renderer: there will be no water")
+		_gave_up = true
 		return
 	for i in 2:
 		_state.append(_texture(RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT, n))
@@ -171,6 +208,7 @@ func _init_gpu(corners: PackedByteArray) -> void:
 		var spirv := file.get_spirv()
 		if spirv.compile_error_compute != "":
 			push_error("The sea's kernel %s does not compile:\n%s" % [pass_name, spirv.compile_error_compute])
+			_gave_up = true
 			return
 		_shaders[pass_name] = _rd.shader_create_from_spirv(spirv)
 		_pipelines[pass_name] = _rd.compute_pipeline_create(_shaders[pass_name])

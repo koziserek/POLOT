@@ -223,10 +223,14 @@ fn whoop() -> DroneParams {
         mount(-45.0, radius, h, true, 1.0),
     ];
     // It stands on its battery and the bottoms of its ducts, and what
-    // meets a wall is a duct: a ball the size of one round each motor.
-    let mut contact_points: Vec<Vec3> = motors.iter().map(|m| m.position - Vec3::Y * 0.004).collect();
+    // meets a wall is a duct: a ball the size of one round each motor, its
+    // underside where the drawn ducts' is, 8.8 mm below the centre of mass
+    // (godot/craft_whoop.gd, `FEET`).
+    let ball = 0.018;
+    let mut contact_points: Vec<Vec3> =
+        motors.iter().map(|m| Vec3::new(m.position.x, ball - 0.0088, m.position.z)).collect();
     // The battery's underside is level with the ducts': it stands flat.
-    contact_points.push(Vec3::new(0.0, h - 0.004, 0.0));
+    contact_points.push(Vec3::new(0.0, ball - 0.0088, 0.0));
     DroneParams {
         airframe: Airframe::Whoop,
         mass: 0.023,
@@ -268,7 +272,7 @@ fn whoop() -> DroneParams {
         max_rate: 720.0,
         // The ducts keep some order in the wake it sinks into.
         wash_turbulence: 0.18,
-        collision_radius: 0.018,
+        collision_radius: ball,
         // Light plastic: it bounces off what it meets.
         restitution: 0.4,
         friction: 0.5,
@@ -453,7 +457,15 @@ fn kayoumini() -> DroneParams {
 
 fn three() -> DroneParams {
     // 140 mm between opposite motors.
-    let (motors, contact_points) = small_quad(0.0495, 0.012);
+    let (motors, _) = small_quad(0.0495, 0.012);
+    // Its pack is strapped under the frame and it sits on that, 37.8 mm
+    // below the centre of mass (godot/craft_three.gd, `stands`): a ball
+    // round each motor and one round the middle, their undersides there, so
+    // that it rests level as on the pack's flat.
+    let ball = 0.04;
+    let mut contact_points: Vec<Vec3> =
+        motors.iter().map(|m| Vec3::new(m.position.x, ball - 0.0378, m.position.z)).collect();
+    contact_points.push(Vec3::new(0.0, ball - 0.0378, 0.0));
     DroneParams {
         airframe: Airframe::Three,
         mass: 0.22,
@@ -481,7 +493,7 @@ fn three() -> DroneParams {
         // A stack and an analog or small digital video set.
         electronics_power: 4.5,
         max_rate: 720.0,
-        collision_radius: 0.04,
+        collision_radius: ball,
         ..DroneParams::default()
     }
 }
@@ -1083,13 +1095,19 @@ fn glider() -> DroneParams {
         launch: Launch { push: 25.0, seconds: 0.7, slope: 0.70, line: 6.5, carried: true },
         // The skid under the belly, a little ahead of the centre of mass
         // and as wide as the fuselage; the tail skid; the wing tips; then
-        // the nose, under it, and the top of the fin.
+        // the nose, under it, and the top of the fin. The tips' balls have
+        // their undersides where a tip skid's is, 11 mm under the chord
+        // line there, which 3 degrees of dihedral put 123 mm above the
+        // centre of mass. (They hung 37 mm lower, 48 mm under the chord
+        // line: a wing went down on to its tip at 7.7 degrees of bank,
+        // where the wing as it is drawn and as its panels have it touches
+        // at 9.3.)
         contact_points: vec![
             Vec3::new(-0.04, -0.085, -0.06),
             Vec3::new(0.04, -0.085, -0.06),
             Vec3::new(0.0, -0.03, 1.02),
-            Vec3::new(-1.4, 0.10, -0.02),
-            Vec3::new(1.4, 0.10, -0.02),
+            Vec3::new(-1.4, 0.137, -0.02),
+            Vec3::new(1.4, 0.137, -0.02),
             Vec3::new(0.0, -0.02, -0.52),
             Vec3::new(0.0, -0.06, -0.30),
             Vec3::new(0.0, 0.26, 1.06),
@@ -1210,6 +1228,10 @@ fn tug() -> DroneParams {
             Vec3::new(0.0, -0.06, 0.28),
         ],
         wheels: 3,
+        // The nose wheel steers with the rudder, a quarter of a radian
+        // either way: what keeps it on a strip when the rudder has too
+        // little air on it.
+        nose_wheel_steering: 0.25,
         collision_radius: 0.045,
         restitution: 0.15,
         // On top of the fuselage just behind the wing, close above the
@@ -1702,6 +1724,21 @@ mod tests {
             let (over, back) = step_and_stop(airframe, 0.0, false);
             println!("{:10}: overshoots by {:4.1} %, swings back {back:.1} degrees", airframe.key(), 100.0 * over);
             assert!(over < 0.2, "{airframe:?}: overshoots by {over}");
+        }
+    }
+
+    /// The big craft too, in roll and in pitch. (Their rotors take 120 to
+    /// 150 ms to bring them up to the rate from the idle; the integral, let
+    /// in after the racer's 100, carried the heavy quad 11 and 13 % past it,
+    /// the X8 14 and 9, the X12 12 and 19 and the hexa 5 and 4.)
+    #[test]
+    fn the_big_craft_do_not_overshoot_a_turn_with_the_throttle_shut() {
+        for airframe in [Airframe::Heavy, Airframe::Hexa, Airframe::X8, Airframe::X12] {
+            for pitch in [false, true] {
+                let (over, back) = step_and_stop(airframe, 0.0, pitch);
+                println!("{:10} {}: overshoots by {:4.1} %, swings back {back:.1} degrees", airframe.key(), if pitch { "pitch" } else { "roll " }, 100.0 * over);
+                assert!(over < 0.06 && back < 4.0, "{airframe:?}: overshoots by {over}, swings back {back} degrees");
+            }
         }
     }
 
@@ -2419,6 +2456,64 @@ mod tests {
             c.roll = 0.0;
             run(&mut sim, 4.0, &c, |_, _| {});
             assert!(tilt(&sim) < 5.0, "{airframe:?}: {} degrees from level", tilt(&sim));
+        }
+    }
+
+    /// Every plane levels itself in angle mode and in horizon mode: rolled
+    /// to 60 degrees of bank by hand in acro and the sticks let go, each has
+    /// its wings level within a few seconds, without losing much height
+    /// (the glider sinks as it glides), and flies on level. In horizon mode
+    /// full stick still rolls it right over, and let go it comes level.
+    #[test]
+    fn every_plane_levels_itself_from_a_steep_bank_in_angle_and_horizon_mode() {
+        for airframe in planes() {
+            let p = airframe.params();
+            for mode in [FlightMode::Angle, FlightMode::Horizon] {
+                for side in [1.0f32, -1.0] {
+                    let (mut sim, mut c) = cruising(airframe);
+                    // To 60 degrees of bank by hand, the nose held where
+                    // it was.
+                    sim.mode = FlightMode::Acro;
+                    let nose = nose_up(&sim);
+                    for _ in 0..2500 {
+                        // (The hand stops a few degrees short of what it
+                        // asks, the plane wanting out of the bank.)
+                        steer(&sim, &mut c, nose, side * 65.0f32.to_radians());
+                        sim.step(&c);
+                    }
+                    let banked = bank_and_nose(&sim).0;
+                    assert!((banked - side * 60.0).abs() < 3.0, "{airframe:?}: banked {banked} degrees by hand");
+                    let from = sim.state.position.y;
+                    sim.mode = mode;
+                    (c.roll, c.pitch) = (0.0, 0.0);
+                    let (mut level_at, mut lowest) = (None, from);
+                    run(&mut sim, 6.0, &c, |s, t| {
+                        if level_at.is_none() && bank_and_nose(s).0.abs() < 5.0 {
+                            level_at = Some(t);
+                        }
+                        lowest = lowest.min(s.state.position.y);
+                    });
+                    let lost = from - lowest;
+                    let (bank, nose) = (bank_and_nose(&sim).0, nose_up(&sim).to_degrees());
+                    println!("{:8} {mode:?} from {banked:5.1} degrees: level after {:.1?} s, {lost:.1} m lost at the most; 6 s on banked {bank:.1}, nose {nose:.1} degrees up, {:.1} m/s", airframe.key(), level_at, sim.state.velocity.length());
+                    assert!(level_at.is_some_and(|t| t < 3.0), "{airframe:?} in {mode:?}: level after {level_at:?} s");
+                    assert!(bank.abs() < 3.0 && (nose - p.plane.level_nose.to_degrees()).abs() < 4.0, "{airframe:?} in {mode:?}: banked {bank}, nose {nose}");
+                    assert!(lost < if p.is_glider() { 12.0 } else { 6.0 }, "{airframe:?} in {mode:?}: lost {lost} m");
+                }
+            }
+            // Horizon mode, the roll stick right over: round it goes, and
+            // level again when the stick is let go.
+            let (mut sim, mut c) = cruising(airframe);
+            sim.mode = FlightMode::Horizon;
+            c.roll = 1.0;
+            let mut rolled = 0.0f32;
+            run(&mut sim, 360.0 / p.max_rate + 0.5, &c, |s, _| rolled -= s.state.angular_velocity.z.to_degrees() * Sim::DT);
+            c.roll = 0.0;
+            run(&mut sim, 5.0, &c, |_, _| {});
+            let bank = bank_and_nose(&sim).0;
+            println!("{:8} Horizon, full stick: rolled {rolled:.0} degrees, then banked {bank:.1} degrees", airframe.key());
+            // (The glider's long wing is slow to start rolling: 294.)
+            assert!(rolled > 270.0 && bank.abs() < 3.0, "{airframe:?}: rolled {rolled} degrees, then banked {bank}");
         }
     }
 

@@ -7,7 +7,7 @@
 #
 # Needs godot and python3 with Pillow. Where either is missing and there is
 # Nix, it fetches them itself and starts again with them.
-# See "Missions with QGroundControl" in the README.
+# See "Missions with QGroundControl" in docs/autonomy.md.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$ROOT/dist/qgc/citadel

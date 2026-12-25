@@ -31,6 +31,8 @@ var _uv := PackedVector2Array()
 var _i := PackedInt32Array()
 
 static var _paint_material: ShaderMaterial
+## The crafts made so far (`once`), by what they were made from.
+static var _made := {}
 
 
 ## What the next parts are painted with.
@@ -71,6 +73,33 @@ func mesh(lods := false) -> ArrayMesh:
 	var made := ArrayMesh.new()
 	made.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return made
+
+
+## What `make` gives for the craft `id` (its name first, then all it is
+## made from): made once and kept, since making a craft's meshes takes a
+## tenth of a second or more and the same craft is wanted again and again:
+## on the start screen and then in the flight, for both pilots of two, for
+## a ghost. The meshes are shared between the models; nobody changes them.
+static func once(id: Array, make: Callable) -> Dictionary:
+	if not _made.has(id):
+		_made[id] = make.call()
+	return _made[id]
+
+
+## Whether the craft called `name` has been made and is kept.
+static func has_made(name: String) -> bool:
+	for id: Array in _made:
+		if id[0] == name:
+			return true
+	return false
+
+
+## Let go of every craft kept but those called one of `names`: the start
+## screen may have shown them all, a flight needs one or two.
+static func keep_only(names: Array) -> void:
+	for id: Array in _made.keys():
+		if not names.has(id[0]):
+			_made.erase(id)
 
 
 ## The material that reads the paint out of the vertices.

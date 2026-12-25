@@ -38,7 +38,7 @@ pub use rangefinder::{Range, Rangefinder};
 pub use sensors::{Reading, SensorNoise, ACCEL_SHAKE_COS, ACCEL_SHAKE_SIN, GYRO_SHAKE_COS, GYRO_SHAKE_SIN};
 pub use sim::Sim;
 pub use tow::{Craft, Line, Pair, Tow};
-pub use tow_pilot::{LandingSpot, TowFlight, TowPlan};
+pub use tow_pilot::{Blocked, LandingSpot, TowFlight, TowPlan};
 pub use world::{Hit, Seen, World};
 
 pub use glam;

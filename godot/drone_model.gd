@@ -1,18 +1,36 @@
 extends Node3D
-## What the aircraft looks like from outside: a frame built from simple
-## shapes around the sim's own rotor layout, so it matches what collides and
-## flies. The racer is a 5" freestyle frame; the bigger airframes get the
-## same body grown to their size, an arm to each rotor and legs to stand on. Front props are orange and the tail light is red, to
-## tell which way it points from a distance.
+## What the aircraft looks like from outside. Every airframe of the game is
+## drawn as it is, part by part, in a file of its own (craft_<key>.gd, made
+## with craft_kit.gd) around the sim's own rotor layout and measures, so it
+## matches what collides and flies; this node puts one together and moves
+## what moves on it: the propellers, the control surfaces, the airbrakes,
+## the nose wheel, the tow release, the helicopter's head.
 ##
-## Two craft are drawn as they are, part by part: the Kayoumini and the
-## Air75 (craft_kayoumini.gd, craft_air75.gd).
+## An airframe with no file of its own yet is drawn from simple shapes:
+## `setup` for a multirotor (the racer's old body grown to its size, an arm
+## to each rotor, legs), `setup_plane_from` for anything on a wing (from the
+## sim's panels). Front props are orange and the tail light is red there,
+## to tell which way it points from a distance.
 ##
 ## Forward is -Z, up is +Y, and the origin is the centre of mass.
 
 const Kit := preload("res://craft_kit.gd")
 const Kayoumini := preload("res://craft_kayoumini.gd")
 const Air75 := preload("res://craft_air75.gd")
+const Racer := preload("res://craft_racer.gd")
+const Whoop := preload("res://craft_whoop.gd")
+const Three := preload("res://craft_three.gd")
+const Longrange := preload("res://craft_longrange.gd")
+const Heavy := preload("res://craft_heavy.gd")
+const Hexa := preload("res://craft_hexa.gd")
+const X8 := preload("res://craft_x8.gd")
+const X12 := preload("res://craft_x12.gd")
+const PlaneCraft := preload("res://craft_plane.gd")
+const Wing := preload("res://craft_wing.gd")
+const Glider := preload("res://craft_glider.gd")
+const Tug := preload("res://craft_tug.gd")
+const Aerobat := preload("res://craft_aerobat.gd")
+const HeliCraft := preload("res://craft_heli.gd")
 
 ## Reach of the racer's arms, m: what the body's parts are sized for.
 const RACER_REACH := 0.1103
@@ -29,26 +47,120 @@ var _layout: PackedVector4Array = []
 var _meshes: Array[MeshInstance3D] = []
 ## Where the helpers below put what they make.
 var _into: Node3D = self
-## The plane's control surfaces: left aileron, right aileron, elevator, rudder.
+## The trainer's control surfaces: left aileron, right aileron, elevator,
+## rudder, moved by the stick channels themselves.
 var _hinges: Array[Node3D] = []
-## The control surfaces of a plane drawn from its own measures
-## (`setup_plane_from`), each with what moves it, and its airbrakes.
+## The control surfaces of the other planes, each with what moves it (the
+## sim's own mix of the channels, its throw and which way it swings), once
+## for each of the sim's panels it covers; and the airbrakes.
 var _flaps: Array[Node3D] = []
 var _brakes: Array[Node3D] = []
+## The trainer's nose wheel on its leg, steered with the rudder, and how far
+## it turns, degrees.
+var _nose_wheel: Node3D = null
+const NOSE_STEER := 20.0
+## How far the nose wheel turns with the rudder at its end, rad: the
+## trainer's 20 degrees as drawn, the towplane's what the sim steers it by
+## (`DroneParams::nose_wheel_steering`).
+var _nose_steer := deg_to_rad(NOSE_STEER)
+## The latch of a tow release that opens when the line is let go.
+var _release: Node3D = null
 var _blur_speed := BLUR_SPEED
 ## How solid a blade standing still is: less than 1 for clear plastic.
 var _blade_alpha := 1.0
-## The helicopter's rotor head, tilted with the swashplate.
+## Whether a prop that has stopped comes to rest with its blades level (a
+## craft's `rests_level`): the flying wing's, whose disc reaches below the
+## belly it lands on.
+var _rests_level := false
+## Below this (rad/s) such a prop counts as stopped, and how fast it then
+## swings level (rad/s).
+const REST_BELOW := 12.0
+const REST_SWING := 9.0
+## The helicopter's rotor head (craft_heli.gd's `Rig`), which takes the
+## swashplate's servos.
 var _heli_head: Node3D = null
-## Where its swashplate servos push, clockwise from the nose, and the blade
-## pitch of a full servo throw, as `heli()` in crates/core/src/airframe.rs.
-const SWASH_SERVOS := [-60.0, 60.0, 180.0]
-const SERVO_PITCH := 24.0
 ## Where a camera in the nose looks out from, and how far it is tilted up.
 var camera_at := Vector3(0.0, 0.03, -0.04)
 var camera_tilt := 25.0
 ## How much bigger than the racer this airframe is.
 var size := 1.0
+
+
+## The model of the airframe `craft` (a `Drone`) is set to, under `parent`:
+## what a flight draws (main.gd's `build_model`) and what the start screen
+## shows of the drone chosen (menu_craft.gd), so the two cannot differ.
+static func build_for(craft: Drone, parent: Node) -> Node3D:
+	return build_from(measures_of(craft), parent)
+
+
+## What a model is built from, read off `craft`: the airframe's name and the
+## sim's measures of it. (Apart from the building, so that the building can
+## be done away from the main thread, which the sim's own object cannot.)
+static func measures_of(craft: Drone) -> Dictionary:
+	return {
+		"key": craft.get_airframe(),
+		"layout": craft.get_rotor_layout(),
+		"prop": craft.get_prop_radius(),
+		"stance": craft.get_stance(),
+		"hook": craft.get_tow_hook(),
+		"plane": craft.is_plane(),
+		"shape": craft.get_plane_shape() if craft.is_plane() else {},
+	}
+
+
+## The model of what `measures_of` gave, under `parent` (or under nothing
+## yet, without one).
+static func build_from(measures: Dictionary, parent: Node) -> Node3D:
+	var built: Node3D = (load("res://drone_model.gd") as GDScript).new()
+	if parent != null:
+		parent.add_child(built)
+	var key: String = measures["key"]
+	var layout: PackedVector4Array = measures["layout"]
+	var prop: float = measures["prop"]
+	var stance: float = measures["stance"]
+	var hook: Vector3 = measures["hook"]
+	var shape: Dictionary = measures["shape"]
+	match key:
+		"racer":
+			built.setup_racer(layout, prop)
+		"whoop":
+			built.setup_whoop(layout, prop)
+		"air75":
+			built.setup_air75(layout, prop)
+		"kayoumini":
+			# (Its camera as its pilot has it.)
+			built.setup_kayoumini(layout, prop, stance, 40.0)
+		"three":
+			built.setup_three(layout, prop)
+		"longrange":
+			built.setup_longrange(layout, prop, stance, hook)
+		"heavy":
+			built.setup_heavy(layout, prop, stance, hook)
+		"hexa":
+			built.setup_hexa(layout, prop, stance, hook)
+		"x8":
+			built.setup_x8(layout, prop, stance, hook)
+		"x12":
+			built.setup_x12(layout, prop, stance)
+		"plane":
+			built.setup_plane(layout, prop)
+		"wing":
+			built.setup_wing(shape, layout, prop)
+		"glider":
+			built.setup_glider(shape)
+		"tug":
+			built.setup_tug(shape, layout, prop)
+		"aerobat":
+			built.setup_aerobat(shape, layout, prop)
+		"heli":
+			built.setup_heli(layout, prop, stance)
+		_:
+			# An airframe nobody has drawn yet: from the sim's measures.
+			if measures["plane"]:
+				built.setup_plane_from(key, shape, layout, prop)
+			else:
+				built.setup(layout, prop, stance)
+	return built
 
 
 ## `layout` is `Drone.get_rotor_layout()`: hub position in x, y, z and the
@@ -129,34 +241,152 @@ func setup(layout: PackedVector4Array, prop_radius: float, stance: float) -> voi
 
 ## The Kayoumini, from the sim's own measures of it as `setup` takes them.
 func setup_kayoumini(layout: PackedVector4Array, prop_radius: float, stance: float, lens_tilt := 40.0) -> void:
-	_assemble(Kayoumini.build(layout, prop_radius, stance, lens_tilt), layout, prop_radius)
+	_assemble(Kit.once(["kayoumini", layout, prop_radius, stance, lens_tilt], Kayoumini.build.bind(layout, prop_radius, stance, lens_tilt)), layout, prop_radius)
 
 
 ## The Air75.
 func setup_air75(layout: PackedVector4Array, prop_radius: float) -> void:
-	_assemble(Air75.build(layout, prop_radius), layout, prop_radius)
+	_assemble(Kit.once(["air75", layout, prop_radius], Air75.build.bind(layout, prop_radius)), layout, prop_radius)
 
 
-## Put a craft made by craft_kayoumini.gd or craft_air75.gd together: its
-## body in one piece, and on each rotor what turns: the motor's bell, the
-## prop, and the disc the prop blurs into.
-func _assemble(made: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
-	size = Vector2(layout[0].x, layout[0].z).length() / RACER_REACH
+## The 5" racer.
+func setup_racer(layout: PackedVector4Array, prop_radius: float, lens_tilt := 25.0) -> void:
+	_assemble(Kit.once(["racer", layout, prop_radius, lens_tilt], Racer.build.bind(layout, prop_radius, lens_tilt)), layout, prop_radius)
+
+
+## The tiny whoop.
+func setup_whoop(layout: PackedVector4Array, prop_radius: float) -> void:
+	_assemble(Kit.once(["whoop", layout, prop_radius], Whoop.build.bind(layout, prop_radius)), layout, prop_radius)
+
+
+## The 3" freestyle quad.
+func setup_three(layout: PackedVector4Array, prop_radius: float, lens_tilt := 30.0) -> void:
+	_assemble(Kit.once(["three", layout, prop_radius, lens_tilt], Three.build.bind(layout, prop_radius, lens_tilt)), layout, prop_radius)
+
+
+## The 7" long-range quad, its tow hook where the sim has it.
+func setup_longrange(layout: PackedVector4Array, prop_radius: float, stance: float, hook: Vector3) -> void:
+	_assemble(Kit.once(["longrange", layout, prop_radius, stance, hook], Longrange.build.bind(layout, prop_radius, stance, hook)), layout, prop_radius)
+
+
+## The heavy lifter.
+func setup_heavy(layout: PackedVector4Array, prop_radius: float, stance: float, hook: Vector3) -> void:
+	_assemble(Kit.once(["heavy", layout, prop_radius, stance, hook], Heavy.build.bind(layout, prop_radius, stance, hook)), layout, prop_radius)
+
+
+## The hexacopter.
+func setup_hexa(layout: PackedVector4Array, prop_radius: float, stance: float, hook: Vector3) -> void:
+	_assemble(Kit.once(["hexa", layout, prop_radius, stance, hook], Hexa.build.bind(layout, prop_radius, stance, hook)), layout, prop_radius)
+
+
+## The coaxial quad.
+func setup_x8(layout: PackedVector4Array, prop_radius: float, stance: float, hook: Vector3) -> void:
+	_assemble(Kit.once(["x8", layout, prop_radius, stance, hook], X8.build.bind(layout, prop_radius, stance, hook)), layout, prop_radius)
+
+
+## The coaxial hexa.
+func setup_x12(layout: PackedVector4Array, prop_radius: float, stance: float) -> void:
+	_assemble(Kit.once(["x12", layout, prop_radius, stance], X12.build.bind(layout, prop_radius, stance)), layout, prop_radius)
+
+
+## The plane: a high-wing trainer on three wheels. Its ailerons, elevator
+## and rudder move with the stick channels, its nose wheel with the rudder.
+func setup_plane(layout: PackedVector4Array, prop_radius: float) -> void:
+	var made: Dictionary = Kit.once(["plane", layout, prop_radius], PlaneCraft.build.bind(layout, prop_radius))
+	_assemble(made, layout, prop_radius)
+	size = 0.75 / RACER_REACH
+	_add_surfaces(made, [])
+	_nose_wheel = _hinged(made["nose_wheel"])
+
+
+## The flying wing: `shape` is `Drone.get_plane_shape()`, here and below.
+func setup_wing(shape: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
+	var made: Dictionary = Kit.once(["wing", shape, layout, prop_radius], Wing.build.bind(shape, layout, prop_radius))
+	_assemble(made, layout, prop_radius)
+	size = 0.5 * float(shape["span"]) / RACER_REACH
+	_add_surfaces(made, shape["panels"])
+
+
+## The glider: no rotor, and airbrakes that rise out of its wing.
+func setup_glider(shape: Dictionary) -> void:
+	var made: Dictionary = Kit.once(["glider", shape], Glider.build.bind(shape))
+	_assemble(made, PackedVector4Array(), 0.0)
+	size = 0.5 * float(shape["span"]) / RACER_REACH
+	_add_surfaces(made, shape["panels"])
+	for part: Dictionary in made["brakes"]:
+		var frame := Node3D.new()
+		frame.transform = part["frame"]
+		add_child(frame)
+		_into = frame
+		var blade := _add(part["mesh"], Vector3.ZERO, Kit.paint_material())
+		for key: String in ["channel", "in", "rise"]:
+			blade.set_meta(key, part[key])
+		_brakes.append(blade)
+	_into = self
+
+
+## The towplane.
+func setup_tug(shape: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
+	var made: Dictionary = Kit.once(["tug", shape, layout, prop_radius], Tug.build.bind(shape, layout, prop_radius))
+	# (Its propeller pulls along the nose; its file does not say so itself.)
+	made["forward"] = true
+	_assemble(made, layout, prop_radius)
+	size = 0.5 * float(shape["span"]) / RACER_REACH
+	_add_surfaces(made, shape["panels"])
+	# Its nose wheel turns with the rudder, as far as the sim's does and
+	# the same way: right rudder, to the right.
+	_nose_steer = float(shape.get("nose_wheel_steering", 0.0))
+	if _nose_steer != 0.0:
+		_nose_wheel = _hinged(made["nose_wheel"])
+	else:
+		_into = self
+		_add(made["nose_wheel"]["mesh"], Vector3.ZERO, Kit.paint_material())
+
+
+## The aerobatic plane, which puts itself together in this node's fields.
+func setup_aerobat(shape: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
+	size = 0.5 * float(shape["span"]) / RACER_REACH
 	_blur_speed = BLUR_SPEED / sqrt(prop_radius / RACER_PROP)
+	Aerobat.assemble(self, shape, layout, prop_radius)
+
+
+## The helicopter, which does too: `layout` holds the main rotor's hub, then
+## the tail rotor's; `stance` is how high its centre of mass stands on its
+## skids.
+func setup_heli(layout: PackedVector4Array, prop_radius: float, stance := 0.24) -> void:
+	HeliCraft.attach(self, Kit.once(["heli", layout, prop_radius, stance], HeliCraft.build.bind(layout, prop_radius, stance)), layout, prop_radius)
+
+
+## Put a craft made by one of the craft_<key>.gd files together: its body in
+## one piece (and what is clear on it in another), and on each rotor what
+## turns: the motor's bell, the prop, and the disc the prop blurs into. A
+## rotor under its arm (the lower one of a coaxial pair) takes the craft's
+## `bell_lower` where it has one; a craft that says `forward` or `pusher`
+## has its rotors' axes along the nose; a `release` is the tow hook's latch.
+func _assemble(made: Dictionary, layout: PackedVector4Array, prop_radius: float) -> void:
+	# (A glider has no rotor to take its size from: its span says it.)
+	if not layout.is_empty():
+		size = Vector2(layout[0].x, layout[0].z).length() / RACER_REACH
+		_blur_speed = BLUR_SPEED / sqrt(prop_radius / RACER_PROP)
 	_blade_alpha = made.get("blade_alpha", 1.0)
+	_rests_level = made.get("rests_level", false)
 	camera_at = made["camera_at"]
 	camera_tilt = made["camera_tilt"]
 	_add(made["body"], Vector3.ZERO, Kit.paint_material())
 	if made.has("clear"):
 		_add(made["clear"], Vector3.ZERO, made["clear_material"])
+	var along_nose: bool = made.get("forward", false) or made.get("pusher", false)
 	for i in layout.size():
 		var mount := Node3D.new()
 		mount.position = Vector3(layout[i].x, layout[i].y, layout[i].z)
+		if along_nose:
+			mount.rotation_degrees.x = -90.0
 		add_child(mount)
 		var prop := Node3D.new()
 		mount.add_child(prop)
 		_into = prop
-		_add(made["bell"], Vector3.ZERO, Kit.paint_material())
+		var lower: bool = layout[i].y < 0.0 and made.has("bell_lower")
+		_add(made["bell_lower" if lower else "bell"], Vector3.ZERO, Kit.paint_material())
 		var colour: Color = made["front"] if layout[i].z < 0.0 else made["rear"]
 		var blade_mat := _mat(colour, 0.35, 0.0)
 		blade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -169,10 +399,70 @@ func _assemble(made: Dictionary, layout: PackedVector4Array, prop_radius: float)
 		_blades.append(blade_mat)
 		_into = mount
 		_disc(prop_radius, 0.0015, colour)
+	if made.has("release"):
+		_release = Node3D.new()
+		_release.position = made["release_at"]
+		_release.set_meta("axis", made["release_axis"])
+		_release.set_meta("open", made["release_open"])
+		add_child(_release)
+		_into = _release
+		_add(made["release"], Vector3.ZERO, Kit.paint_material())
 	_into = self
 	_turns.resize(layout.size())
 	_turns.fill(0.0)
 	_layout = layout
+
+
+## A part of a drawn craft that turns about its own line: its mesh under a
+## hinge node that `set_surfaces` turns about "axis". The part says where
+## the hinge is either as `frame` (its mesh then made in that frame) or as
+## `hinge`, a point (its mesh then made in the craft's own frame).
+func _hinged(part: Dictionary) -> Node3D:
+	var frame := Node3D.new()
+	var mesh_at := Vector3.ZERO
+	if part.has("frame"):
+		frame.transform = part["frame"]
+	else:
+		frame.position = part["hinge"]
+		mesh_at = -frame.position
+	add_child(frame)
+	var hinge := Node3D.new()
+	hinge.set_meta("axis", part["axis"])
+	frame.add_child(hinge)
+	_into = hinge
+	_add(part["mesh"], mesh_at, Kit.paint_material())
+	_into = self
+	return hinge
+
+
+## A drawn plane's control surfaces, from its `surfaces`: each on a hinge of
+## its own. What moves it is the sim's: the mix of the channels and the
+## throw, which the part carries itself or which are those of the panel
+## `panel` of `panels` (`Drone.get_plane_shape()`'s); a fin's surface
+## (`upright`, or a `sense` of -1) swings the other way for the same change.
+## One hinge stands for each of the sim's panels it spans (`panels`). A part
+## with neither is one of the trainer's four, moved by the channels as they
+## are.
+func _add_surfaces(made: Dictionary, panels: Array) -> void:
+	for part: Dictionary in made.get("surfaces", []):
+		var hinge := _hinged(part)
+		var from: Dictionary = part
+		if part.has("panel"):
+			from = panels[int(part["panel"])]
+		if not from.has("mix"):
+			_hinges.append(hinge)
+			continue
+		hinge.set_meta("mix", from["mix"])
+		hinge.set_meta("throw", from["throw"])
+		hinge.set_meta("sense", part.get("sense", -1.0 if part.get("upright", false) else 1.0))
+		for n in int(part.get("panels", 1)):
+			_flaps.append(hinge)
+
+
+## Open (or close) the tow release, where the craft has one that moves.
+func set_release(open: bool) -> void:
+	if _release != null:
+		_release.basis = Basis(_release.get_meta("axis"), float(_release.get_meta("open")) if open else 0.0)
 
 
 ## What a fast prop looks like: a faint disc, in the node `_into`.
@@ -239,102 +529,8 @@ func _rotors(layout: PackedVector4Array, prop_radius: float, big: float, blades:
 	_layout = layout
 
 
-## The tiny whoop: a ring round each prop, the four joined by a plastic
-## frame, a canopy over the camera and the board, the battery slung under.
-## Drawn to the measures of `whoop()` in crates/core/src/airframe.rs.
-## (The Air75 has its own: `setup_air75`.)
-func setup_whoop(layout: PackedVector4Array, prop_radius: float) -> void:
-	var plastic := _mat(Color(0.95, 0.42, 0.08), 0.5, 0.0)
-	var dark := _mat(Color(0.05, 0.05, 0.06), 0.55, 0.1)
-	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
-	var reach := Vector2(layout[0].x, layout[0].z).length()
-	size = reach / RACER_REACH
-	var big := prop_radius / RACER_PROP
-	_blur_speed = BLUR_SPEED / sqrt(big)
-	camera_at = Vector3(0.0, 0.013, -0.019)
-	camera_tilt = 20.0
-	var hub: float = layout[0].y
-	for rotor in layout:
-		var at := Vector3(rotor.x, hub, rotor.z)
-		# The duct: a wall round the prop with a lip top and bottom.
-		var wall := TorusMesh.new()
-		wall.inner_radius = prop_radius + 0.0008
-		wall.outer_radius = prop_radius + 0.0022
-		wall.rings = 32
-		wall.ring_segments = 8
-		for lift in [-0.005, 0.0, 0.005]:
-			_add(wall, at + Vector3(0.0, lift, 0.0), plastic)
-		# Three spokes hold the motor in its middle.
-		for k in 3:
-			var spoke := _box(Vector3(prop_radius + 0.001, 0.0012, 0.002), at + Vector3(0.0, -0.006, 0.0), plastic)
-			spoke.rotation.y = TAU * k / 3.0 + 0.4
-			spoke.translate_object_local(Vector3(0.5 * prop_radius, 0.0, 0.0))
-	# The frame between the ducts, the canopy on it, the battery under it.
-	_box(Vector3(0.030, 0.002, 0.030), Vector3(0.0, hub - 0.006, 0.0), plastic)
-	_box(Vector3(0.022, 0.012, 0.028), Vector3(0.0, hub + 0.003, -0.002), dark)
-	_box(Vector3(0.018, 0.006, 0.020), Vector3(0.0, hub + 0.011, 0.001), dark)
-	_box(Vector3(0.012, 0.007, 0.050), Vector3(0.0, hub - 0.011, 0.003), _mat(Color(0.75, 0.75, 0.78), 0.4, 0.3))
-	var lens := _cylinder(0.004, 0.005, Vector3(0.0, hub + 0.006, -0.018), _mat(Color(0.02, 0.02, 0.05), 0.05, 0.6))
-	lens.rotation_degrees.x = 90.0 - camera_tilt
-	var antenna := _cylinder(0.0006, 0.03, Vector3(0.0, hub + 0.02, 0.014), dark)
-	antenna.rotation_degrees.x = 25.0
-	var light := StandardMaterial3D.new()
-	light.albedo_color = Color(0.4, 0.0, 0.0)
-	light.emission_enabled = true
-	light.emission = Color(1.0, 0.05, 0.02)
-	light.emission_energy_multiplier = 4.0
-	_box(Vector3(0.012, 0.003, 0.002), Vector3(0.0, hub + 0.002, 0.0125), light)
-	_rotors(layout, prop_radius, big, 3, metal, false)
-
-
-## The plane: a high-wing trainer on three wheels, drawn to the measures of
-## `plane()` in crates/core/src/airframe.rs. Its control surfaces move, see
-## `set_surfaces`.
-func setup_plane(layout: PackedVector4Array, prop_radius: float) -> void:
-	var foam := _mat(Color(0.92, 0.92, 0.90), 0.7, 0.0)
-	var trim := _mat(Color(0.85, 0.20, 0.10), 0.6, 0.0)
-	var dark := _mat(Color(0.06, 0.06, 0.07), 0.6, 0.2)
-	var metal := _mat(Color(0.25, 0.26, 0.28), 0.35, 0.9)
-	size = 0.75 / RACER_REACH
-	_blur_speed = BLUR_SPEED / sqrt(2.0)
-	camera_at = Vector3(0.0, 0.17, -0.02)
-	camera_tilt = 0.0
-
-	# Fuselage: a body, a tail boom, a canopy.
-	_box(Vector3(0.10, 0.11, 0.62), Vector3(0.0, 0.0, 0.0), foam)
-	_box(Vector3(0.06, 0.06, 0.55), Vector3(0.0, 0.01, 0.56), foam)
-	_box(Vector3(0.08, 0.05, 0.18), Vector3(0.0, 0.075, -0.12), dark)
-	_box(Vector3(0.102, 0.03, 0.20), Vector3(0.0, 0.0, -0.20), trim)
-	# The wing in two halves with their dihedral; the ailerons on hinges
-	# along the outer half of the trailing edge.
-	for side in [-1.0, 1.0]:
-		var half := Node3D.new()
-		half.position = Vector3(0.0, 0.07, 0.0)
-		half.rotation_degrees.z = 4.0 * side
-		add_child(half)
-		_into = half
-		_box(Vector3(0.75, 0.022, 0.17), Vector3(0.375 * side, 0.0, -0.02), foam)
-		_box(Vector3(0.75, 0.023, 0.03), Vector3(0.375 * side, 0.0, -0.09), trim)
-		_box(Vector3(0.37, 0.022, 0.05), Vector3(0.185 * side, 0.0, 0.09), foam)
-		_hinges.append(_hinge(half, Vector3(0.56 * side, 0.0, 0.065), Vector3(0.36, 0.014, 0.05), trim, Vector3(side, 0.0, 0.0)))
-		_into = self
-	# Tailplane with the elevator, fin with the rudder.
-	_box(Vector3(0.46, 0.012, 0.08), Vector3(0.0, 0.02, 0.76), foam)
-	_hinges.append(_hinge(self, Vector3(0.0, 0.02, 0.80), Vector3(0.46, 0.010, 0.06), trim, Vector3(1.0, 0.0, 0.0)))
-	_box(Vector3(0.012, 0.19, 0.09), Vector3(0.0, 0.13, 0.76), foam)
-	_hinges.append(_hinge(self, Vector3(0.0, 0.13, 0.805), Vector3(0.010, 0.19, 0.06), trim, Vector3(0.0, 1.0, 0.0)))
-	# Three wheels on their legs.
-	for wheel in [Vector3(0.0, -0.16, -0.26), Vector3(-0.16, -0.16, 0.06), Vector3(0.16, -0.16, 0.06)]:
-		var tyre := _cylinder(0.03, 0.016, wheel, dark)
-		tyre.rotation_degrees.z = 90.0
-		var leg := _cylinder(0.004, 0.13, Vector3(wheel.x * 0.7, -0.10, wheel.z), metal)
-		leg.rotation.z = atan2(wheel.x * 0.3, 0.13)
-	_rotors(layout, prop_radius, 2.0, 2, metal, true)
-
-
-## What each of the other planes is painted: body, wing, what moves (and the
-## trim), so that they are told apart in the air. The trainer is white with
-## red.
+## What a plane without a drawing of its own is painted, by its name: body,
+## wing, what moves (and the trim).
 const PLANE_PAINT := {
 	"wing": [Color(0.10, 0.10, 0.11), Color(0.16, 0.16, 0.18), Color(0.95, 0.85, 0.10)],
 	"glider": [Color(0.94, 0.94, 0.96), Color(0.94, 0.94, 0.96), Color(0.10, 0.30, 0.75)],
@@ -349,8 +545,8 @@ const FLAP_ANGLE := 1.8
 const FLAP_CHORD := 0.28
 
 
-## Any other plane (the flying wing, the glider, the towplane, the aerobatic
-## plane), drawn from the sim's own measures of it: `shape` is
+## A plane with no drawing of its own, from the sim's own measures of it:
+## `shape` is
 ## `Drone.get_plane_shape()`. Every piece of wing, tail and fin is where the
 ## air's force on it acts, as wide and as deep as it is, raised, swept and
 ## set as it is; the fuselage runs from the nose to the tail; wheels and
@@ -518,104 +714,6 @@ static func _sweep(panels: Array, i: int) -> float:
 	return (outer.z - inner.z) / (outer.x - inner.x)
 
 
-## The helicopter: a pod with its canopy, the main shaft and rotor head, a
-## boom with the horizontal stabiliser, the fin and the tail rotor, on two
-## skids. Drawn to the measures of `heli()` in crates/core/src/airframe.rs:
-## `layout` holds the main rotor's hub, then the tail rotor's. The rotor head
-## tilts with the swashplate, see `set_surfaces`.
-func setup_heli(layout: PackedVector4Array, prop_radius: float) -> void:
-	var paint := _mat(Color(0.80, 0.10, 0.08), 0.35, 0.1)
-	var white := _mat(Color(0.92, 0.92, 0.90), 0.4, 0.0)
-	var dark := _mat(Color(0.06, 0.06, 0.07), 0.6, 0.2)
-	var metal := _mat(Color(0.55, 0.56, 0.60), 0.3, 0.9)
-	var glass := _mat(Color(0.05, 0.08, 0.12), 0.05, 0.6)
-	size = prop_radius / RACER_REACH
-	_blur_speed = BLUR_SPEED / sqrt(prop_radius / RACER_PROP)
-	var hub := Vector3(layout[0].x, layout[0].y, layout[0].z)
-	var tail := Vector3(layout[1].x, layout[1].y, layout[1].z)
-	camera_at = Vector3(0.0, 0.02, -0.40)
-	camera_tilt = 0.0
-
-	# The pod: canopy over the frame, a window at the front.
-	_box(Vector3(0.15, 0.20, 0.48), Vector3(0.0, -0.02, -0.12), paint)
-	var nose := _add(SphereMesh.new(), Vector3(0.0, -0.02, -0.36), paint)
-	nose.scale = Vector3(0.15, 0.20, 0.22)
-	var window := _add(SphereMesh.new(), Vector3(0.0, 0.03, -0.37), glass)
-	window.scale = Vector3(0.13, 0.11, 0.18)
-	_box(Vector3(0.152, 0.04, 0.30), Vector3(0.0, 0.07, -0.05), white)
-	# The frame and the motor behind the canopy, the shaft up to the head.
-	_box(Vector3(0.10, 0.16, 0.16), Vector3(0.0, 0.01, 0.17), dark)
-	_cylinder(0.008, hub.y - 0.06, Vector3(hub.x, 0.5 * (hub.y + 0.06), hub.z), metal)
-	_cylinder(0.035, 0.03, Vector3(hub.x, 0.11, hub.z), metal)
-	# The boom from the frame to the tail gearbox, sloping a little.
-	var from := Vector3(0.0, 0.05, 0.22)
-	var boom := _cylinder(0.014, from.distance_to(tail), 0.5 * (from + tail), white)
-	boom.basis = Basis(Quaternion(Vector3.UP, (tail - from).normalized()))
-	_box(Vector3(0.26, 0.006, 0.08), Vector3(0.0, 0.03, 0.62), paint)
-	_box(Vector3(0.006, 0.17, 0.10), Vector3(0.0, tail.y - 0.06, tail.z - 0.02), paint)
-	_box(Vector3(0.05, 0.04, 0.05), tail, metal)
-	# Two skids on their struts.
-	for side in [-1.0, 1.0]:
-		var skid := _cylinder(0.006, 0.56, Vector3(0.13 * side, -0.22, -0.02), metal)
-		skid.rotation_degrees.x = 90.0
-		for z in [-0.15, 0.12]:
-			var strut := _cylinder(0.006, 0.16, Vector3(0.11 * side, -0.15, z), metal)
-			strut.rotation.z = -0.25 * side
-
-	# The main rotor: a head that tilts with the swashplate, turning blades.
-	var head := Node3D.new()
-	head.position = hub
-	add_child(head)
-	_into = head
-	_cylinder(0.03, 0.02, Vector3.ZERO, metal)
-	_heli_head = head
-	_heli_rotor(prop_radius, 0.062, paint, 1.0)
-	# The tail rotor, its axis across the boom on the left.
-	var tail_mount := Node3D.new()
-	tail_mount.position = tail + Vector3(-0.03, 0.0, 0.0)
-	tail_mount.rotation_degrees.z = 90.0
-	add_child(tail_mount)
-	_into = tail_mount
-	_heli_rotor(0.125, 0.028, white, 1.0)
-	_into = self
-	_layout = PackedVector4Array([Vector4(hub.x, hub.y, hub.z, 1.0), Vector4(tail.x, tail.y, tail.z, 1.0)])
-	_turns.resize(2)
-	_turns.fill(0.0)
-
-
-## A two-bladed rotor of `radius` and `chord` turning in the node `_into`.
-func _heli_rotor(radius: float, chord: float, colour: Material, turning: float) -> void:
-	var prop := Node3D.new()
-	_into.add_child(prop)
-	var blade_mat: StandardMaterial3D = colour.duplicate()
-	blade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	for b in 2:
-		var arm := Node3D.new()
-		arm.rotation.y = PI * b
-		prop.add_child(arm)
-		var blade := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(radius - 0.03 * radius, 0.006 * radius, chord)
-		blade.mesh = mesh
-		blade.material_override = blade_mat
-		blade.position.x = 0.03 * radius + 0.5 * mesh.size.x
-		blade.rotation_degrees.x = 4.0 * turning
-		arm.add_child(blade)
-		_meshes.append(blade)
-	_props.append(prop)
-	_blades.append(blade_mat)
-	var disc_mat := StandardMaterial3D.new()
-	disc_mat.albedo_color = Color(blade_mat.albedo_color, 0.0)
-	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	disc_mat.roughness = 0.6
-	var disc := _cylinder(radius, 0.002, Vector3.ZERO, disc_mat)
-	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_meshes.erase(disc)
-	_discs.append(disc_mat)
-	_disc_nodes.append(disc)
-
-
 ## A control surface: a flat piece hanging behind its hinge line at `at`,
 ## which turns about `axis`.
 func _hinge(parent: Node3D, at: Vector3, piece: Vector3, mat: Material, axis: Vector3) -> Node3D:
@@ -629,21 +727,13 @@ func _hinge(parent: Node3D, at: Vector3, piece: Vector3, mat: Material, axis: Ve
 	return hinge
 
 
-## Move the plane's control surfaces: `surfaces` is `Drone.get_surfaces()`.
+## Move what the servos move: `surfaces` is `Drone.get_surfaces()`.
 func set_surfaces(surfaces: PackedFloat32Array) -> void:
 	if _heli_head != null:
-		# The swashplate's tilt from the three servos (surfaces 0 to 2):
-		# the disc follows it.
-		var forward := 0.0
-		var right := 0.0
-		for i in 3:
-			var at := deg_to_rad(SWASH_SERVOS[i])
-			forward -= 2.0 / 3.0 * surfaces[i] * cos(at)
-			right -= 2.0 / 3.0 * surfaces[i] * sin(at)
-		_heli_head.rotation = Vector3(-deg_to_rad(SERVO_PITCH) * forward, 0.0, -deg_to_rad(SERVO_PITCH) * right)
+		_heli_head.steer(surfaces)
 		return
-	# A plane drawn from its own measures: each surface as far as its
-	# channels together move it, each airbrake as far out as its channel.
+	# Each surface as far as its channels together move it, each airbrake
+	# as far out as its channel.
 	for flap in _flaps:
 		var mix: PackedVector2Array = flap.get_meta("mix")
 		var change := 0.0
@@ -656,6 +746,9 @@ func set_surfaces(surfaces: PackedFloat32Array) -> void:
 	for blade in _brakes:
 		var out := clampf(surfaces[int(blade.get_meta("channel"))], 0.0, 1.0)
 		blade.position.y = float(blade.get_meta("in")) + float(blade.get_meta("rise")) * out
+	# Rudder right, the wheel turns right.
+	if _nose_wheel != null:
+		_nose_wheel.basis = Basis(Vector3.UP, -_nose_steer * clampf(surfaces[2], -1.0, 1.0))
 	if _hinges.size() < 4:
 		return
 	# Left aileron, right aileron, elevator, rudder; full throw is 25 degrees.
@@ -673,6 +766,13 @@ func update(speeds: PackedFloat32Array, delta: float) -> void:
 		var speed := absf(speeds[i])
 		# Clockwise seen from above is a negative turn about +Y.
 		_turns[i] = fposmod(_turns[i] - _layout[i].w * speed * delta, TAU)
+		if _rests_level and speed < REST_BELOW:
+			# Stopped (the motor's brake holds it), a two-blade prop is
+			# knocked level by the ground it would else stand in: it swings
+			# to the nearer of the two ways its blades (made along its own
+			# X) lie level.
+			var level := roundf(_turns[i] / PI) * PI
+			_turns[i] = fposmod(move_toward(_turns[i], level, REST_SWING * delta), TAU)
 		_props[i].rotation.y = _turns[i]
 		var blur := clampf(speed / _blur_speed, 0.0, 1.0)
 		_blades[i].albedo_color.a = _blade_alpha * (1.0 - 0.85 * blur)

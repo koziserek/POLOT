@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::usb_ports::Board;
+
 /// One lock for each board, held by whoever has its port open (the
 /// receiver bridge while it reads, hardware in the loop while it opens it),
 /// so that a board changes hands only once the last holder has let go.
@@ -24,31 +26,38 @@ pub(crate) fn board_lock(path: &Path) -> Arc<Mutex<()>> {
 }
 
 /// The flight controllers running Betaflight that are plugged in, in a
-/// steady order.
+/// steady order: those the system lists under names that say so, which hold
+/// each board's serial number too.
 #[cfg(target_os = "linux")]
-pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir("/dev/serial/by-id")
+pub(crate) fn boards() -> Vec<Board> {
+    let mut found: Vec<Board> = std::fs::read_dir("/dev/serial/by-id")
         .map(|dir| {
             dir.filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.to_lowercase().contains("betaflight"))
+                .filter_map(|e| {
+                    let path = e.path();
+                    let port = std::fs::canonicalize(&path).ok();
+                    let port = port.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str());
+                    crate::usb_ports::board_by_id(path.clone(), port)
                 })
                 .collect()
         })
         .unwrap_or_default();
-    found.sort();
+    found.sort_by(|a, b| a.path.cmp(&b.path));
     found
 }
 
-/// The USB serial devices plugged in, in a steady order: a flight controller
-/// is one of them, but macOS does not say which by name (whoever opens one
-/// asks it). The `cu` devices, which open without waiting for a carrier.
+/// The flight controllers that may be plugged in, in a steady order: of the
+/// USB serial devices (the `cu` ones, which open without waiting for a
+/// carrier), those the system says are Betaflight boards by their USB
+/// numbers and names (`usb_ports`). None is opened to find out, and no
+/// other port is ever written to unless the pilot names it.
 #[cfg(target_os = "macos")]
-pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir("/dev")
+pub(crate) fn boards() -> Vec<Board> {
+    // What was last found, for the device files there were then: the
+    // system is asked again only when those have changed (asking starts a
+    // program, and the receiver's reader looks every second).
+    static LAST: Mutex<Option<(Vec<PathBuf>, Vec<Board>)>> = Mutex::new(None);
+    let mut files: Vec<PathBuf> = std::fs::read_dir("/dev")
         .map(|dir| {
             dir.filter_map(|e| e.ok())
                 .map(|e| e.path())
@@ -56,8 +65,31 @@ pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default();
-    found.sort();
-    found
+    files.sort();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let mut last = LAST.lock().unwrap();
+    if let Some((_, boards)) = last.as_ref().filter(|(for_files, _)| *for_files == files) {
+        return boards.clone();
+    }
+    let listing = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-r", "-c", "IOUSBHostDevice", "-l", "-w", "0"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let ports: Vec<_> =
+        crate::usb_ports::ports_in_ioreg(&listing).into_iter().filter(|p| files.contains(&p.path)).collect();
+    let boards = crate::usb_ports::plausible_boards(&ports);
+    *last = Some((files, boards.clone()));
+    boards
+}
+
+/// Their ports alone.
+pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
+    boards().into_iter().map(|b| b.path).collect()
 }
 
 /// A serial port opened raw.

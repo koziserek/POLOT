@@ -3,7 +3,8 @@ extends SceneTree
 ##   godot --headless --path godot -s tests/flight_log_test.gd
 ## A drone armed and flown for two seconds with its flight written down,
 ## a moment marked: the file is there, with its header, a row every 10 ms
-## from the arming on, the mark in its column and the controller in the last. Also that main.gd
+## from the arming on, the mark in its column and the controller in the last,
+## and the lines that are not rows (what was flown, a note, the end). Also that main.gd
 ## (which starts the log and marks on full stop) still compiles. Quits with 1 if a
 ## check failed.
 
@@ -28,6 +29,7 @@ func _run() -> void:
 	_check("main.gd compiles", (load("res://main.gd") as GDScript).can_instantiate())
 	var stem := OS.get_cache_dir().path_join("polot-flight-log-test-%d" % OS.get_process_id())
 	var drone: Node3D = ClassDB.instantiate("Drone")
+	drone.set_flight_log_about("map=res://maps/nowhere.tscn; craft=racer")
 	drone.start_flight_log(stem)
 	root.add_child(drone)
 	await _seconds(0.3)
@@ -37,14 +39,24 @@ func _run() -> void:
 	await _seconds(0.2)
 	drone.set_sticks(0.6, 0.0, 0.0, 0.0)
 	await _seconds(1.0)
+	drone.note_in_flight_log("race lap=1")
 	var mark: int = drone.mark_moment()
 	_check("the first mark is number 1", mark == 1)
 	await _seconds(1.0)
 	_check("the log is where it was asked for", drone.get_flight_log_path() == stem + ".csv", drone.get_flight_log_path())
 	drone.stop_flight_log()
 	var text := FileAccess.get_file_as_string(stem + ".csv")
-	var lines := text.strip_edges().split("\n")
-	_check("the header first", lines.size() > 0 and lines[0].begins_with("time_s,armed,mode,") and lines[0].ends_with(",mark,controller"))
+	var all := text.strip_edges().split("\n")
+	# Lines that begin with # are not rows: the first says what the file is
+	# (and, from the game, what was flown), the last that it was closed.
+	_check("what it is first", all.size() > 0 and all[0] == "# POLOT flight log 2; map=res://maps/nowhere.tscn; craft=racer", all[0])
+	_check("how much there is last", all[all.size() - 1].begins_with("# end; rows=") and all[all.size() - 1].ends_with("; marks=1; race lap=1"), all[all.size() - 1])
+	var lines := PackedStringArray()
+	for line in all:
+		if not line.begins_with("#"):
+			lines.append(line)
+	_check("a note is on a line of its own", all.size() == lines.size() + 3 and all.has("# race lap=1"))
+	_check("the header next", lines.size() > 0 and all[1] == lines[0] and lines[0].begins_with("time_s,armed,mode,") and lines[0].ends_with(",on_ground,mark,controller"))
 	var rows := lines.size() - 1
 	# About 2.2 s armed, at 100 rows a second.
 	_check("a row every 10 ms", rows > 180 and rows < 260, "(%d rows)" % rows)

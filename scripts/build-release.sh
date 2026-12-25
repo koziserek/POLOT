@@ -30,6 +30,18 @@
 # there (godot/maps/citadel_v2/fab/, made by tools/bake_citadel_v2.gd and
 # not in the repository); without them it is left off the start screen.
 #
+# With it, in a folder licences/ (in the Mac's app: Contents/Resources),
+# the licences of everything in the build that is other people's: Godot's
+# and those of what is built into Godot, written out by the engine itself
+# (godot/licences.gd), those of the Rust crates in the library
+# (scripts/rust-licences.py), Terrain3D's, the sea's, and POLOT's own. The
+# build stops if any of them cannot be made.
+#
+# GitHub takes files of up to 2 GiB each in a release: an archive larger
+# than 1.9 GiB is cut into pieces of that size, NAME.part-0, NAME.part-1 and
+# so on, and how to join them is printed. Beside every archive goes
+# NAME.sha256, to check the pieces and the whole (sha256sum -c).
+#
 # Needs Nix (as the rest of this project does on this machine): it brings
 # cargo-zigbuild, which links the library against glibc 2.31 so that it
 # loads on systems older than the one it was built on (the Steam Runtime
@@ -49,24 +61,69 @@ for arg in "$@"; do
 done
 if [ $WINDOWS = 1 ]; then
 	OUT=$ROOT/dist/POLOT-windows
+	TARGET=x86_64-pc-windows-gnu
 	PRESET=Windows
 	EXE=POLOT.exe
 	LIB=polot_godot.dll
 	TERRAIN=libterrain.windows.release.x86_64.dll
 elif [ $MACOS = 1 ]; then
 	OUT=$ROOT/dist/POLOT-macos
+	TARGET=aarch64-apple-darwin
 	PRESET=macOS
 	EXE=POLOT.zip
 	LIB=libpolot_godot.dylib
 	TERRAIN=libterrain.macos.release.framework
 else
 	OUT=$ROOT/dist/POLOT-linux
+	TARGET=x86_64-unknown-linux-gnu
 	PRESET=Linux
 	EXE=POLOT.x86_64
 	LIB=libpolot_godot.so
 	TERRAIN=libterrain.linux.release.x86_64.so
 fi
 cd "$ROOT"
+
+# The most one file of a release may weigh, bytes: 1.9 GiB, under GitHub's
+# 2 GiB. (POLOT_PART_BYTES: another size, to try the cutting out.)
+MOST=${POLOT_PART_BYTES:-2040109465}
+
+# Leave `$1` (an archive) as files a release takes: whole if it is small
+# enough, else cut into $1.part-0, $1.part-1 and so on, the whole removed.
+# Either way $1.sha256 lists the checksums, of the pieces and of the whole.
+# `$2` is the system it is for: the way to join the pieces differs.
+in_parts() {
+	archive=$1
+	folder=$(dirname "$archive")
+	name=$(basename "$archive")
+	[ -s "$archive" ] || { echo "No archive $archive to hand out"; return 1; }
+	# (Pieces of an earlier, larger build.)
+	find "$folder" -maxdepth 1 -name "$name.part-*" -delete
+	size=$(wc -c <"$archive")
+	if [ "$size" -le "$MOST" ]; then
+		(cd "$folder" && sha256sum "$name" >"$name.sha256")
+		echo "$name: $size bytes, one file (checksum in $name.sha256)."
+		return 0
+	fi
+	# (One figure after "part-": ten pieces at most, 19 GiB.)
+	(cd "$folder" && sha256sum "$name" >"$name.sha256.whole" \
+		&& split -b "$MOST" -d -a 1 "$name" "$name.part-" \
+		&& sha256sum "$name".part-* >"$name.sha256" \
+		&& cat "$name.sha256.whole" >>"$name.sha256" \
+		&& rm -f "$name.sha256.whole" "$name")
+	pieces=$(cd "$folder" && ls "$name".part-*)
+	echo "$name: $size bytes, more than a release takes in one file: cut into"
+	for piece in $pieces; do
+		echo "  $piece  ($(wc -c <"$folder/$piece") bytes)"
+	done
+	echo "with their checksums and the whole's in $name.sha256. To join them:"
+	if [ "$2" = windows ]; then
+		echo "  copy /b $(echo "$pieces" | tr '\n' ' ' | sed 's/ $//; s/ /+/g') $name"
+		echo "(in the Command Prompt; in PowerShell put  cmd /c  before it)."
+	else
+		echo "  cat $name.part-* > $name"
+	fi
+	echo "To check them first:  sha256sum -c --ignore-missing $name.sha256"
+}
 
 # What is in the game's folder and not in the repository goes into the build:
 # nothing should be there but what is ignored on purpose.
@@ -188,9 +245,45 @@ if [ -d Music ]; then
 		cp -r Music "$OUT/Music"
 	fi
 fi
+# The citadel's map for QGroundControl (scripts/qgc-map.sh draws it; 750 MB),
+# where the game's map server (godot/map_server.gd) looks for it.
+if [ -d dist/qgc/citadel/tiles ]; then
+	if [ $MACOS = 1 ]; then
+		cp -r dist/qgc/citadel/tiles "$OUT/POLOT.app/Contents/Resources/qgc-tiles"
+	else
+		cp -r dist/qgc/citadel/tiles "$OUT/qgc-tiles"
+	fi
+else
+	echo "No map tiles in dist/qgc/citadel/tiles: the build goes without the citadel's map for QGroundControl (scripts/qgc-map.sh draws it)."
+fi
 cp LICENSE "$OUT/LICENSE"
-# The missions for QGroundControl (see the README there).
+# The missions for QGroundControl (docs/autonomy.md, "Missions with QGroundControl").
 cp -r missions "$OUT/missions"
+
+# The licences of what is in the build: beside the program, and in a Mac's
+# app, which is moved about alone. "Licences" on the start screen shows what
+# is in this folder (godot/licences.gd).
+if [ $MACOS = 1 ]; then
+	NOTICES=$OUT/POLOT.app/Contents/Resources/licences
+else
+	NOTICES=$OUT/licences
+fi
+mkdir -p "$NOTICES"
+cp LICENSE "$NOTICES/POLOT-LICENSE.txt"
+# Godot's, and those of what is built into it, as the engine itself gives
+# them (this Godot is of the same version as the templates the build is
+# made from: see VERSION above).
+godot --headless --audio-driver Dummy -s "$ROOT/godot/licences.gd" -- --write="$NOTICES/Godot-Engine.txt" >"$ROOT/dist/licences.log" 2>&1 \
+	|| { cat "$ROOT/dist/licences.log"; echo "Godot's licences could not be written out: no build without them"; exit 1; }
+grep -q "Godot Engine contributors" "$NOTICES/Godot-Engine.txt" && grep -q "^The licences in full" "$NOTICES/Godot-Engine.txt" \
+	|| { echo "Godot's licences came out wrong ($NOTICES/Godot-Engine.txt): no build without them"; exit 1; }
+# Those of the Rust crates in the library, for the system it was built for.
+nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#python3 -c sh -c '
+	cargo metadata --format-version 1 --locked --filter-platform "$1" | python3 scripts/rust-licences.py polot-godot >"$2"
+' sh "$TARGET" "$NOTICES/Rust-crates.txt" \
+	|| { echo "The Rust crates' licences could not be listed: no build without them"; exit 1; }
+grep -q "^The licence texts the crates come with" "$NOTICES/Rust-crates.txt" \
+	|| { echo "The Rust crates' licences came out wrong ($NOTICES/Rust-crates.txt): no build without them"; exit 1; }
 # (Not in the Windows and Mac builds, which leave it out to stay under 2 GiB.)
 if [ $WINDOWS = 0 ] && [ $MACOS = 0 ] && [ -f godot/bistro/ATTRIBUTION ]; then
 	# The level is CC BY 4.0: its credits go wherever it goes.
@@ -198,15 +291,18 @@ if [ $WINDOWS = 0 ] && [ $MACOS = 0 ] && [ -f godot/bistro/ATTRIBUTION ]; then
 		echo "The Bistro was fetched with its sounds, one of which may not be sold: run scripts/fetch-bistro.sh --silence first"
 		exit 1
 	fi
-	mkdir -p "$OUT/credits"
-	cp godot/bistro/ATTRIBUTION "$OUT/credits/Bistro-ATTRIBUTION.txt"
-	cp godot/bistro/LICENSE-ASSETS "$OUT/credits/Bistro-LICENSE-ASSETS.txt"
-	printf '%s\n' "The Bistro map is \"Bistro-Demo-Tweaked\" by John James Gutib, built from Logan Preshaw's Godot port of the Amazon Lumberyard Bistro (CC BY 4.0). It is here without the sounds its attribution lists, and lit and made solid by POLOT's own script." >"$OUT/credits/Bistro-README.txt"
+	cp godot/bistro/ATTRIBUTION "$NOTICES/Bistro-ATTRIBUTION.txt"
+	cp godot/bistro/LICENSE-ASSETS "$NOTICES/Bistro-LICENSE-ASSETS.txt"
+	printf '%s\n' "The Bistro map is \"Bistro-Demo-Tweaked\" by John James Gutib, built from Logan Preshaw's Godot port of the Amazon Lumberyard Bistro (CC BY 4.0). It is here without the sounds its attribution lists, and lit and made solid by POLOT's own script." >"$NOTICES/Bistro-README.txt"
 fi
-mkdir -p "$OUT/credits"
-cp godot/maps/shore/LICENSE.txt "$OUT/credits/Shoreline-and-Ocean-Waves-LICENSE.txt"
-cp godot/maps/shore/ocean/LICENSE.txt "$OUT/credits/GodotOceanWaves-LICENSE.txt"
-cp godot/addons/terrain_3d/LICENSE.txt "$OUT/credits/Terrain3D-LICENSE.txt"
+cp godot/maps/shore/LICENSE.txt "$NOTICES/Shoreline-and-Ocean-Waves-LICENSE.txt"
+cp godot/maps/shore/ocean/LICENSE.txt "$NOTICES/GodotOceanWaves-LICENSE.txt"
+cp godot/addons/terrain_3d/LICENSE.txt "$NOTICES/Terrain3D-LICENSE.txt"
+# The start screen's typefaces (SIL Open Font License).
+cp godot/ui/fonts/BarlowCondensed-OFL.txt godot/ui/fonts/IBMPlexSans-OFL.txt "$NOTICES/"
+for notice in POLOT-LICENSE Godot-Engine Rust-crates Terrain3D-LICENSE Shoreline-and-Ocean-Waves-LICENSE GodotOceanWaves-LICENSE; do
+	[ -s "$NOTICES/$notice.txt" ] || { echo "No $notice.txt among the licences: no build without it"; exit 1; }
+done
 if [ $WINDOWS = 1 ]; then
 	RUN="Run POLOT.exe. It needs 64-bit Windows 10 or 11 and a graphics card
 with Vulkan. Windows may warn that it does not know the program (it is not
@@ -225,10 +321,28 @@ Betaflight on a flight controller of your own, plugged in by USB with
 POLOT's firmware on it. ArduPilot, PX4, Rotorflight and Betaflight without
 a board need the Linux version."
 else
-	RUN="Run ./POLOT.x86_64. It needs a graphics card with Vulkan."
+	RUN="Run ./POLOT.x86_64. It needs a graphics card with Vulkan.
+
+On a Wayland desktop it runs through XWayland. To have it talk to Wayland
+itself:  POLOT_DISPLAY=wayland ./POLOT.sh  (or ./POLOT.x86_64
+--display-driver wayland; if Wayland cannot be had it goes back to X11 by
+itself). Tried on one computer only (KDE, NVIDIA): it flies the same there,
+but every other time the program did not end on quitting and had to be
+killed, which is why it is not the usual way."
+	# The way in for that: POLOT_DISPLAY names Godot's display driver.
+	cat >"$OUT/POLOT.sh" <<'SH'
+#!/bin/sh
+# Starts POLOT. POLOT_DISPLAY=wayland (or x11) chooses how it talks to the
+# desktop; without it, Godot's own choice (X11, on Wayland through XWayland).
+# Anything given here goes to the game.
+exec "$(dirname "$0")/POLOT.x86_64" ${POLOT_DISPLAY:+--display-driver "$POLOT_DISPLAY"} "$@"
+SH
+	chmod +x "$OUT/POLOT.sh"
 fi
 STATIONS="Music/ here"
 [ $MACOS = 0 ] || STATIONS="POLOT.app/Contents/Resources/Music (Show Package Contents)"
+LICENCES="The folder licences/"
+[ $MACOS = 0 ] || LICENCES="POLOT.app/Contents/Resources/licences"
 cat >"$OUT/README.txt" <<TXT
 POLOT: a flight simulator for FPV drones
 
@@ -241,7 +355,13 @@ Space arms. F1 in flight lists every key.
 
 Folders of music put into $STATIONS are the radio's stations.
 
-The folder credits/ names what in here is other people's work.
+"Map server for QGroundControl" on the start screen serves the citadel's
+map to QGroundControl on this computer; the address to give it is shown
+beside the switch.
+
+$LICENCES names what in here is other people's work, with
+its licences: the Godot Engine and what is built into it, the Rust crates,
+Terrain3D, the sea. "Licences" on the start screen shows the same.
 
 This is an early version. POLOT is free software under the GNU General
 Public License, version 3 (see LICENSE); its source is at
@@ -250,15 +370,18 @@ TXT
 if [ $WINDOWS = 1 ]; then
 	rm -f "$ROOT/dist/POLOT-windows.zip"
 	(cd "$ROOT/dist" && nix shell nixpkgs#zip -c zip -qr POLOT-windows.zip POLOT-windows)
-	du -sh "$OUT" "$ROOT/dist/POLOT-windows.zip"
+	du -sh "$OUT"
+	in_parts "$ROOT/dist/POLOT-windows.zip" windows
 elif [ $MACOS = 1 ]; then
 	# Signed last, when nothing in the app changes any more.
 	nix develop "$ROOT#macos" -c rcodesign sign "$OUT/POLOT.app" >"$ROOT/dist/codesign.log" 2>&1 \
 		|| { echo "Signing failed: see dist/codesign.log"; tail -20 "$ROOT/dist/codesign.log"; exit 1; }
 	rm -f "$ROOT/dist/POLOT-macos.zip"
 	(cd "$ROOT/dist" && nix shell nixpkgs#zip -c zip -qry POLOT-macos.zip POLOT-macos)
-	du -sh "$OUT" "$ROOT/dist/POLOT-macos.zip"
+	du -sh "$OUT"
+	in_parts "$ROOT/dist/POLOT-macos.zip" macos
 else
 	tar -C "$ROOT/dist" -czf "$ROOT/dist/POLOT-linux.tar.gz" POLOT-linux
-	du -sh "$OUT" "$ROOT/dist/POLOT-linux.tar.gz"
+	du -sh "$OUT"
+	in_parts "$ROOT/dist/POLOT-linux.tar.gz" linux
 fi

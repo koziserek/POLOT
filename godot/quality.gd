@@ -16,7 +16,7 @@ const Picture := preload("res://picture.gd")
 const CHOICES := {
 	"auto": "Automatic: chosen by the graphics card",
 	"high": "High: everything, for a strong graphics card",
-	"medium": "Medium: lighter shadows and occlusion, plants not as far",
+	"medium": "Medium: lighter shadows, no occlusion, plants not as far",
 	"low": "Low: two shadow ranges, no occlusion, sparse plants, plain upscaling",
 	"air": "MacBook Air (M3): as Low but smoothed in time, and held to 60 frames a second to stay cool",
 }
@@ -44,7 +44,7 @@ const VALUES := {
 		"ssao": true, "ssao_quality": 2, "glow": true, "lod": 1.0, "anisotropy": 2, "cover_reach": 1.0, "cover_density": 1.0,
 		"lanterns": 64, "lantern_shadows": 16, "max_fps": 0},
 	"medium": {"smoothing": "fsr2-0.67", "shadow_size": 4096, "shadow_filter": 2, "shadow_ranges": 4, "shadow_reach": 0.75,
-		"ssao": true, "ssao_quality": 1, "glow": true, "lod": 2.0, "anisotropy": 2, "cover_reach": 0.8, "cover_density": 0.75,
+		"ssao": false, "ssao_quality": 0, "glow": true, "lod": 2.0, "anisotropy": 2, "cover_reach": 0.8, "cover_density": 0.75,
 		"lanterns": 64, "lantern_shadows": 8, "max_fps": 0},
 	"low": {"smoothing": "fsr1-0.67", "shadow_size": 4096, "shadow_filter": 1, "shadow_ranges": 2, "shadow_reach": 0.5,
 		"ssao": false, "ssao_quality": 0, "glow": true, "lod": 3.0, "anisotropy": 1, "cover_reach": 0.6, "cover_density": 0.5,

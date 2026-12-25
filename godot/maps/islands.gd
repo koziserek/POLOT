@@ -20,6 +20,7 @@ const Sea := preload("res://maps/shore/shore_sim.gd")
 const Vegetation := preload("res://maps/vegetation.gd")
 const Kit := preload("res://maps/course_kit.gd")
 const SunShadow := preload("res://maps/sun_shadow.gd")
+const Loading := preload("res://loading.gd")
 const TEX := "res://maps/shore/tex/"
 
 ## The simulated sea: cells per side, a metre each, centred on the origin.
@@ -28,8 +29,10 @@ const HALF := 1024.0
 ## Deep enough that the swell crosses the open water without steepening
 ## into a bore: that is for the shallows.
 const OPEN_DEPTH := 32.0
-## Seconds of sea run before the first picture, so the swell is already
-## breaking on the shores when the flight starts.
+## Seconds of sea run before the map is seen, so the swell is already
+## breaking on the shores when the flight starts. The card needs seconds for
+## it (some five on a fast one, many more on a small one): it is done over
+## the first pictures, behind the loading screen (`_cover`).
 const RUN_AHEAD := 100.0
 ## The open water goes on this far beyond the simulated sea.
 const HORIZON := 45000.0
@@ -72,6 +75,10 @@ const FIELD := Vector2(52.0, 46.0)
 const FIELD_HEIGHT := 4.4
 
 var sea: Node
+## The loading screen again, over the flight, while the swell comes in, and
+## its bar.
+var _cover: CanvasLayer
+var _cover_bar: ProgressBar
 ## The chop the wind raises on the open water (shore/ocean/).
 var _wind_sea: WaveGenerator
 var _wind_waves: Array[WaveCascadeParameters] = []
@@ -394,6 +401,8 @@ func _build_sea() -> void:
 	sea.start(CELLS, 1.0, _corners)
 	if not OS.has_environment("POLOT_SEA_COLD"):
 		sea.run_ahead(RUN_AHEAD)
+		if sea.ahead() < 1.0:
+			_cover_the_view()
 
 	# The surface: fine squares over the simulated sea, then ever wider ones
 	# out to the horizon.
@@ -518,12 +527,51 @@ func _raise_wind_sea(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("wind_sea", 1.0)
 
 
+## The loading screen over the whole window, above all the flight draws,
+## until the sea has been run ahead: what is under it is a sea still at
+## rest. Its bar goes on from where the loading screen's stopped.
+func _cover_the_view() -> void:
+	_cover = CanvasLayer.new()
+	_cover.name = "IslandsSeaCover"
+	_cover.layer = 128
+	var screen := Control.new()
+	_cover.add_child(screen)
+	_cover_bar = Loading.lay_out(screen, scene_file_path if scene_file_path != "" else "islands",
+			"The swell is coming in to the shores")[0]
+	_cover_bar.value = Loading.SET_UP
+	# On the window itself, not on this map: with two players the map is in
+	# one player's half. (Later: the window is still being put together.)
+	get_tree().root.add_child.call_deferred(_cover)
+
+
+## Whether the loading screen is still over the view: the flight stands
+## still meanwhile, and nothing arms it (main.gd, `_hold_for_map`).
+func covers_the_view() -> bool:
+	return _cover != null
+
+
+func _uncover() -> void:
+	if _cover:
+		_cover.queue_free()
+		_cover = null
+		_cover_bar = null
+
+
 func _process(delta: float) -> void:
+	if _cover:
+		var done: float = sea.ahead()
+		_cover_bar.value = lerpf(Loading.SET_UP, 1.0, done)
+		if done < 1.0:
+			# The wind's sea waits too: it starts when the view opens, as it
+			# did when all this was done before the first picture.
+			return
+		_uncover()
 	if _wind_sea:
 		_wind_sea.update(delta, _wind_waves)
 
 
 func _exit_tree() -> void:
+	_uncover()
 	# The maps go back before the generator that owns them.
 	_wind_disp.texture_rd_rid = RID()
 	_wind_norm.texture_rd_rid = RID()

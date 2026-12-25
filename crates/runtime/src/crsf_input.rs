@@ -20,8 +20,11 @@
 //! with its receiver's channels, whatever kind of receiver it has, and needs
 //! no unplugging to go over to flying the craft itself.
 //!
-//! `POLOT_RECEIVER` chooses the port: a path, `off`, or (the default)
-//! the first Betaflight board found under `/dev/serial/by-id`.
+//! No board is touched unasked: one that is only plugged in is never
+//! opened. The pilot chooses the receiver as the device to fly with on the
+//! start screen, and there which board if there are several (remembered by
+//! the board's serial number, not by its port); only then is that board
+//! bridged. `POLOT_RECEIVER` names a port outright (a path), or is `off`.
 //!
 //! A receiver that has never met the radio has to be bound to it once. With
 //! `POLOT_RECEIVER_BIND=1` the receiver is told to go into its bind mode
@@ -30,12 +33,13 @@
 //! The receiver remembers the radio from then on.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::input::{InputHub, InputMap, ReceiverSwitches, RECEIVER, RECEIVER_FLYING};
 use crate::serial::Port;
+use crate::usb_ports::Board;
 
 /// Baud rate of a CRSF receiver's UART.
 const BAUD: u32 = 420_000;
@@ -63,16 +67,23 @@ pub fn spawn(hub: &Arc<InputHub>) {
         .spawn(move || {
             crate::sched::make_responsive();
             while hub.strong_count() > 0 && !crate::readers_stopping() {
-                let found = if choice.is_empty() || choice == "auto" {
-                    crate::serial::betaflight_boards()
+                // A port named outright is used as asked; otherwise only
+                // what the system says is a Betaflight board is looked at.
+                let named = !(choice.is_empty() || choice == "auto");
+                let found = if named {
+                    vec![Board { path: PathBuf::from(&choice), id: String::new(), label: choice.clone() }]
                 } else {
-                    vec![PathBuf::from(&choice)]
+                    crate::serial::boards()
                 };
-                for path in found {
-                    // Only listened to if it may be flown with. (Ordinary
-                    // Betaflight on Linux always is: it stays bridged.)
+                for board in found {
+                    let path = board.path.clone();
+                    note_board(&board);
+                    // Only opened, and only then written to, if the pilot
+                    // has chosen to fly with it: a board that is merely
+                    // plugged in (to charge, to be set up) is left alone.
                     let wanted = hub.upgrade().is_some_and(|h| wanted(&h.map(), &path));
-                    if !wanted && (!cfg!(target_os = "linux") || crate::betaflight_hitl::is_known(&path)) {
+                    let asked_for = named && cfg!(target_os = "linux") && !crate::betaflight_hitl::is_known(&path);
+                    if !wanted && !asked_for {
                         continue;
                     }
                     // Held while the port is open: hardware in the loop waits
@@ -103,16 +114,43 @@ pub fn board_present() -> bool {
     }
 }
 
-/// Whether the receiver of the board on `path` may be flown with. Elsewhere
-/// than on Linux the system does not say which serial port is a Betaflight
-/// board's, so none is written to unless the pilot has chosen the receiver,
-/// or it has been found to be a board (it has flown the craft, say).
-pub(crate) fn wanted(map: &InputMap, path: &std::path::Path) -> bool {
-    may_fly_with(map, cfg!(target_os = "linux") || crate::betaflight_hitl::is_known(path))
+/// The boards plugged in whose receiver could be flown with, for the pilot
+/// to choose among: none with the receiver switched off or a port named
+/// outright (`POLOT_RECEIVER`).
+pub fn boards() -> Vec<Board> {
+    match std::env::var("POLOT_RECEIVER").as_deref() {
+        Ok("") | Ok("auto") | Err(_) => crate::serial::boards(),
+        _ => Vec::new(),
+    }
 }
 
-fn may_fly_with(map: &InputMap, a_board: bool) -> bool {
-    map.device == RECEIVER || (a_board && map.takes_receiver())
+/// What each port looked at is known by (`Board::id`): empty for one the
+/// pilot named outright.
+static IDS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+fn note_board(board: &Board) {
+    let mut ids = IDS.lock().unwrap();
+    ids.retain(|(path, _)| path != &board.path);
+    ids.push((board.path.clone(), board.id.clone()));
+}
+
+/// Whether the receiver of the board on `path` may be flown with: only if
+/// the pilot has chosen the receiver as the device, and this board if one
+/// is named (`InputMap::receiver_board`), or the board is one the pilot has
+/// flown the craft with (a hardware-in-the-loop build, found to be one when
+/// it was started) and no other device is chosen. Until then nothing is
+/// sent to it, on any system: a board that is only plugged in is not ours.
+pub(crate) fn wanted(map: &InputMap, path: &std::path::Path) -> bool {
+    let ids = IDS.lock().unwrap();
+    let id = ids.iter().find(|(p, _)| p == path).map_or("", |(_, id)| id.as_str());
+    may_fly_with(map, crate::betaflight_hitl::is_known(path), id)
+}
+
+/// `flown`: whether the board has flown the craft for this pilot. `id`:
+/// what the board is known by, empty if the pilot named its port outright.
+fn may_fly_with(map: &InputMap, flown: bool, id: &str) -> bool {
+    let this_one = map.receiver_board.is_empty() || id.is_empty() || map.receiver_board == id;
+    this_one && (map.device == RECEIVER || (flown && map.takes_receiver()))
 }
 
 /// How a board's receiver is to be read.
@@ -144,7 +182,8 @@ fn bridge(port: &Port, path: &std::path::Path) -> Option<Way> {
         return Some(if flying { Way::AfterRestart } else { Way::HardwareInTheLoop });
     }
     // Nothing is typed at a board known to be one that was slow to answer,
-    // nor at what may be no flight controller at all.
+    // nor, where the system does not name Betaflight boards as such, at
+    // what may be no flight controller at all.
     if crate::betaflight_hitl::is_known(path) || !cfg!(target_os = "linux") {
         return None;
     }
@@ -465,12 +504,40 @@ mod tests {
     }
 
     #[test]
-    fn a_port_that_may_be_no_board_is_left_alone_until_chosen() {
-        let named = |device: &str| InputMap { device: device.into(), ..InputMap::default() };
-        assert!(!may_fly_with(&named(""), false));
-        assert!(may_fly_with(&named(""), true));
-        assert!(may_fly_with(&named(RECEIVER), false));
-        assert!(!may_fly_with(&named("Some Radio"), true));
+    fn a_board_is_left_alone_until_the_pilot_chooses_it() {
+        let named = |device: &str, board: &str| InputMap {
+            device: device.into(),
+            receiver_board: board.into(),
+            ..InputMap::default()
+        };
+        // Whichever device is found: no board that is merely plugged in,
+        // only one the pilot has flown the craft with.
+        assert!(!may_fly_with(&named("", ""), false, "usb-Betaflight_A"));
+        assert!(may_fly_with(&named("", ""), true, "usb-Betaflight_A"));
+        // The receiver chosen: the board named, and no other, even one
+        // that has flown; with none named, whichever is found.
+        assert!(may_fly_with(&named(RECEIVER, "usb-Betaflight_A"), false, "usb-Betaflight_A"));
+        assert!(!may_fly_with(&named(RECEIVER, "usb-Betaflight_A"), false, "usb-Betaflight_B"));
+        assert!(!may_fly_with(&named(RECEIVER, "usb-Betaflight_A"), true, "usb-Betaflight_B"));
+        assert!(may_fly_with(&named(RECEIVER, ""), false, "usb-Betaflight_B"));
+        // A port the pilot named outright is the one asked for.
+        assert!(may_fly_with(&named(RECEIVER, "usb-Betaflight_A"), false, ""));
+        // Another device chosen: no board at all.
+        assert!(!may_fly_with(&named("Some Radio", ""), true, "usb-Betaflight_A"));
+    }
+
+    #[test]
+    fn a_board_noted_is_wanted_by_what_it_is_known_by() {
+        let board = |path: &str, id: &str| Board { path: path.into(), id: id.into(), label: String::new() };
+        note_board(&board("/dev/polot-test-a", "A"));
+        note_board(&board("/dev/polot-test-b", "B"));
+        let map = InputMap { device: RECEIVER.into(), receiver_board: "B".into(), ..InputMap::default() };
+        assert!(!wanted(&map, std::path::Path::new("/dev/polot-test-a")));
+        assert!(wanted(&map, std::path::Path::new("/dev/polot-test-b")));
+        // Plugged in elsewhere, the same board is still the one.
+        note_board(&board("/dev/polot-test-a", "B"));
+        assert!(wanted(&map, std::path::Path::new("/dev/polot-test-a")));
+        assert!(!wanted(&InputMap::default(), std::path::Path::new("/dev/polot-test-a")), "unasked");
     }
 
     #[test]

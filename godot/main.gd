@@ -9,7 +9,7 @@ extends Node3D
 ## A gamepad or radio is read directly by the Drone node on its own thread
 ## (mode 2: left stick = throttle + yaw, right stick = pitch + roll,
 ## A = arm, B = reset; on a radio, the channel its layout arms on).
-## Keyboard, used when no such device is present: W/S throttle, A/D yaw,
+## Keyboard, used until such a device is touched: W/S throttle, A/D yaw,
 ## arrow keys pitch + roll.
 ## Always: Space = arm / disarm, R = reset, T = catapult the plane into the air
 ## (where there is no room to take off), C = the helicopter's throttle hold
@@ -36,22 +36,24 @@ extends Node3D
 ## Flight controllers: the built-in one, real Betaflight in-process, and real
 ## Betaflight as a separate SITL process. Start with `-- --fc=betaflight` or
 ## `-- --fc=betaflight-sitl` to pick one from the start. Both need
-## scripts/build-betaflight.sh to have been run, see the README. ArduPilot
+## scripts/build-betaflight.sh to have been run, see docs/firmware.md. ArduPilot
 ## (`--fc=ardupilot-sitl`) and PX4 (`--fc=px4-sitl`) fly it likewise, as SITL
 ## processes, after scripts/build-ardupilot.sh and scripts/build-px4.sh.
 ## Their GPS: `--gps=ideal` (the default) or `--gps=realistic`.
 ## Their battery: `--battery=emptying` (the default), `sagging` or `infinite`;
 ## `--battery-mah=650` for a pack of your own (else the drone's).
 ## `--fc=px4-autonomy` is PX4 set up for offboard programs and missions
-## (stock modes and failsafes) instead of acro, see the README.
+## (stock modes and failsafes) instead of acro, see docs/autonomy.md.
 ## `--fc=rotorflight-sitl` flies the helicopter with Rotorflight, after
 ## scripts/build-rotorflight.sh.
 ##
 ## Airframes: `-- --drone=racer` (the default), `whoop`, `air75`, `kayoumini`, `three`,
-## `longrange`, `heavy`, `hexa`, `x8`, `x12` or `plane`, see the README.
+## `longrange`, `heavy`, `hexa`, `x8`, `x12`, `plane`, `wing`, `glider`, `tug`,
+## `aerobat` or `heli`, see docs/craft.md.
 ## Betaflight flies the small quads only.
 
 const Settings := preload("res://settings.gd")
+const PairLog := preload("res://pair_log.gd")
 const Daylight := preload("res://maps/daylight.gd")
 const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
@@ -108,6 +110,11 @@ const VIEW_NAMES := ["on board", "chase", "from the ground"]
 ## Set before the node enters the tree.
 var player := 0
 var first: Node
+## The match the two players are in (versus.gd), or null: it then keeps
+## the race's count through a reset, and hears of every reset.
+var versus: Node
+## How long the craft flew in the last frame, s (`_flown_since_last_frame`).
+var flown := 0.0
 ## Whether the keyboard flies the craft when it has no stick device, and
 ## whether the arrows aim its gimbal: split.gd gives each to one player.
 var keys_fly := true
@@ -133,11 +140,23 @@ var drone: Drone
 ## ("tug", "glider", or "watch" for both flown by their programs), the tug's
 ## airframe ("tug", or a multirotor with a hook: "heavy", "hexa", "x8",
 ## "x12") and the height above the field the glider is let go
-## at, m; `--tow-spot=<x>,<z>`: where the glider's program lands it. One
-## pilot only (Tab is the other player's key on a split screen), on the
+## at, m; `--tow-spot=<x>,<z>`: where the glider's program lands it. On the
 ## built-in flight controller, and without a race course: the field is
 ## needed for the take-off.
+##
+## Two players on a split screen, one tows and one is towed: `--two-players
+## --tow=two[,<tug>[,<height>]]`, with `--tow-roles=tug,glider` (player 1
+## the tug, player 2 the glider: the default) or `glider,tug`; from the
+## start screen `Settings.tow_two`. Both craft are in player 1's flight
+## (`Drone.ride_tow`) and there is one tow.gd, player 1's, which player 2's
+## `tow` is too. Each flies their own craft by hand, lets the line go (F5,
+## or their controller's fire button), and hands their craft to its
+## program or takes it back (F10); Tab is the split screen's own key and
+## changes nobody's craft.
 var tow: Node3D
+## In a tow with two pilots: whether this player's release button was held
+## at the last frame.
+var _release_held := false
 ## What a test adds to the command line, before the node enters the tree.
 var extra_args := PackedStringArray()
 ## On-screen readouts: flight (top left), race (top middle), settings and
@@ -152,6 +171,8 @@ var hud_race: Label
 var hud_info: Label
 ## The sticks on screen (F4 or ;).
 var sticks_view: Control
+## The map in the corner (minimap.gd): the ' key, or `--minimap=small`.
+var minimap: Control
 ## Lap timing, or null on a map without a course.
 var race: Node
 ## The racing line for the course and the drone flown (F3, racing_line.gd).
@@ -159,6 +180,16 @@ var racing_line: Node3D
 ## Where every flight from the start screen is written down (full stop
 ## marks a moment; `_flight_log_stem`, polot_runtime's flight_log).
 const FLIGHTS_DIR := "user://flights"
+
+## A recorded flight being shown in place of flying (replay.gd), or null:
+## one chosen on the start screen, or this flight so far (F11).
+var replay: Node
+## A flight of two craft is written down as one log of both (pair_log.gd)
+## in place of a flight log of this craft's: the writer (a `PairLogWriter`),
+## or null. A tow's is begun here, two players' by split.gd. And what any
+## log of this flight says of it in its first line.
+var pair_log: RefCounted
+var log_about := {}
 
 ## The flight director on the glass cockpit display (F8, flight_director.gd).
 var director: RefCounted = preload("res://flight_director.gd").new()
@@ -232,8 +263,11 @@ const GIMBAL_TILT_RATE := 50.0
 const GIMBAL_FOLLOW := 5.0
 
 ## How much of the bottom of the screen the settings lines and the lesson
-## take up, px: the flight display keeps above it.
+## take up, px: the flight display keeps above it. And the part of that
+## which lies all the way across the screen (a replay's time bar, the
+## player's name and life on a split screen).
 var _bottom := 0.0
+var _bottom_across := 0.0
 
 ## Bounced light and sunlit haze, see `_set_rich_light`.
 var rich_light := false
@@ -275,8 +309,12 @@ func _ready() -> void:
 	var tow_tug := "tug"
 	var tow_height := 150.0
 	var tow_spot := Vector2.INF
+	var tow_roles := "tug,glider"
 	if Settings.from_menu:
 		tow_fly = Settings.tow
+		if Settings.two_players and Settings.tow_two != "":
+			tow_fly = "two"
+			tow_roles = Settings.tow_two
 		tow_tug = Settings.tow_tug
 		tow_height = Settings.tow_height
 		track = Settings.track
@@ -326,8 +364,33 @@ func _ready() -> void:
 				var parts := arg.trim_prefix("--tow-spot=").split(",")
 				if parts.size() > 1:
 					tow_spot = Vector2(float(parts[0]), float(parts[1]))
-	if player > 0 or Settings.two_players or not tow_fly in ["tug", "glider", "watch"]:
+			elif arg.begins_with("--tow-roles="):
+				tow_roles = arg.trim_prefix("--tow-roles=")
+	if player == 2:
+		# Player 2's own drone, if one was chosen (`--drone2=`).
+		var own := Settings.drone2 if Settings.from_menu else ""
+		for arg in args:
+			if arg.begins_with("--drone2="):
+				own = arg.trim_prefix("--drone2=")
+		if own != "":
+			airframe = own
+			if Settings.from_menu:
+				battery_mah = float(Settings.battery_mah.get(own, 0.0))
+	# Two players, one at each end of the line: player 1 flies the craft
+	# named first in the roles, player 2 the other, in player 1's flight.
+	var tow_two := false
+	if tow_fly == "two":
+		if player == 0:
+			push_warning("--tow=two is for two players (add --two-players): flying alone")
+		elif player == 1 or (first.tow != null and first.tow.two):
+			tow_two = true
+			tow_fly = "tug" if tow_roles.begins_with("glider") == (player == 2) else "glider"
+			airframe = tow_tug if tow_fly == "tug" else "glider"
+	if not tow_two and (player > 0 or Settings.two_players or not tow_fly in ["tug", "glider", "watch"]):
 		tow_fly = ""
+	# A recorded flight shown instead of flying (replay.gd, which has set
+	# the map and the rest as the flight had them).
+	var replaying := Settings.from_menu and Settings.replay.has("path") and player == 0
 	if tow_fly != "":
 		# The field is for the take-off: no course on it, and both craft
 		# on the built-in controller.
@@ -428,20 +491,26 @@ func _ready() -> void:
 	drone.set_wind(wind)
 	drone.set_battery_mode(battery)
 	# Which gamepad or radio, and what its axes and buttons do.
-	if Settings.from_menu and player != 2:
-		Settings.apply_input(drone)
+	if Settings.from_menu:
+		Settings.apply_input(drone, 2 if player == 2 else 1)
 	else:
 		Settings.set_arm_channel(drone, "")
 	# The pilot's stick curves for the built-in controller; the school's
 	# first lessons are judged with its own.
 	if Settings.from_menu and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5:
 		drone.set_rates(PackedFloat32Array(Settings.rates))
-	if tow_fly != "" and not drone.set_tow(tow_tug, "glider", 0.0, tow_height, tow_fly):
+	if tow_two and player == 2:
+		# The other craft of player 1's flight.
+		if not drone.ride_tow(first.drone):
+			tow_fly = ""
+			tow_two = false
+	elif tow_fly != "" and not drone.set_tow(tow_tug, "glider", 0.0, tow_height, tow_fly):
 		push_warning("'%s' cannot tow (the towplane and the multirotors with a hook can): flying alone" % tow_tug)
 		tow_fly = ""
+		tow_two = false
 	if tow_fly != "":
 		airframe = drone.get_airframe()
-		if tow_spot.is_finite():
+		if tow_spot.is_finite() and player < 2:
 			# On the ground there, or at the start's height where there is none.
 			var above := Vector3(tow_spot.x, drone.position.y + 500.0, tow_spot.y)
 			var drop := drone.drop_below(above, 2000.0)
@@ -451,9 +520,9 @@ func _ready() -> void:
 	drone.set_battery_capacity_mah(battery_mah)
 	if not drone.set_gps(gps):
 		push_warning("No GPS '%s': the ideal one (there are %s)" % [gps, ", ".join(Settings.GPS_KINDS.keys())])
-	# Every flight from the start screen written down (full stop marks a moment).
-	if Settings.from_menu:
-		drone.start_flight_log(_flight_log_stem(map_path, airframe))
+	if replaying:
+		# The sim stands still from the start: the craft is drawn from the log.
+		drone.show_recording(true)
 	add_child(drone)
 	if player > 0:
 		controller = "builtin"
@@ -463,9 +532,16 @@ func _ready() -> void:
 	# Run after the drone each frame, so cameras here see where it is now.
 	process_priority = 1
 
-	if tow_fly != "":
+	if tow_two and player == 2:
+		# Player 1's flight draws both craft and the line: this half looks
+		# from the other one.
+		tow = first.tow
+		tow.seat_second(self, drone)
+		model = tow.model_of(self)
+	elif tow_fly != "":
 		# Both craft, neither the drone's child: see tow.gd.
 		tow = preload("res://tow.gd").new()
+		tow.two = tow_two
 		add_child(tow)
 		tow.setup(self, drone, tow_tug, "glider")
 		model = tow.active_model()
@@ -490,13 +566,35 @@ func _ready() -> void:
 	# The pilot's own tilt, set on the start screen or with J and K in an
 	# earlier flight. Not in the first lessons of the school, which are
 	# flown level and looked at from outside.
-	own_tilt = Settings.from_menu and not drone.is_plane() and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5
+	own_tilt = Settings.from_menu and not replaying and not drone.is_plane() and int((map.get_meta("lesson", {}) as Dictionary).get("number", 99)) > 5
 	if own_tilt and Settings.camera_tilt >= 0.0:
 		camera.rotation_degrees.x = clampf(Settings.camera_tilt, 0.0, CAMERA_TILT_MAX_DEG)
 	camera.fov = CAMERA_FOV_DEG
 	camera.near = 0.02
 	camera.far = map.get_meta("view_distance", 8000.0)
 	drone.add_child(camera)
+	# Every flight from the start screen written down (full stop marks a
+	# moment), with what a replay needs to show it again in its first line.
+	if Settings.from_menu and not replaying:
+		log_about = {
+			"map": map_path, "craft": airframe, "time": time, "wind": "%s,%s" % [Settings.wind_kmh, Settings.wind_from],
+			"track": track if track is String else "", "gates": "%s,%s" % [gate_size, gate_style],
+			"tilt": "%.1f" % camera.rotation_degrees.x, "fov": "%.0f" % camera.fov, "player": player,
+			"tow": "%s,%s,%s" % [tow_fly, tow_tug, tow_height] if tow_fly != "" else "",
+			"versus": Settings.versus if player > 0 else ""}
+		if tow_fly != "" and player == 0:
+			# Two craft: one log of both, with what the line did (pair_log.gd).
+			var about := {}
+			for key: String in ["map", "time", "wind", "track", "gates", "tilt", "fov"]:
+				about[key] = log_about[key]
+			about.merge({"craft1": tow_tug, "craft2": "glider", "flown1": "p1" if tow_fly == "tug" else "program",
+					"flown2": "p1" if tow_fly == "glider" else "program", "tug": tow_tug, "release": tow_height, "fly": tow_fly})
+			pair_log = PairLog.begin("tow", about, [tow_tug, "glider"])
+			drone.record_pair(pair_log, 0)
+		elif player == 0:
+			drone.set_flight_log_about(preload("res://replay.gd").about_line(log_about))
+			drone.start_flight_log(_flight_log_stem(map_path, airframe))
+		# (Two players: split.gd writes both down as one log, once both are there.)
 	if player > 0:
 		for eye: Camera3D in [camera, outside]:
 			eye.cull_mask &= ~MARK_LAYERS[3 - player]
@@ -528,6 +626,10 @@ func _ready() -> void:
 	sticks_view.drone = drone
 	layer.add_child(sticks_view)
 	sticks_view.visible = saved_hud.get_value("hud", "sticks", false)
+	# The map in the corner (minimap.gd): off unless asked for.
+	minimap = preload("res://minimap.gd").new()
+	layer.add_child(minimap)
+	minimap.setup(self, args)
 
 	race = preload("res://race.gd").new()
 	race.marker_layers = MARK_LAYERS[player]
@@ -535,13 +637,16 @@ func _ready() -> void:
 	if not race.setup(map, record_key):
 		race.queue_free()
 		race = null
+	elif not replaying:
+		# Where the race stands goes into the flight log as it changes.
+		race.changed.connect(_note_race)
 	racing_line = preload("res://racing_line.gd").new()
 	racing_line.layers = MARK_LAYERS[player]
 	add_child(racing_line)
 	racing_line.setup(drone, race)
 	# N skips a step of a lesson: not the radio's next station as well.
 	Radio.n_is_taken = map.has_meta("lesson")
-	if map.has_meta("lesson"):
+	if map.has_meta("lesson") and not replaying:
 		lesson = preload("res://lesson.gd").new()
 		add_child(lesson)
 		lesson.setup(self, drone, race, layer, map.get_meta("lesson"))
@@ -563,40 +668,67 @@ func _ready() -> void:
 		_use_fc(FC_ROTORFLIGHT_SITL)
 
 	var video_to: String = preload("res://video_feed.gd").target_for(args, Settings.from_menu)
-	if not video_to.is_empty() and player == 0:
+	if not video_to.is_empty() and player == 0 and not replaying:
 		video = preload("res://video_feed.gd").new()
 		add_child(video)
 		video.setup(self, video_to)
+	if replaying:
+		replay = preload("res://replay.gd").new()
+		add_child(replay)
+		replay.start(self, Settings.replay["path"], float(Settings.replay.get("at", 0.0)), "menu")
+
+
+## Where the race stands, into the flight log: this craft's own, or the
+## one of both craft, with which player's race it is.
+func _note_race() -> void:
+	if pair_log:
+		pair_log.event("race p=%d %s" % [maxi(player, 1), race.note().trim_prefix("race ")])
+	else:
+		drone.note_in_flight_log(race.note())
 
 
 ## The model of the airframe `craft` (a `Drone`) is set to, under `parent`.
 func build_model(craft: Drone, parent: Node) -> Node3D:
-	var built: Node3D = preload("res://drone_model.gd").new()
-	parent.add_child(built)
-	if craft.get_airframe() == "plane":
-		built.setup_plane(craft.get_rotor_layout(), craft.get_prop_radius())
-	elif craft.is_plane():
-		# The others that fly on a wing are drawn from their own measures.
-		built.setup_plane_from(craft.get_airframe(), craft.get_plane_shape(), craft.get_rotor_layout(), craft.get_prop_radius())
-	elif craft.get_airframe() == "air75":
-		built.setup_air75(craft.get_rotor_layout(), craft.get_prop_radius())
-	elif craft.get_airframe() == "whoop":
-		built.setup_whoop(craft.get_rotor_layout(), craft.get_prop_radius())
-	elif craft.is_heli():
-		built.setup_heli(craft.get_rotor_layout(), craft.get_prop_radius())
-	elif craft.get_airframe() == "kayoumini":
-		# (Its camera as its pilot has it.)
-		built.setup_kayoumini(craft.get_rotor_layout(), craft.get_prop_radius(), craft.get_stance(), 40.0)
-	else:
-		built.setup(craft.get_rotor_layout(), craft.get_prop_radius(), craft.get_stance())
-	return built
+	return preload("res://drone_model.gd").build_for(craft, parent)
+
+
+## In a tow: let the line go, from this pilot's end of it. (With two
+## pilots both readouts say RELEASED; the radio's line would lie over
+## player 2's.)
+func release_tow() -> void:
+	drone.release_tow()
+	if not tow.two:
+		Radio.say("tow line released" if tow.line() == "attached" else "the tow line is gone already")
+
+
+## In a tow with two pilots: the release on this player's own controller,
+## which is what fires in a deathmatch (versus.gd): a gamepad's right
+## bumper or the button chosen on the start screen, a radio's SF or the
+## channel chosen there. Lets go once on a press.
+func _release_by_button() -> void:
+	var held := false
+	if switches != null and not scripted:
+		held = switches.fire
+		var device: String = switches.device()
+		if not held and device != "" and not switches.is_radio(device):
+			var button := Settings.fire_button - 1 if Settings.fire_button > 0 else (5 if drone.has_direct_input() else JOY_BUTTON_RIGHT_SHOULDER)
+			held = int(drone.get_raw_buttons()) & (1 << button) != 0
+	if held and not _release_held and tow.line() == "attached":
+		release_tow()
+	_release_held = held
 
 
 ## In a tow, the pilot has gone over to the other craft: the cameras look
 ## from that one now.
 func _look_from_active_craft() -> void:
+	look_from(tow.active_model())
+
+
+## The cameras look from the model `craft` from now on: the craft the
+## pilot has gone over to, or the one a replay follows.
+func look_from(craft: Node3D) -> void:
 	model.set_shadow_only(false)
-	model = tow.active_model()
+	model = craft
 	camera.position = model.camera_at
 	if not gimbal:
 		camera.rotation_degrees.x = model.camera_tilt
@@ -636,33 +768,70 @@ func _use_fc(which: int) -> void:
 		_:
 			drone.use_builtin_fc()
 	current_fc = which if fc_error.is_empty() else FC_BUILTIN
+	if not plane_levels(drone.get_flight_mode()):
+		# A plane handed to a firmware in angle or horizon: acro there.
+		drone.set_flight_mode(0)
 	if not fc_error.is_empty():
 		push_warning(fc_error)
 		# Said where it is seen: the craft is on the built-in controller.
 		Radio.say("built-in controller instead: " + fc_error)
 
 
-## Where the system does not say which USB port is a flight controller's (a
-## Mac, Windows), a board's receiver is only read once chosen: say so to a
-## pilot with nothing else to fly with. Once a flight, after a few seconds.
+## A flight controller that is only plugged in is left alone: its receiver
+## is read once the pilot has chosen it. Say so to a pilot with nothing else
+## to fly with. Once a flight, after a few seconds.
 func _hint_at_receiver(delta: float) -> void:
 	if _receiver_hint_in <= 0.0:
 		return
 	_receiver_hint_in -= delta
-	if _receiver_hint_in > 0.0 or player > 0 or drone.has_direct_input() or drone.has_stick_device():
+	if _receiver_hint_in > 0.0 or player > 0 or drone.has_stick_device():
 		return
 	if String(Settings.input["device"]).is_empty() and Drone.flight_controller_port_present():
 		Radio.say("no radio found. To fly with the receiver on your flight controller: start screen, Controller map, \"Radio receiver on a flight controller's USB port\"")
 
 
+## The map still has its loading screen over the view (the islands, whose
+## swell comes in behind it over the first seconds): the flight stands
+## still, its motors are held and no key reaches it, so that nobody arms a
+## craft they cannot see; an arm switch thrown meanwhile arms it when the
+## view opens, and the flight log, which begins at the arming, with it. A
+## match's countdown stands too: it goes by the time flown. (Not a flight
+## a test or the benchmark carries about by hand.)
+var _waiting_for_map := false
+
+
+func waits_for_map() -> bool:
+	return _waiting_for_map
+
+
+func _hold_for_map() -> void:
+	var covered: bool = not scripted and map_node != null and map_node.has_method("covers_the_view") and map_node.covers_the_view()
+	if covered == _waiting_for_map:
+		return
+	_waiting_for_map = covered
+	drone.set_paused(covered)
+	if versus == null:
+		# (A match holds the motors itself until its GO.)
+		drone.set_motors_cut(covered)
+
+
 func _process(delta: float) -> void:
-	if not scripted:
+	_hold_for_map()
+	# A recorded flight shown: the craft is put where it was, nothing flies.
+	var showing := replay != null
+	if showing:
+		Settings.feed_joypads(drone, player)
+		if not _waiting_for_map:
+			replay.advance(delta)
+	elif not scripted:
 		Settings.feed_joypads(drone, player)
 		_hint_at_receiver(delta)
 		if switches == null:
 			switches = preload("res://radio_switches.gd").new(self)
 		switches.update()
-	if not keys_fly:
+	if showing:
+		pass
+	elif not keys_fly:
 		key_throttle = 0.0
 		if not drone.has_stick_device() and not scripted:
 			drone.set_sticks(0.0, 0.0, 0.0, 0.0)
@@ -675,11 +844,24 @@ func _process(delta: float) -> void:
 			0.0 if gimbal else KEY_STICK * (float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))),
 			KEY_STICK * (float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))),
 		)
-	if tow:
-		if tow.update(0.0 if drone.is_paused() else delta):
+	if tow and tow.main != self:
+		# Player 2 of a tow with two pilots: player 1's flight has put both
+		# craft where they are. The field is where player 1 has it.
+		current_spawn = first.current_spawn
+		if not showing:
+			_release_by_button()
+	elif showing and replay.draws_craft:
+		# (A replay of two craft draws both itself: a tow's own models
+		# stand hidden meanwhile, and the node may be either craft.)
+		pass
+	elif tow:
+		if tow.update(0.0 if drone.is_paused() else delta * (replay.speed if showing else 1.0)):
 			_look_from_active_craft()
+		if tow.two and not showing:
+			_release_by_button()
 	else:
-		model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta)
+		# (A replay's props turn at its speed, backwards when it runs back.)
+		model.update(drone.get_rotor_speeds(), 0.0 if drone.is_paused() else delta * (replay.speed if showing else 1.0))
 		model.set_surfaces(drone.get_surfaces())
 	# Back on its pad, by whatever put it there: our keys have seen to the
 	# lap and the flight director themselves, but a button on the radio or
@@ -689,14 +871,15 @@ func _process(delta: float) -> void:
 	if was_reset:
 		_resets_seen = resets
 		director.reset()
-		if race:
-			race.restart()
-	var flown := _flown_since_last_frame(was_reset)
-	if race:
+		_restart_race()
+		if versus:
+			versus.was_reset(self)
+	flown = _flown_since_last_frame(was_reset)
+	if race and not showing:
 		if drone.is_noclip():
 			race.spoiled = true
 		race.advance(drone.global_position, flown, get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else drone.global_position)
-	if lesson:
+	if lesson and not showing:
 		lesson.advance(0.0 if drone.is_paused() else delta)
 	_update_outside(delta)
 	_update_gimbal(delta)
@@ -704,6 +887,7 @@ func _process(delta: float) -> void:
 	_update_camera_look(delta)
 	_update_clouds(delta)
 	_bottom = _lay_out_bottom()
+	_lay_out_over()
 	_update_hud()
 
 
@@ -725,14 +909,157 @@ func _apply_text_scale() -> void:
 		_leave_note = null
 
 
+## On half a screen (split.gd) the race readout in the middle of the top
+## leaves the flight readout beside it less room than its longest lines
+## take: they go on to the next line there, short of the race's. In steps,
+## so that a clock whose digits change width does not lay it out anew each
+## frame. A flight alone has the room as a rule, but not for the longest
+## lines a flight controller has to say in a narrow window.
+var _flight_room := -1.0
+
+
+func _keep_readouts_apart() -> void:
+	if not hud.visible:
+		return
+	var room := get_viewport().get_visible_rect().size.x - 28.0
+	if hud_race.visible and hud_race.text != "":
+		room = hud_race.position.x - 14.0 - 16.0
+	if versus and player > 0 and versus.huds.size() >= player:
+		# (Short of a match's standing in the corner, too.)
+		for part: Array in versus.huds[player - 1].taken():
+			if (part[1] as Rect2).position.y < hud.position.y + hud.size.y:
+				room = minf(room, (part[1] as Rect2).position.x - 14.0 - 16.0)
+	room = maxf(140.0, floorf(room / 24.0) * 24.0)
+	if room != _flight_room:
+		_flight_room = room
+		hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hud.custom_minimum_size.x = room
+		# (No higher than its lines: a label made narrow keeps its height.)
+		hud.size = Vector2(room, 0.0)
+
+
 ## Lay out what is written along the bottom: the settings lines in the
-## corner, the lesson over them. Returns the height taken up.
+## corner, a match's life bar and the lesson over them. Returns the height
+## taken up. Everything else that stands at the bottom stands on this
+## (`_lay_out_over`, minimap.gd): each says how high it reaches and the
+## next is put clear of it, so that nothing lies over anything whatever
+## is shown together.
 func _lay_out_bottom() -> float:
-	var below := hud_info.size.y + 14.0 if hud_info.visible else bottom_room
+	# All the way across: a replay's time bar along the very bottom, or
+	# the player's name on a split screen (split.gd).
+	var across: float = replay.bar_height() if replay else (0.0 if hud_info.visible else bottom_room)
+	if versus and player > 0 and versus.huds.size() >= player:
+		# The player's life, in a match with rays: over the name, or over
+		# the settings lines when those are shown in its place.
+		var lines := hud_info.size.y + 14.0 if hud_info.visible else 0.0
+		var life: float = versus.huds[player - 1].stand_on(across + lines)
+		across += life
+		_bottom_across = across
+		return across + lines
+	_bottom_across = across
+	var below := across + (hud_info.size.y + 14.0 if hud_info.visible else 0.0)
 	if lesson:
 		var taken: float = lesson.place_above(below + 12.0 * Settings.text_scale())
 		below = maxf(below, taken)
 	return below
+
+
+## What stands over the bottom and under the top is put clear of what is
+## there: the flight display between the race readout (with a match's
+## standing) and what is written along the bottom; the sticks over the
+## display's bottom row; the radio's line under whatever the top has where
+## it stands. (The minimap sees to itself after this: minimap.gd.)
+func _lay_out_over() -> void:
+	osd.bottom = _bottom
+	osd.top = _race_rect().end.y
+	osd.top_right = versus.huds[player - 1].taken_above() if versus and player > 0 and versus.huds.size() >= player else 0.0
+	# The sticks stand as low as they can: together in the middle, over
+	# what the display has there, or one to either side of that where
+	# there is the room and it is lower.
+	var wide := get_viewport().get_visible_rect().size.x
+	var side: float = sticks_view.side()
+	var edge := 0.07 * side
+	var together := maxf(_bottom, osd.taken_below(0.5 * wide - 1.175 * side - edge, 0.5 * wide + 1.175 * side + edge))
+	var between: float = osd.middle() + 2.0 * (edge + 0.1 * side)
+	var parted := maxf(_bottom, maxf(osd.taken_below(0.5 * (wide - between) - side - edge, 0.5 * (wide - between) + edge),
+			osd.taken_below(0.5 * (wide + between) - edge, 0.5 * (wide + between) + side + edge)))
+	var parts := parted < together and 0.5 * (wide - between) - side - edge > 14.0
+	sticks_view.apart = between if parts else 0.0
+	sticks_view.lift = parted if parts else together
+	# (Parted, they have left the middle to the display.)
+	osd.held = Rect2() if parts else sticks_view.taken()
+	if player == 0 and Radio.shown():
+		# (On a split screen the line is over both halves: split.gd.)
+		var span: Vector2 = Radio.span()
+		Radio.keep_under(taken_above(span.x, span.y))
+		osd.passing = Radio.reach() if span.x < 0.5 * wide + 40.0 else 0.0
+	elif player == 0:
+		osd.passing = 0.0
+
+
+## Where the race readout's words are on the screen; nothing while it is
+## not shown.
+func _race_rect() -> Rect2:
+	if not hud_race.visible or hud_race.text == "":
+		return Rect2()
+	var words := hud_race.get_combined_minimum_size()
+	return Rect2(hud_race.position.x + 0.5 * (hud_race.size.x - words.x), hud_race.position.y, words.x, words.y)
+
+
+## How far down from the top of the screen something is written between
+## `from` and `to` px across it: the readouts, the flight display, a
+## match's standing.
+func taken_above(from: float, to: float) -> float:
+	var most: float = osd.taken_above(from, to)
+	var written: Array = [_race_rect(), Rect2(hud.position, Vector2(hud.size.x, hud.get_combined_minimum_size().y)) if hud.visible else Rect2()]
+	if versus and player > 0 and versus.huds.size() >= player:
+		for part: Array in versus.huds[player - 1].taken():
+			written.append(part[1])
+	for rect: Rect2 in written:
+		if rect.has_area() and to > rect.position.x and from < rect.end.x and rect.position.y < 0.5 * get_viewport().get_visible_rect().size.y:
+			most = maxf(most, rect.end.y)
+	return most
+
+
+## How much of the bottom of the screen is taken up between `from` and
+## `to` px across it, the flight display apart (`osd.taken_below`): what
+## lies all the way across, and the settings lines and a lesson where they
+## reach.
+func taken_below(from: float, to: float) -> float:
+	var reaching: Array[Control] = [hud_info]
+	if lesson and lesson.get("_panel") != null:
+		reaching.append(lesson.get("_panel"))
+	for part in reaching:
+		if part.visible and to > part.position.x and from < part.position.x + part.size.x:
+			return _bottom
+	return _bottom_across
+
+
+## Everything written over the flight for good, each a name and its
+## rectangle on the screen: for a test that nothing lies over anything
+## (tests/layout_test.gd; the flight display notes what it draws while its
+## `noting` is on).
+func taken() -> Array:
+	var all := []
+	if hud.visible:
+		all.append(["flight readout", Rect2(hud.position, Vector2(hud.size.x, hud.get_combined_minimum_size().y))])
+	if _race_rect().has_area():
+		all.append(["race readout", _race_rect()])
+	if hud_info.visible:
+		all.append(["settings lines", hud_info.get_rect()])
+	for box: Rect2 in sticks_view.taken_each():
+		all.append(["sticks", box])
+	if minimap.visible:
+		all.append(["minimap", minimap.get_rect()])
+	if lesson and lesson.get("_panel") != null and lesson.get("_panel").visible:
+		all.append(["lesson", lesson.get("_panel").get_rect()])
+	if replay and player == 0:
+		var screen := get_viewport().get_visible_rect().size
+		all.append(["time bar", Rect2(0.0, screen.y - replay.bar_height(), screen.x, replay.bar_height())])
+	if versus and player > 0 and versus.huds.size() >= player:
+		all.append_array(versus.huds[player - 1].taken())
+	all.append_array(osd.taken())
+	return all
 
 
 ## Remember one of the screen's settings (`HUD_FILE`), keeping the others.
@@ -762,11 +1089,11 @@ func _readout(layer: CanvasLayer, corner: Control.LayoutPreset, align: Horizonta
 ## where the sim's clock starts again.
 func _flown_since_last_frame(was_reset: bool) -> float:
 	var now: float = drone.get_sim_time()
-	var flown := now - _sim_time_seen
+	var since := now - _sim_time_seen
 	_sim_time_seen = now
-	if was_reset or drone.is_paused() or flown < 0.0 or flown > MAX_FLOWN:
+	if was_reset or drone.is_paused() or since < 0.0 or since > MAX_FLOWN:
 		return 0.0
-	return flown
+	return since
 
 
 ## Put the quad at spawn point `which` and forget the lap in progress.
@@ -778,7 +1105,13 @@ func _go_to_spawn(which: int) -> void:
 		drone.respawn_at(at.origin, at.basis.get_euler().y)
 	else:
 		drone.reset()
-	if race:
+	_restart_race()
+
+
+## The lap in progress is forgotten. Not in a match (versus.gd), which
+## counts the laps of both players and restarts them together.
+func _restart_race() -> void:
+	if race and versus == null:
 		race.restart()
 
 
@@ -853,6 +1186,9 @@ func _update_outside(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _waiting_for_map:
+		# (The map's loading screen is still over the view.)
+		return
 	if view == VIEW_CHASE:
 		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 			chase_yaw -= event.relative.x * 0.008
@@ -862,6 +1198,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				chase_distance = maxf(chase_distance / 1.15, CHASE_DISTANCE_MIN)
 			elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				chase_distance = minf(chase_distance * 1.15, CHASE_DISTANCE_MAX)
+	if event is InputEventKey and event.pressed and not event.echo and not leaving and event.unicode in [39, 34, 92]:
+		# ' " and \, wherever the keyboard has them: the minimap's size, its
+		# scale, and north up or heading up. In a replay too.
+		Radio.say(minimap.next_size() if event.unicode == 39 else (minimap.next_scale() if event.unicode == 34 else minimap.turn()))
+		return
+	# A replay has its own keys (held ones too), and lets the flight's by
+	# only where they still mean something.
+	if replay and event is InputEventKey and event.pressed and replay.key(event, self):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if (event.unicode == 40 or event.unicode == 41) and not leaving:
 			# ( and ): the text over the flight smaller and larger.
@@ -910,8 +1255,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				key_throttle = 0.0
 				drone.reset()
 				director.reset()
-				if race:
-					race.restart()
+				_restart_race()
 			KEY_N:
 				if lesson:
 					lesson.skip()
@@ -966,6 +1310,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				# Shifted, > is the next song (radio.gd).
 				if not event.shift_pressed:
 					_mark_moment()
+			KEY_F11:
+				_watch_flight()
 			KEY_F6:
 				_toggle_link_realism()
 			KEY_F7:
@@ -973,15 +1319,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F8:
 				_toggle_director()
 			KEY_TAB:
-				if tow:
+				if tow and tow.two:
+					# (Never reached on a split screen, where Tab is the screen's.)
+					pass
+				elif tow:
 					drone.switch_craft()
 					Radio.say("over to the %s" % ("glider" if tow.active == "tug" else "tug"))
 			KEY_F5:
 				if tow:
-					drone.release_tow()
-					Radio.say("tow line released" if tow.line() == "attached" else "the tow line is gone already")
+					release_tow()
 			KEY_F10:
-				if tow:
+				if tow and tow.two:
+					# (Both readouts say whose craft flies itself.)
+					tow.toggle_autonomous(self)
+				elif tow:
 					var itself: bool = tow.toggle_autonomous()
 					Radio.say("the %s flies itself: you watch" % tow.active if itself else "the %s is yours" % tow.active)
 			KEY_F9:
@@ -1040,17 +1391,27 @@ func _mode_label() -> String:
 	return FLIGHT_MODES[mode][0] if mode != 0 else ""
 
 
+## Whether the craft has the flight mode `mode` (`FLIGHT_MODES`). A plane
+## has angle and horizon on the built-in controller, which levels every one
+## of them (45 degrees of bank at full stick); on a firmware it is flown by
+## hand in acro or watched, as the firmwares' planes are set up here
+## (ArduPlane's mode switch is acro in every position).
+func plane_levels(mode: int) -> bool:
+	return mode < 2 or not drone.is_plane() or current_fc == FC_BUILTIN
+
+
 ## The '/' key: acro, view only, angle, horizon, and round again.
 func _next_flight_mode() -> void:
 	if lesson:
 		Radio.say("the flying school sets its own help: no flight modes here")
 		return
 	var mode: int = (drone.get_flight_mode() + 1) % FLIGHT_MODES.size()
-	if drone.is_plane() and mode > 1:
-		# A plane has the two: flown by hand, or watched.
+	if not plane_levels(mode):
 		mode = 0
 	drone.set_flight_mode(mode)
 	var said: String = FLIGHT_MODES[mode][1]
+	if mode == 1 and drone.is_plane() and current_fc == FC_BUILTIN:
+		said = "view only: your sticks are not passed on, the plane flies on level. The arm switch still disarms"
 	if current_fc == FC_PX4_SITL and px4_setup == "autonomy":
 		said = PX4_AUTONOMY_MODES[mode][1]
 	elif mode == 1 and current_fc in [FC_ARDUPILOT_SITL, FC_PX4_SITL]:
@@ -1101,7 +1462,8 @@ const HELP := [
 		["C", "helicopter: throttle hold, the motor stopped but still armed (autorotation)"],
 		["F2", "next flight controller"],
 		["F3", "racing line: the fastest line round the course for this drone"],
-		[".", "mark this moment in the flight log (every flight from the start screen is written down, as a CSV file in the flights folder)"],
+		[".", "mark this moment in the flight log (every flight from the start screen is written down, as a CSV file in the flights folder; a marked log is never deleted)"],
+		["F11", "replay: watch this flight so far again (Esc comes back to it, paused; a tow and two players with both craft); every flight is in Recordings on the start screen"],
 		["F6", "radio link realism: the video link fades with distance and walls, or is ideal"],
 		["F7", "GPS realism: the realistic receiver (wanders, lost under cover) or the ideal one"],
 		["F8", "flight director on the glass cockpit display: bank, pitch and speed to fly"],
@@ -1129,6 +1491,9 @@ const HELP := [
 		["I", "race readout and the pointer to the next gate"],
 		["O", "settings and system lines"],
 		["F4 or ;", "the sticks on screen (with hardware in the loop, as the flight controller's receiver has them)"],
+		["'", "minimap in the corner: off, small, large (off unless asked for; on in a replay)"],
+		["\"", "minimap scale: 100 m, 250 m, 500 m, 1 km across, the whole map"],
+		["\\", "minimap north up / heading up"],
 		["F1 or ?", "this help"],
 		["( / )", "text smaller / larger (here and on the start screen; not the flight display)"],
 		["Esc", "close this help; else pause and ask before leaving (Q confirms)"],
@@ -1203,6 +1568,42 @@ func _ask_to_leave(on: bool) -> void:
 	_leave_note.visible = on
 
 
+## The help is made again the next time it is shown: a replay has begun or
+## ended, and the keys are other ones.
+func forget_help() -> void:
+	if help_layer:
+		_show_help(false)
+		help_layer.queue_free()
+		help_layer = null
+		_leave_note = null
+
+
+## F11: this flight so far shown again from its log, the flight standing
+## still meanwhile (replay.gd). A tow and two players on a split screen are
+## shown from their log of both craft: on a split screen over both halves,
+## each on its own craft.
+func _watch_flight() -> void:
+	var log: String = pair_log.path() if pair_log else drone.get_flight_log_path()
+	var why := ""
+	if lesson:
+		why = "no replay during a lesson: the flight is in Recordings on the start screen afterwards"
+	elif log == "":
+		why = "nothing to replay: only flights from the start screen are written down"
+	else:
+		if pair_log:
+			pair_log.flush()
+		else:
+			drone.flush_flight_log()
+		if not FileAccess.file_exists(log):
+			why = "nothing to replay yet: a flight is written down from its first arming"
+	if why != "":
+		Radio.say(why)
+		return
+	replay = preload("res://replay.gd").new()
+	add_child(replay)
+	replay.start(self, log, -10.0, "flight")
+
+
 func _show_help(on: bool) -> void:
 	if help_layer == null:
 		var k := Settings.text_scale()
@@ -1225,7 +1626,7 @@ func _show_help(on: bool) -> void:
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 6)
 		columns.add_child(column)
-		for section: Array in HELP:
+		for section: Array in (replay.HELP if replay else HELP):
 			if section.is_empty():
 				column = VBoxContainer.new()
 				column.add_theme_constant_override("separation", 6)
@@ -1540,7 +1941,7 @@ func _mark_moment() -> void:
 	if number == 0:
 		Radio.say("not writing this flight down (only flights from the start screen are)")
 	elif number == 1:
-		Radio.say("mark 1, in " + drone.get_flight_log_path())
+		Radio.say("mark 1, in " + (pair_log.path() if pair_log else drone.get_flight_log_path()))
 	else:
 		Radio.say("mark %d" % number)
 
@@ -1597,7 +1998,9 @@ func _update_director(fc_status: Dictionary) -> void:
 		next = race.next
 		var number := int(race.gates[next].get_meta("course_number"))
 		gate_name = "START" if race.state == 0 else ("FINISH" if number == 0 else "GATE %d" % number)
-	director.update(0.0 if drone.is_paused() else get_process_delta_time(), drone.position, drone.get_velocity(),
+	# (By the time flown, not the frame's length: the same commands whether
+	# the sim runs on the clock or is stepped by hand, as a test does.)
+	director.update(flown, drone.position, drone.get_velocity(),
 			drone.global_transform.basis.orthonormalized(), racing_line.known_line(), centres, axes, next, gate_name,
 			fc_status.get("waypoint"), int(fc_status.get("waypoint_seq", -1)))
 	# The throttle stick is the motors' signal, which goes with the square
@@ -1713,6 +2116,10 @@ func _update_hud() -> void:
 		for m in drone.get_motor_commands():
 			if m > 0.0:
 				state = "ARMED BY THE FIRMWARE"
+	if drone.is_motors_cut():
+		# A match holds the motors (versus.gd): the flight controller is
+		# shown a disarmed craft, which is no fault of the arm switch.
+		state = "LOCKED, ARMED" if drone.is_armed() else "LOCKED, DISARMED"
 	if drone.is_turtle():
 		state = "TURTLE MODE (Z): push the stick to a side" if drone.is_armed() else "TURTLE MODE (Z): arm to turn over"
 	if drone.is_heli() and drone.get_throttle_hold():
@@ -1743,7 +2150,11 @@ func _update_hud() -> void:
 	# The optical flow sensor beside it: its quality (0..255) and the flow
 	# it sees, the craft's own turning in it.
 	var flow := drone.get_optical_flow()
-	if flow.w > 0.0:
+	if flow.w > 0.0 and player > 0:
+		# (Half a screen: said shorter, to keep clear of the race readout.)
+		range_text += "\nflow %3d, %4.2f rad/s" % [roundi(flow.x), flow.y] if flow.x > 0.0 \
+				else ("\nflow: nothing to track" if flow.z >= 0.0 else "\nflow: out of reach")
+	elif flow.w > 0.0:
 		range_text += "\noptical flow quality %3d, %4.2f rad/s" % [roundi(flow.x), flow.y] if flow.x > 0.0 \
 				else "\noptical flow: nothing to track" + ("" if flow.z >= 0.0 else " (out of reach)")
 	# The realistic GPS's fix, satellites and accuracy, for PX4 and ArduPilot.
@@ -1751,7 +2162,7 @@ func _update_hud() -> void:
 	if drone.is_gps_realistic():
 		var g := drone.get_gps()
 		gps = "\nGPS no fix, %d satellites" % roundi(g.y) if g.x < 2.0 else "\nGPS %dD fix, %d satellites, %.1f m" % [roundi(g.x), roundi(g.y), g.z]
-	hud.text = paused + "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nrangefinder %s\nbattery %4.1f V  %3.0f A  %4.0f mAh used" % [
+	hud.text = paused + "%s\nthrottle %3d%%\nspeed %5.1f km/h\naltitude %5.1f m\nrangefinder %s\nbattery %4.1f V  %3.0f A  %4.0f mAh%s" % [
 		state,
 		roundi(drone.get_sticks().x * 100.0),
 		drone.get_velocity().length() * 3.6,
@@ -1760,12 +2171,17 @@ func _update_hud() -> void:
 		battery.x,
 		battery.y,
 		battery.z,
+		" used" if player == 0 else "",
 	] + gps
 	if video:
 		hud.text += "\n" + video.status_line()
 	hud_race.text = race.readout() if race else ""
-	if tow:
-		hud_race.text += ("\n" if hud_race.text != "" else "") + tow.readout()
+	if replay and replay.pair:
+		# The two craft as the log has them at this moment.
+		hud_race.text += ("\n" if hud_race.text != "" else "") + replay.readout(self)
+	elif tow:
+		hud_race.text += ("\n" if hud_race.text != "" else "") + tow.readout(self)
+	_keep_readouts_apart()
 	# Turtle mode turns the motors itself, past the flight controller.
 	var switch_stands := int(fc_status["armed"]) < 0 or drone.is_turtle()
 	if director_on:
@@ -1804,6 +2220,30 @@ func _update_hud() -> void:
 		Quality.level,
 		Radio.status(),
 	]
+	if replay:
+		# Nothing flies: the lines say what is shown, and the replay's keys.
+		hud_info.text = replay.info(hud_info.text.get_slice("\n", 0))
+	_fit_lines()
+
+
+## The settings lines go on to the next line where the screen is narrower
+## than they are (half a screen, a small window), not off its edge. Looked
+## at when they read otherwise than before.
+var _lines_fitted := ""
+var _lines_room := 0.0
+
+
+func _fit_lines() -> void:
+	var room := get_viewport().get_visible_rect().size.x - 28.0
+	if hud_info.text == _lines_fitted and room == _lines_room:
+		return
+	_lines_fitted = hud_info.text
+	_lines_room = room
+	var wide := hud_info.get_theme_font("font").get_multiline_string_size(hud_info.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			hud_info.get_theme_font_size("font_size")).x + 2.0 * hud_info.get_theme_constant("outline_size")
+	var wraps := wide > room
+	hud_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wraps else TextServer.AUTOWRAP_OFF
+	hud_info.custom_minimum_size.x = room if wraps else 0.0
 
 
 ## Give the drone a collider for everything solid under `node`:

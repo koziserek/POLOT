@@ -263,7 +263,7 @@ fn rangefinder_settings(p: &DroneParams) -> String {
 /// (`ardupilot_gps`). ArduPilot reads it, logs it and shows it to a ground
 /// station, and its FLOWHOLD mode flies by it; its EKF3 keeps to the GPS
 /// unless told otherwise (`EK3_SRC2_VELXY 5` and a source switch, or
-/// `EK3_SRC_OPTIONS 1` to fuse both: see the README).
+/// `EK3_SRC_OPTIONS 1` to fuse both: see docs/autonomy.md).
 fn flow_settings(p: &DroneParams) -> String {
     format!("# The downward optical flow sensor, over MAVLink.\nFLOW_TYPE 5\nFLOW_POS_Z {}\n", 0.5 * p.stance())
 }

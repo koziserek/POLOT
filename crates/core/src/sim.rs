@@ -6,7 +6,7 @@ use crate::fc::{BuiltinFc, FcInput, FlightController, Outputs};
 use crate::rangefinder::Rangefinder;
 use crate::gps::Gps;
 use crate::optical_flow::OpticalFlow;
-use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES};
+use crate::params::{DroneParams, PerRotor, Surfaces, MAX_ROTORS, MAX_SURFACES, RUDDER};
 use crate::sensors::{Disturbances, Gusts, SensorNoise};
 use crate::world::{Hit, World};
 use std::sync::Arc;
@@ -75,6 +75,20 @@ pub struct Sim {
     /// tow line's ([`crate::tow::Pair`] sets it each step). `None`, as it
     /// is unless something sets it, nothing pulls.
     pub pull: Option<crate::dynamics::Pull>,
+    /// The motors cut from outside (a race's countdown, a craft shot down):
+    /// while set the flight controller is shown a disarmed craft, as in
+    /// turtle mode, and the motors get nothing, whatever the pilot's arm
+    /// switch says. Left as it is by a reset: whoever set it clears it.
+    pub cut: bool,
+    /// The share of its thrust each rotor makes, 0..1 (1 unless set): a
+    /// damaged one makes less at the speed it turns. The flight controller
+    /// is not told; it finds out as a real one does, from how the craft
+    /// answers. Left as it is by a reset, like `cut`.
+    pub rotor_health: PerRotor,
+    /// The hardest blow of the latest step: the speed at which a part of
+    /// the craft met what it hit, along the normal there, m/s; 0 if it
+    /// touched nothing, or was resting on it.
+    pub impact: f32,
 }
 
 impl Default for Sim {
@@ -199,6 +213,9 @@ impl Sim {
             gust: Gusts::default(),
             launching: None,
             pull: None,
+            cut: false,
+            rotor_health: [1.0; MAX_ROTORS],
+            impact: 0.0,
         }
     }
 
@@ -223,6 +240,7 @@ impl Sim {
         self.motor_commands = [0.0; MAX_ROTORS];
         self.surface_commands = [0.0; MAX_SURFACES];
         self.on_ground = false;
+        self.impact = 0.0;
         self.time = 0.0;
     }
 
@@ -322,7 +340,7 @@ impl Sim {
         // keeps out of it.
         let held = Controls { armed: false, ..*controls };
         let Outputs { mut motors, surfaces } = self.fc.step(&FcInput {
-            controls: if turtle { &held } else { controls },
+            controls: if turtle || self.cut { &held } else { controls },
             imu,
             noise: self.sensor_noise,
             vibration_reference: self.disturbances.vibration_reference(),
@@ -341,6 +359,10 @@ impl Sim {
             motors = if controls.armed { self.turtle_motors(controls) } else { [0.0; MAX_ROTORS] };
             self.fc.motors_taken(controls.armed);
         }
+        if self.cut {
+            motors = [0.0; MAX_ROTORS];
+        }
+        self.impact = 0.0;
         self.motor_commands = motors;
         self.surface_commands = surfaces;
 
@@ -436,6 +458,7 @@ impl Sim {
             reversed: false,
             battery: self.battery,
             pull: self.pull,
+            health: self.rotor_health,
         }
     }
 
@@ -476,6 +499,11 @@ impl Sim {
 
         let mut velocity = s.velocity;
         let mut spin = rotation * s.angular_velocity;
+        // As it arrived, before any contact pushed back: what a blow is
+        // told by. (Told by the speeds as the contacts are worked through,
+        // a foot was taken to arrive faster for the push the foot before it
+        // had just got: a level drop at 9.5 m/s read 10.5.)
+        let (arrived, arrived_spin) = (velocity, spin);
         let mut push_out = Vec3::ZERO;
         self.on_ground = false;
         let mut touching = false;
@@ -484,6 +512,7 @@ impl Sim {
         let mut pressed: u32 = 0;
         let mut ground = Vec3::ZERO;
         let mut held = None;
+        let mut hardest = 0.0f32;
 
         // A few passes let simultaneous contacts (all feet on the ground)
         // settle against each other.
@@ -508,6 +537,9 @@ impl Sim {
                     // Contact point relative to the centre of mass.
                     let r = arm - n * radius;
                     let approach = (velocity + spin.cross(r)).dot(n);
+                    if pass == 0 {
+                        hardest = hardest.max(-(arrived + arrived_spin.cross(r)).dot(n));
+                    }
                     if approach >= 0.0 {
                         continue;
                     }
@@ -537,7 +569,14 @@ impl Sim {
                         // side to side made a wheel grip fore and aft as
                         // if it slid sideways: the plane did not roll off
                         // with three times the thrust it takes.)
-                        let ahead = rotation * Vec3::NEG_Z;
+                        // (A steered nose wheel rolls the way the rudder
+                        // has turned it: to the right with right rudder.)
+                        let ahead = if point == 0 && p.nose_wheel_steering != 0.0 {
+                            let turned = p.nose_wheel_steering * self.surface_commands[RUDDER].clamp(-1.0, 1.0);
+                            rotation * (Quat::from_rotation_y(-turned) * Vec3::NEG_Z)
+                        } else {
+                            rotation * Vec3::NEG_Z
+                        };
                         let ahead = (ahead - n * ahead.dot(n)).normalize_or_zero();
                         let ways = if point < p.wheels && ahead != Vec3::ZERO {
                             [(ahead, p.friction * wheel_grip(1.0)), (n.cross(ahead), p.friction * wheel_grip(0.0))]
@@ -559,6 +598,7 @@ impl Sim {
                 return false;
             }
         }
+        self.impact = self.impact.max(hardest);
         // Scuffing along a surface bleeds off spin.
         spin *= (-4.0 * dt).exp();
         // Standing on three feet or more and all but still, it stands: the
@@ -1645,4 +1685,89 @@ mod tests {
         assert_eq!(sim.recoveries, 1);
         assert!(sim.state.velocity.y < -0.5);
     }
+    #[test]
+    fn cut_motors_stop_whatever_the_arm_switch_says_and_fly_again_when_let_go() {
+        let mut sim = airborne();
+        let hover = Controls { throttle: sim.params.hover_throttle(), armed: true, ..Default::default() };
+        run(&mut sim, 1.0, &hover);
+        assert!(sim.state.rotor_speed[0] > 500.0);
+        // Cut: the signals are nothing, the rotors run down, it falls.
+        sim.cut = true;
+        run(&mut sim, 1.5, &Controls { throttle: 1.0, ..hover });
+        assert_eq!(sim.motor_commands, [0.0; MAX_ROTORS]);
+        assert!(sim.state.rotor_speed[0] < 200.0, "rotor at {} rad/s", sim.state.rotor_speed[0]);
+        assert!(sim.state.velocity.y < -8.0, "falling at {} m/s", sim.state.velocity.y);
+        // The controller saw a disarmed craft meanwhile: nothing is wound
+        // up, and let go the rotors hold it up again without a lurch.
+        sim.cut = false;
+        let mut fastest = 0.0f32;
+        for _ in 0..1000 {
+            sim.step(&hover);
+            fastest = fastest.max(sim.state.angular_velocity.length());
+        }
+        let lift = sim.state.accel_body.y / sim.params.gravity;
+        assert!(sim.state.rotor_speed[0] > 500.0 && lift > 0.8, "rotor at {} rad/s, lift {lift} g", sim.state.rotor_speed[0]);
+        assert!(fastest < 1.0, "turned at up to {fastest} rad/s as the motors came back");
+        // A reset leaves the cut to whoever set it.
+        sim.cut = true;
+        sim.reset(Vec3::new(0.0, 100.0, 0.0), 0.0);
+        assert!(sim.cut);
+    }
+
+    #[test]
+    fn a_damaged_rotor_makes_its_share_and_the_controller_copes_untold() {
+        // All four at 85 %: at the hover's throttle the craft sinks as if a
+        // sixth heavier.
+        let mut sim = airborne();
+        let hover = Controls { throttle: sim.params.hover_throttle(), armed: true, ..Default::default() };
+        run(&mut sim, 2.0, &hover);
+        sim.rotor_health = [0.85; MAX_ROTORS];
+        run(&mut sim, 0.5, &hover);
+        let lift = (sim.state.rotation * sim.state.accel_body).y / sim.params.gravity;
+        assert!((lift - 0.85).abs() < 0.04, "lift {lift} g at the hover's throttle");
+
+        // One rotor at half: the controller, told nothing, holds the craft
+        // level all the same, turning that motor harder than the others.
+        let mut sim = airborne();
+        run(&mut sim, 1.0, &hover);
+        sim.rotor_health[0] = 0.5;
+        let mut worst = 1.0f32;
+        for _ in 0..3000 {
+            sim.step(&hover);
+            worst = worst.min((sim.state.rotation * Vec3::Y).y);
+        }
+        assert!(worst > 0.97, "tipped to {} degrees", worst.acos().to_degrees());
+        assert!((sim.state.rotation * Vec3::Y).y > 0.999, "settles level");
+        // (Short of thrust at this throttle it sinks into its own wash,
+        // which rocks it a little.)
+        assert!(sim.state.angular_velocity.length() < 0.5, "turning at {}", sim.state.angular_velocity);
+        let others = sim.motor_commands[1..4].iter().sum::<f32>() / 3.0;
+        assert!(sim.motor_commands[0] > 1.05 * others, "signals {:?}", &sim.motor_commands[..4]);
+        // Whole again, it flies as before.
+        sim.rotor_health = [1.0; MAX_ROTORS];
+        run(&mut sim, 2.0, &hover);
+        assert!((sim.state.rotation * Vec3::Y).y > 0.999);
+    }
+
+    #[test]
+    fn a_blow_is_told_by_the_speed_it_met_the_ground_at() {
+        let mut sim = Sim::default();
+        sim.sensor_noise = SensorNoise::none();
+        sim.reset(Vec3::new(0.0, 5.0, 0.0), 0.0);
+        let mut hardest = 0.0f32;
+        let mut in_the_air = 0.0f32;
+        for _ in 0..3000 {
+            sim.step(&Controls::default());
+            if sim.state.position.y > 1.0 && sim.state.velocity.y < 0.0 {
+                in_the_air = in_the_air.max(sim.impact);
+            }
+            hardest = hardest.max(sim.impact);
+        }
+        // Dropped 5 m: some 9.5 m/s at the ground (a little is lost to the air).
+        assert_eq!(in_the_air, 0.0);
+        assert!(hardest > 8.5 && hardest < 10.0, "met the ground at {hardest} m/s");
+        // Come to rest, it meets nothing.
+        assert!(sim.on_ground && sim.impact < 0.05, "at rest: {}", sim.impact);
+    }
+
 }

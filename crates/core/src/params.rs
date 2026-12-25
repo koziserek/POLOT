@@ -304,6 +304,11 @@ pub struct DroneParams {
     /// How many of them, from the first, are wheels: they roll freely fore
     /// and aft and grip sideways.
     pub wheels: usize,
+    /// How far the first wheel (a nose wheel) turns with the rudder at its
+    /// full throw, rad: linked to the rudder's servo, as a tricycle
+    /// model's is. 0, as it is unless set: every wheel rolls the way the
+    /// nose points.
+    pub nose_wheel_steering: f32,
     /// Radius of each contact sphere, m.
     pub collision_radius: f32,
     /// Fraction of impact speed kept after bouncing off something.
@@ -311,6 +316,9 @@ pub struct DroneParams {
     /// Sliding friction coefficient against the world.
     pub friction: f32,
 }
+
+/// How high the racer's centre of mass is over the ground it stands on, m.
+const RACER_STANDS: f32 = 0.0154;
 
 impl Default for DroneParams {
     fn default() -> Self {
@@ -387,14 +395,21 @@ impl Default for DroneParams {
             air_density: 1.225,
             gravity: 9.81,
 
+            // A ball round each motor and one round the middle, as wide as
+            // they were (the props reach further still), their undersides
+            // where the drawn racer's feet are: the pads under its bottom
+            // plate, 15.4 mm below the centre of mass (godot/craft_racer.gd,
+            // `stands`). The balls' middles are that much short of their
+            // radius above it.
             contact_points: vec![
-                Vec3::new(a, -0.01, a),
-                Vec3::new(a, -0.01, -a),
-                Vec3::new(-a, -0.01, a),
-                Vec3::new(-a, -0.01, -a),
-                Vec3::new(0.0, 0.01, 0.0),
+                Vec3::new(a, 0.05 - RACER_STANDS, a),
+                Vec3::new(a, 0.05 - RACER_STANDS, -a),
+                Vec3::new(-a, 0.05 - RACER_STANDS, a),
+                Vec3::new(-a, 0.05 - RACER_STANDS, -a),
+                Vec3::new(0.0, 0.05 - RACER_STANDS, 0.0),
             ],
             wheels: 0,
+            nose_wheel_steering: 0.0,
             collision_radius: 0.05,
             restitution: 0.25,
             friction: 0.6,

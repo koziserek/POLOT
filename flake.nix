@@ -18,7 +18,7 @@
       # The flight model and its bridge to Godot.
       library = pkgs.rustPlatform.buildRustPackage {
         pname = "polot-godot";
-        version = "0.11.0";
+        version = "0.12.0";
         src = lib.fileset.toSource {
           root = ./.;
           # With the files outside crates/ that the code takes in whole
@@ -28,15 +28,23 @@
             ./Cargo.lock
             ./crates
             ./scripts/rotorflight-defaults.cli
+            ./scripts/rust-licences.py
             ./godot/racing_line.gd
           ];
         };
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = [ "-p" "polot-godot" ];
+        nativeBuildInputs = [ pkgs.python3 ];
         # The tests are run where the code is worked on (cargo test).
         doCheck = false;
+        # With the library, the licences of the crates in it, as cargo lists
+        # them from the sources it was built from: no library without them.
         installPhase = ''
           install -Dm755 target/*/release/libpolot_godot.so $out/lib/libpolot_godot.so
+          mkdir -p $out/share/licenses/polot
+          cargo metadata --format-version 1 --offline --filter-platform x86_64-unknown-linux-gnu > metadata.json
+          python3 scripts/rust-licences.py polot-godot < metadata.json > $out/share/licenses/polot/Rust-crates.txt
+          grep -q "^The licence texts the crates come with" $out/share/licenses/polot/Rust-crates.txt
         '';
       };
 
@@ -45,7 +53,7 @@
       # written beside them later (the store is read-only).
       game = pkgs.stdenv.mkDerivation {
         pname = "polot";
-        version = "0.11.0";
+        version = "0.12.0";
         src = lib.fileset.toSource {
           root = ./.;
           # With the radio's stations: godot/radio.gd looks for them in
@@ -78,6 +86,12 @@
           fi
           test -d godot/.godot/imported
           test -n "$(ls godot/.godot/imported | head -1)"
+          # Godot's licence and those of what is built into it, from this
+          # very Godot (godot/licences.gd): no package without them.
+          mkdir -p licences
+          godot --headless --audio-driver Dummy -s $PWD/godot/licences.gd -- --write=$PWD/licences/Godot-Engine.txt
+          grep -q "Godot Engine contributors" licences/Godot-Engine.txt
+          grep -q "^The licences in full" licences/Godot-Engine.txt
           runHook postBuild
         '';
         installPhase = ''
@@ -85,6 +99,18 @@
           mkdir -p $out/share/polot $out/bin
           cp -r godot target Music $out/share/polot/
           install -Dm644 LICENSE $out/share/licenses/polot/LICENSE
+          # The licences of what is in the package, where "Licences" on the
+          # start screen looks for them (beside the project folder) and
+          # where packages keep theirs.
+          install -Dm644 LICENSE $out/share/polot/licences/POLOT-LICENSE.txt
+          install -Dm644 licences/Godot-Engine.txt ${library}/share/licenses/polot/Rust-crates.txt -t $out/share/polot/licences
+          install -Dm644 godot/maps/shore/LICENSE.txt $out/share/polot/licences/Shoreline-and-Ocean-Waves-LICENSE.txt
+          install -Dm644 godot/maps/shore/ocean/LICENSE.txt $out/share/polot/licences/GodotOceanWaves-LICENSE.txt
+          install -Dm644 godot/ui/fonts/BarlowCondensed-OFL.txt godot/ui/fonts/IBMPlexSans-OFL.txt -t $out/share/polot/licences
+          for notice in $out/share/polot/licences/*.txt; do
+            test -s "$notice"
+            ln -s "$notice" $out/share/licenses/polot/
+          done
           cat > $out/bin/polot <<SH
           #!${pkgs.runtimeShell}
           # Arguments go to the game, as with run.sh in the source tree:
@@ -92,7 +118,11 @@
           # GStreamer for the video to QGroundControl (--video).
           export PATH=${lib.getBin gst.gstreamer}/bin:\$PATH
           export GST_PLUGIN_PATH_1_0=${gstPlugins}\''${GST_PLUGIN_PATH_1_0:+:\$GST_PLUGIN_PATH_1_0}
-          exec ${pkgs.godot}/bin/godot \''${WAYLAND_DISPLAY:+--display-driver wayland} --path $out/share/polot/godot -- "\$@"
+          # On a Wayland desktop the game talks to it directly, as with
+          # run.sh; POLOT_DISPLAY=x11 goes through XWayland instead (under
+          # Wayland the program has been seen not to end on quitting).
+          driver=\''${POLOT_DISPLAY:-\''${WAYLAND_DISPLAY:+wayland}}
+          exec ${pkgs.godot}/bin/godot \''${driver:+--display-driver "\$driver"} --path $out/share/polot/godot -- "\$@"
           SH
           chmod +x $out/bin/polot
           runHook postInstall

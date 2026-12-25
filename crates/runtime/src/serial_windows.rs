@@ -14,15 +14,16 @@ use windows_sys::Win32::Devices::Communication::{
     NOPARITY, ONESTOPBIT, PURGE_RXCLEAR, PURGE_TXCLEAR,
 };
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
+    SetupDiGetDeviceRegistryPropertyW,
     SetupDiOpenDevRegKey, DICS_FLAG_GLOBAL, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, DIREG_DEV, SPDRP_HARDWAREID,
     SP_DEVINFO_DATA,
 };
 use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, OPEN_EXISTING};
-use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
-};
+use windows_sys::Win32::System::Registry::{RegCloseKey, RegQueryValueExW, KEY_READ};
+
+use crate::usb_ports::{Board, UsbPort};
 
 /// Serial ports (`GUID_DEVINTERFACE_COMPORT`).
 const COM_PORTS: GUID = GUID {
@@ -31,8 +32,6 @@ const COM_PORTS: GUID = GUID {
     data3: 0x11D0,
     data4: [0x9C, 0xE4, 0x08, 0x00, 0x3E, 0x30, 0x1F, 0x73],
 };
-/// STM32's USB virtual COM port, which Betaflight boards show as.
-const STM_VCP: &str = "VID_0483&PID_5740";
 
 /// One lock for each board, held by whoever has its port open (the
 /// receiver bridge while it reads, hardware in the loop while it opens it),
@@ -57,12 +56,13 @@ fn from_wide(w: &[u16]) -> String {
     String::from_utf16_lossy(&w[..end])
 }
 
-/// The COM ports a Betaflight board may be on: those of STM32 virtual COM
-/// ports first (as Betaflight's are), then any other serial port, in
-/// case the system does not say whose a port is (whether it is a board is
-/// found out by asking it).
-pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
-    let mut stm = Vec::new();
+/// The COM ports a Betaflight board may be on, in a steady order: those of
+/// USB devices with a Betaflight board's vendor and product numbers
+/// (`usb_ports::BOARD_IDS`), as the system has them without opening any.
+/// No other port (a Bluetooth one, a built-in one, a printer's) is ever
+/// opened or written to unless the pilot names it.
+pub(crate) fn boards() -> Vec<Board> {
+    let mut ports = Vec::new();
     // SAFETY: SetupAPI calls with buffers of the sizes given; the device
     // list is destroyed and each key closed.
     unsafe {
@@ -76,6 +76,7 @@ pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
                     break;
                 }
                 index += 1;
+                // Its hardware ids, the first of which has the numbers.
                 let mut ids = [0u16; 512];
                 let ok = SetupDiGetDeviceRegistryPropertyW(
                     set,
@@ -86,9 +87,15 @@ pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
                     std::mem::size_of_val(&ids) as u32,
                     std::ptr::null_mut(),
                 );
-                if ok == 0 || !String::from_utf16_lossy(&ids).to_uppercase().contains(STM_VCP) {
+                let Some(usb) = (ok != 0).then(|| crate::usb_ports::windows_usb_id(&from_wide(&ids))).flatten() else {
                     continue;
-                }
+                };
+                // Where it is plugged in the tree of devices, which ends in
+                // its serial number.
+                let mut instance = [0u16; 512];
+                let serial = (SetupDiGetDeviceInstanceIdW(set, &info, instance.as_mut_ptr(), instance.len() as u32, std::ptr::null_mut()) != 0)
+                    .then(|| crate::usb_ports::windows_serial(&from_wide(&instance)))
+                    .flatten();
                 let key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
                 if key as isize == -1 {
                     continue;
@@ -97,54 +104,25 @@ pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
                 let mut size = std::mem::size_of_val(&name) as u32;
                 let value = wide("PortName");
                 if RegQueryValueExW(key, value.as_ptr(), std::ptr::null(), std::ptr::null_mut(), name.as_mut_ptr().cast(), &mut size) == 0 {
-                    stm.push(PathBuf::from(from_wide(&name)));
+                    ports.push(UsbPort {
+                        path: PathBuf::from(from_wide(&name)),
+                        usb: Some(usb),
+                        vendor: None,
+                        product: None,
+                        serial,
+                    });
                 }
                 RegCloseKey(key);
             }
             SetupDiDestroyDeviceInfoList(set);
         }
     }
-    stm.sort();
-    let mut others: Vec<PathBuf> = all_ports().into_iter().filter(|p| !stm.contains(p)).collect();
-    others.sort();
-    stm.extend(others);
-    stm
+    crate::usb_ports::plausible_boards(&ports)
 }
 
-/// Every serial port the system lists.
-fn all_ports() -> Vec<PathBuf> {
-    let mut ports = Vec::new();
-    // SAFETY: registry calls with buffers of the sizes given; the key is
-    // closed.
-    unsafe {
-        let mut key: HKEY = std::ptr::null_mut();
-        let path = wide("HARDWARE\\DEVICEMAP\\SERIALCOMM");
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) != 0 {
-            return ports;
-        }
-        for index in 0.. {
-            let mut name = [0u16; 256];
-            let mut name_len = name.len() as u32;
-            let mut data = [0u16; 64];
-            let mut data_len = std::mem::size_of_val(&data) as u32;
-            let r = RegEnumValueW(
-                key,
-                index,
-                name.as_mut_ptr(),
-                &mut name_len,
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                data.as_mut_ptr().cast(),
-                &mut data_len,
-            );
-            if r != 0 {
-                break;
-            }
-            ports.push(PathBuf::from(from_wide(&data)));
-        }
-        RegCloseKey(key);
-    }
-    ports
+/// Their ports alone.
+pub(crate) fn betaflight_boards() -> Vec<PathBuf> {
+    boards().into_iter().map(|b| b.path).collect()
 }
 
 /// A COM port opened for this alone.

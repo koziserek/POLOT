@@ -50,6 +50,22 @@ fn virtual_pad(name: &str) -> VirtualDevice {
     builder.build().unwrap()
 }
 
+/// Move an axis of `pad` to and fro until the reader has taken it for the
+/// pilot's (a device that only lies there is not flown with), then leave
+/// the axis at `rest`.
+fn move_until_read(pad: &mut VirtualDevice, hub: &InputHub, code: Abs, rest: i32, pushed: i32) {
+    let until = Instant::now() + Duration::from_secs(6);
+    let mut out = false;
+    while hub.device().is_none() {
+        assert!(Instant::now() < until, "the device moved was never picked up");
+        out = !out;
+        pad.emit(&[abs(code, if out { pushed } else { rest })]).unwrap();
+        sleep(Duration::from_millis(50));
+    }
+    pad.emit(&[abs(code, rest)]).unwrap();
+    sleep(Duration::from_millis(50));
+}
+
 /// The two tests' pads must not be found by one another's readers.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -71,11 +87,10 @@ fn gamepad_arms_and_flies() {
     spawn_device_reader(&hub);
     let rt = Runtime::start(Sim::default(), hub.clone(), Vec3::ZERO, 0.0);
 
-    let until = Instant::now() + Duration::from_secs(5);
-    while hub.device().is_none() {
-        assert!(Instant::now() < until, "virtual pad was never picked up");
-        sleep(Duration::from_millis(50));
-    }
+    // Lying there it is nobody's: the keyboard would go on flying.
+    sleep(Duration::from_millis(1500));
+    assert_eq!(hub.device(), None, "a pad nobody touched was taken for the controller");
+    move_until_read(&mut pad, &hub, Abs::ABS_RX, 0, 20000);
     assert_eq!(hub.device().as_deref(), Some("polot test pad"));
 
     // Centred left stick is 50 % throttle: the arm switch must not arm yet.
@@ -220,11 +235,7 @@ fn a_radio_arms_on_its_layouts_channel() {
         let hub = Arc::new(InputHub::default());
         hub.set_map(InputMap { usual_arm_channel, ..InputMap::default() });
         spawn_device_reader(&hub);
-        let until = Instant::now() + Duration::from_secs(5);
-        while hub.device().is_none() {
-            assert!(Instant::now() < until, "the radio was never picked up");
-            sleep(Duration::from_millis(20));
-        }
+        move_until_read(&mut radio, &hub, Abs(0), 1024, 1600);
         assert_eq!(hub.device().as_deref(), Some("EdgeTX polot test radio"));
         let armed = || {
             sleep(Duration::from_millis(50));
@@ -245,4 +256,92 @@ fn a_radio_arms_on_its_layouts_channel() {
         radio.emit(&[key(KeyCode::BTN_TRIGGER, 0)]).unwrap();
         assert!(!armed());
     }
+}
+
+/// A device that lists itself as a joystick and says nothing (many
+/// keyboards and mice do, and pretend devices) is not the controller: no
+/// device is named, so the keyboard goes on flying; and the pilot's own
+/// pad, plugged in beside it, is theirs as soon as they move it, whichever
+/// of the two the system lists first.
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn a_stray_joystick_does_not_lock_out_the_keyboard_or_the_pilots_pad() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
+    let _stray = virtual_pad("polot stray joystick");
+    let hub = Arc::new(InputHub::default());
+    spawn_device_reader(&hub);
+    sleep(Duration::from_millis(2500));
+    assert_eq!(hub.device(), None, "the stray joystick was taken for the controller");
+    // The keyboard's sticks are the sim's meanwhile.
+    hub.set_sticks(0.4, 0.0, 0.0, 0.0);
+    sleep(Duration::from_millis(300));
+    assert_eq!(hub.latest().0.throttle, 0.4, "something wrote over the keyboard's sticks");
+
+    let mut pad = virtual_pad("polot pilots pad");
+    move_until_read(&mut pad, &hub, Abs::ABS_RX, 0, 20000);
+    assert_eq!(hub.device().as_deref(), Some("polot pilots pad"));
+    pad.emit(&[abs(Abs::ABS_RX, 32767)]).unwrap();
+    sleep(Duration::from_millis(50));
+    assert!(hub.latest().0.roll > 0.9);
+}
+
+/// A device's calibration is applied to its axes before they are flown
+/// with, and what it reports is still shown as it is.
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn a_calibrated_pad_reaches_full_stick_at_the_end_it_was_found_to_have() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
+    let mut pad = virtual_pad("polot worn pad");
+    let hub = Arc::new(InputHub::default());
+    // Its axes in the order of their codes: X, Y, RX, RY. RX (roll) ends
+    // at 0.8 and rests at 0.1.
+    let none = polot_runtime::AxisCalibration::NONE;
+    let worn = polot_runtime::AxisCalibration { low: -0.8, centre: 0.1, high: 0.8, dead: 0.0 };
+    hub.set_map(InputMap {
+        device: "polot worn pad".into(),
+        calibrations: Arc::new(vec![("polot worn pad".into(), vec![none, none, worn])]),
+        ..InputMap::default()
+    });
+    spawn_device_reader(&hub);
+    let until = Instant::now() + Duration::from_secs(5);
+    while hub.device().is_none() {
+        assert!(Instant::now() < until, "virtual pad was never picked up");
+        sleep(Duration::from_millis(50));
+    }
+    pad.emit(&[abs(Abs::ABS_RX, (0.8 * 32767.0) as i32)]).unwrap();
+    sleep(Duration::from_millis(50));
+    assert!(hub.latest().0.roll > 0.999, "roll {}", hub.latest().0.roll);
+    assert!((hub.raw().0[2] - 0.8).abs() < 0.01, "shown as reported");
+    pad.emit(&[abs(Abs::ABS_RX, (0.1 * 32767.0) as i32)]).unwrap();
+    sleep(Duration::from_millis(50));
+    assert!(hub.latest().0.roll.abs() < 0.01);
+}
+
+/// Two players who have named no device: the pad moved first is player
+/// 1's, the one moved next player 2's, and a pad nobody touches nobody's.
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn two_players_each_get_the_pad_they_move() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    no_receiver();
+    let _stray = virtual_pad("polot stray joystick");
+    let mut first = virtual_pad("polot pad one");
+    let mut second = virtual_pad("polot pad two");
+    sleep(Duration::from_millis(500));
+    let hubs = [Arc::new(InputHub::default()), Arc::new(InputHub::default())];
+    for (i, hub) in hubs.iter().enumerate() {
+        hub.set_seat(i as u8 + 1);
+        spawn_device_reader(hub);
+    }
+    sleep(Duration::from_millis(2500));
+    assert!(hubs.iter().all(|h| h.device().is_none()), "a pad nobody touched was given to a player");
+    move_until_read(&mut first, &hubs[0], Abs::ABS_RX, 0, 20000);
+    assert_eq!(hubs[0].device().as_deref(), Some("polot pad one"));
+    sleep(Duration::from_millis(600));
+    assert_eq!(hubs[1].device(), None, "player 2 took a pad nobody moved for them");
+    move_until_read(&mut second, &hubs[1], Abs::ABS_RX, 0, 20000);
+    assert_eq!(hubs[1].device().as_deref(), Some("polot pad two"));
+    assert_eq!(hubs[0].device().as_deref(), Some("polot pad one"));
 }

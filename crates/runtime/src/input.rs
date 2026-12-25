@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use polot_core::glam::Vec3;
@@ -70,6 +70,14 @@ pub struct InputMap {
     /// counted from 0: 4 (channel 5) as most radios have it; the radio
     /// layout chosen on the start screen may put it elsewhere.
     pub usual_arm_channel: usize,
+    /// With `RECEIVER` as the device: which flight controller's, by what
+    /// the board is known by wherever it is plugged in (its serial number:
+    /// `Board::id`); empty for whichever is found.
+    pub receiver_board: String,
+    /// The pilot's calibration of each device's sticks, by the device's
+    /// name: applied to its axes before anything else is made of them. A
+    /// device without one is read as it reports.
+    pub calibrations: Arc<Vec<(String, Vec<AxisCalibration>)>>,
 }
 
 impl Default for InputMap {
@@ -83,6 +91,44 @@ impl Default for InputMap {
             reset_button: None,
             hold: None,
             usual_arm_channel: 4,
+            receiver_board: String::new(),
+            calibrations: Arc::default(),
+        }
+    }
+}
+
+/// What the pilot found of one axis of a device by moving its sticks: where
+/// it ends, where it rests, and how far from there counts as resting. In
+/// the device's own terms, -1..1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxisCalibration {
+    pub low: f32,
+    pub centre: f32,
+    pub high: f32,
+    /// Play round the centre that reads as the centre.
+    pub dead: f32,
+}
+
+impl AxisCalibration {
+    /// An axis left as the device reports it.
+    pub const NONE: Self = Self { low: -1.0, centre: 0.0, high: 1.0, dead: 0.0 };
+
+    /// What the axis is taken to say when the device says `raw`: -1 at its
+    /// low end, 0 anywhere in the play round its centre, 1 at its high end,
+    /// straight lines between. An axis not calibrated (`NONE`), or one
+    /// whose figures make no sense, is passed on untouched.
+    pub fn apply(&self, raw: f32) -> f32 {
+        let (below, above) = (self.centre - self.dead - self.low, self.high - self.centre - self.dead);
+        if *self == Self::NONE || self.dead < 0.0 || below < 0.05 || above < 0.05 {
+            return raw;
+        }
+        let off = raw - self.centre;
+        if off.abs() <= self.dead {
+            0.0
+        } else if off > 0.0 {
+            ((off - self.dead) / above).min(1.0)
+        } else {
+            ((off + self.dead) / below).max(-1.0)
         }
     }
 }
@@ -99,8 +145,11 @@ impl ReceiverSwitches {
     /// Fly with a receiver's channels (roll, pitch, throttle, yaw, then the
     /// switches, each -1..1), as `map` has them.
     pub(crate) fn fly(&mut self, hub: &InputHub, map: &InputMap, channels: &[f32]) {
-        let stick = |i: usize| channels.get(i).copied().unwrap_or(0.0);
         hub.set_raw(channels.iter().copied(), 0);
+        // (Shown as the receiver sends them; flown with as calibrated.)
+        let calibrated = map.calibrated(RECEIVER, channels.iter().copied());
+        let channels = calibrated.as_deref().unwrap_or(channels);
+        let stick = |i: usize| channels.get(i).copied().unwrap_or(0.0);
         let on = if map.custom {
             // The pilot's own mapping, the channels as its axes.
             let [throttle, roll, pitch, yaw] = map.sticks(stick);
@@ -124,6 +173,19 @@ impl ReceiverSwitches {
 }
 
 impl InputMap {
+    /// The pilot's calibration of the device called `name`, if there is one.
+    pub fn calibration(&self, name: &str) -> Option<&[AxisCalibration]> {
+        self.calibrations.iter().find(|(device, _)| device == name).map(|(_, axes)| axes.as_slice())
+    }
+
+    /// The axes of the device called `name` as they are to be read: as it
+    /// reports them (`None`: use those, untouched), or with the pilot's
+    /// calibration of it applied.
+    pub fn calibrated(&self, name: &str, raw: impl Iterator<Item = f32>) -> Option<Vec<f32>> {
+        let axes = self.calibration(name)?;
+        Some(raw.enumerate().map(|(i, v)| axes.get(i).map_or(v, |a| a.apply(v))).collect())
+    }
+
     /// Whether the radio receiver may be flown with.
     pub fn takes_receiver(&self) -> bool {
         self.device.is_empty() || self.device == RECEIVER
@@ -194,6 +256,76 @@ mod tests {
         // An axis the device does not have reads as centred.
         let far = InputMap { axes: [(9, false); 4], ..map };
         assert_eq!(far.sticks(axis), [0.5, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_calibrated_axis_runs_from_end_to_end_with_its_rest_as_centre() {
+        // A worn pad's stick: rests a little right of centre, wobbles
+        // there, and does not reach either end.
+        let axis = AxisCalibration { low: -0.8, centre: 0.1, high: 0.9, dead: 0.05 };
+        assert_eq!(axis.apply(0.1), 0.0);
+        assert_eq!(axis.apply(0.14), 0.0, "inside its play");
+        assert_eq!(axis.apply(0.06), 0.0);
+        assert_eq!(axis.apply(0.9), 1.0);
+        assert_eq!(axis.apply(1.0), 1.0, "beyond the end found");
+        assert_eq!(axis.apply(-0.8), -1.0);
+        assert_eq!(axis.apply(-1.0), -1.0);
+        // Half way from the edge of the play to each end.
+        assert!((axis.apply(0.525) - 0.5).abs() < 1e-6);
+        assert!((axis.apply(-0.375) + 0.5).abs() < 1e-6);
+        // No step at the edge of the play.
+        assert!(axis.apply(0.1501).abs() < 1e-3);
+        // Figures that make no sense leave the axis alone.
+        let none = AxisCalibration { low: 0.5, centre: 0.5, high: 0.5, dead: 0.0 };
+        assert_eq!(none.apply(0.3), 0.3);
+        let all_play = AxisCalibration { low: -1.0, centre: 0.0, high: 1.0, dead: 0.99 };
+        assert_eq!(all_play.apply(0.3), 0.3);
+    }
+
+    #[test]
+    fn a_device_without_a_calibration_is_read_bit_for_bit_as_it_reports() {
+        let values = [-1.0f32, -0.999_969_5, -0.0, 0.0, 1e-7, 0.123_456_79, 0.5, 1.0, f32::MIN_POSITIVE, 1.5];
+        // No calibration at all: the reader is told to use its own values.
+        let map = InputMap::default();
+        assert_eq!(map.calibrated("Some Radio", values.iter().copied()), None);
+        // Another device's calibration is not this one's.
+        let worn = AxisCalibration { low: -0.8, centre: 0.1, high: 0.9, dead: 0.05 };
+        let map = InputMap {
+            calibrations: Arc::new(vec![("Worn Pad".into(), vec![worn, AxisCalibration::NONE])]),
+            ..InputMap::default()
+        };
+        assert_eq!(map.calibrated("Some Radio", values.iter().copied()), None);
+        // An axis of a calibrated device that was left alone, and the axes
+        // beyond those calibrated, pass every bit.
+        for &v in &values {
+            assert_eq!(AxisCalibration::NONE.apply(v).to_bits(), v.to_bits(), "{v}");
+            let read = map.calibrated("Worn Pad", [v, v, v].into_iter()).unwrap();
+            assert_eq!(read[1].to_bits(), v.to_bits(), "{v}");
+            assert_eq!(read[2].to_bits(), v.to_bits(), "{v}");
+        }
+        assert_eq!(map.calibrated("Worn Pad", [0.9].into_iter()), Some(vec![1.0]));
+    }
+
+    #[test]
+    fn a_receivers_channels_are_flown_as_calibrated_and_shown_as_sent() {
+        let hub = InputHub::default();
+        let mut switches = ReceiverSwitches::default();
+        let channels = [0.45, 0.0, -0.9, 0.0, 1.0];
+        // As sent: AETR, channel 5 arming.
+        switches.fly(&hub, &hub.map(), &channels);
+        let (input, _) = hub.latest();
+        assert_eq!((input.roll, input.throttle), (0.45, (-0.9 + 1.0) * 0.5));
+        assert!(input.arm_switch);
+        // Calibrated: the roll stick ends at 0.9, the throttle at -0.9.
+        let ends = |low: f32, high: f32| AxisCalibration { low, centre: (low + high) * 0.5, high, dead: 0.0 };
+        let map = InputMap {
+            calibrations: Arc::new(vec![(RECEIVER.into(), vec![ends(-0.9, 0.9), AxisCalibration::NONE, ends(-0.9, 0.9)])]),
+            ..InputMap::default()
+        };
+        switches.fly(&hub, &map, &channels);
+        let (input, _) = hub.latest();
+        assert!((input.roll - 0.5).abs() < 1e-6 && input.throttle == 0.0, "{input:?}");
+        assert_eq!(hub.raw().0, channels.to_vec());
     }
 }
 

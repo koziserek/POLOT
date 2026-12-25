@@ -177,6 +177,18 @@ const LIGHT: f32 = 0.3;
 /// them back (the Kayoumini by 6.3 degrees at 5 Hz, 4.6 at this). The
 /// heavier ones take 85 to 190 ms and keep the rate controller's own.
 const LIGHT_RELAX_CUTOFF: f32 = 10.0;
+/// From this mass, kg, a multirotor's relax goes down with how much slower
+/// its motors are than the racer's (the hexa, the heavy quad, the X8 and
+/// the X12: to 4.1 Hz and 2.1 Hz). Rolled with the throttle shut, the
+/// rotors that do the turning start from the idle and take 120 to 150 ms
+/// to bring a big craft up to its rate, where from the hover they take 85
+/// to 100: at the racer's 5 Hz the integral was let in half way there,
+/// added up what the craft was still behind by and carried it 11 to 18 %
+/// past the rate asked. (Betaflight's `iterm_relax_cutoff` is turned down
+/// on big craft for the same reason.) The 7" long range is left at 5 Hz:
+/// it overshot by 1.6 % and 8.9 % (roll, pitch) as it was, and at 4.1 Hz
+/// swung back a degree more out of a roll at full throttle.
+const BIG: f32 = 2.0;
 /// The plane self-levelling: bank and pitch at full stick, degrees.
 pub const PLANE_LEVEL_BANK: f32 = 45.0;
 pub const PLANE_LEVEL_PITCH: f32 = 25.0;
@@ -304,6 +316,8 @@ impl BuiltinFc {
         }
         if params.mass < LIGHT {
             pid.relax_cutoff = LIGHT_RELAX_CUTOFF;
+        } else if params.mass >= BIG {
+            pid.relax_cutoff *= slower;
         }
         Self { rates, pid, params, plane_trim: 0.0, plane_bank: 0.0, armed: false, heli: Default::default() }
     }

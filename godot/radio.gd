@@ -24,6 +24,9 @@ const KINDS := ["mp3", "ogg", "wav"]
 const VOLUME_STEP := 0.1
 ## How long a message about a key press stays on screen, s.
 const SHOW_FOR := 5.0
+## A message takes no more of the window's width than this share: a longer
+## one goes on to the next line.
+const WIDEST := 0.45
 
 ## Each station: {"name": String, "songs": Array of file paths, "at": int}.
 var stations: Array[Dictionary] = []
@@ -42,6 +45,8 @@ var _player: AudioStreamPlayer
 var _label: Label
 var _show_until := 0.0
 var _hidden := false
+## Where the line stands with nothing over it, px from the top.
+var _top := 12.0
 
 
 func _ready() -> void:
@@ -139,12 +144,56 @@ func set_text_scale(scale: float) -> void:
 	_label.add_theme_constant_override("outline_size", roundi(4.0 * scale))
 	_label.offset_right = -16.0 * scale
 	_label.offset_left = _label.offset_right
-	_label.offset_top = 12.0 * scale
+	_top = 12.0 * scale
+	_label.offset_top = _top
 	_label.offset_bottom = _label.offset_top
+	_fit()
 
 
 func say(text: String) -> void:
 	_say(text)
+
+
+## Where the line stands across the window, px from its left edge: from
+## where to where. (Whether it is shown now or not.)
+func span() -> Vector2:
+	var wide := maxf(_label.size.x, _label.get_combined_minimum_size().x)
+	var right := _label.get_viewport_rect().size.x + _label.offset_right
+	return Vector2(right - wide, right)
+
+
+## The flight says how far down from the top of the window it has written
+## where the line stands (`span`): the line goes under that. Every frame;
+## the start screen has nothing there (`set_text_scale` puts it back).
+func keep_under(taken: float) -> void:
+	var at := maxf(_top, taken + 0.35 * _top)
+	if at != _label.offset_top:
+		_label.offset_top = at
+		_label.offset_bottom = at
+
+
+## How far down from the top of the window the line reaches while it
+## shows, px; 0 while it does not.
+func reach() -> float:
+	return _label.offset_top + _label.size.y if _label.visible else 0.0
+
+
+## Take the message now showing off the screen: what a flight said last
+## is nothing to the start screen that comes after it.
+func hush() -> void:
+	_show_until = 0.0
+	_label.visible = false
+
+
+## Whether a message is on the screen now.
+func shown() -> bool:
+	return _label.visible
+
+
+## Where the line is on the screen while it shows, else nothing: for a
+## test that nothing lies over anything.
+func taken() -> Rect2:
+	return _label.get_global_rect() if _label.visible else Rect2()
 
 
 ## Set by a flight that uses N for something of its own (a flying lesson).
@@ -219,6 +268,21 @@ func _title(path: String) -> String:
 func _say(text: String) -> void:
 	_label.text = text
 	_show_until = Time.get_ticks_msec() / 1000.0 + SHOW_FOR
+	_fit()
+
+
+## A long message goes on to the next line, short of the middle of the
+## window, where the race readout is.
+func _fit() -> void:
+	var widest := floorf(_label.get_viewport_rect().size.x * WIDEST)
+	var wide := _label.get_theme_font("font").get_multiline_string_size(_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			_label.get_theme_font_size("font_size")).x + 2.0 * _label.get_theme_constant("outline_size")
+	var wraps := wide > widest
+	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wraps else TextServer.AUTOWRAP_OFF
+	_label.custom_minimum_size.x = widest if wraps else 0.0
+	# (No larger than its words: it grows from its top right corner.)
+	_label.offset_left = _label.offset_right
+	_label.offset_bottom = _label.offset_top
 
 
 func _remember() -> void:

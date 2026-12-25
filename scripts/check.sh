@@ -1,7 +1,10 @@
 #!/bin/sh
 # Everything that can be checked without a pilot, a radio, a board or a
-# window: run before a release (scripts/build-release.sh does), stops at the
-# first thing wrong.
+# window: run before a release (scripts/build-release.sh does). The cargo
+# tests stop at the first thing wrong; every game test in
+# godot/tests/*_test.gd is run (a new one needs no line here), each
+# headless with no rendering device and no window, and what failed is
+# listed at the end.
 #   scripts/check.sh [--quick]    (--quick: without starting every map)
 #
 # The game is started with an empty data folder of its own, as for somebody
@@ -41,7 +44,17 @@ game() {
 	shift
 	if timeout 300 godot --headless --audio-driver Dummy --path godot "$@" >"$log" 2>&1 &&
 		! grep -qE "SCRIPT ERROR|Parse Error|panicked|^FAIL" "$log"; then
-		echo "ok    $name"
+		# A test that needs what is not here (the bought kits' copies for
+		# Citadel v2) says "skipped: why" and checks nothing: said, not
+		# counted as passed.
+		checks=$(grep -c "^ok " "$log" || true)
+		if [ "$checks" = 0 ] && grep -q "^skipped:" "$log"; then
+			echo "skip  $name: $(grep -m1 "^skipped:" "$log" | cut -c10-)"
+		elif [ "$checks" != 0 ]; then
+			echo "ok    $name ($checks checks)"
+		else
+			echo "ok    $name"
+		fi
 	else
 		echo "FAIL  $name"
 		grep -E -A3 "SCRIPT ERROR|Parse Error|panicked|^FAIL" "$log" | head -20 || true

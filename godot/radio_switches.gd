@@ -16,10 +16,16 @@ extends RefCounted
 ##             a small camera's look); high, the standard one
 ##   9  SE     arms (as the usual layout's arm channel, `Drone.
 ##             set_usual_arm_channel`)
-##   10 SF     reset to the spawn point, on press
+##   10 SF     reset to the spawn point, on press; in a match with rays
+##             (versus.gd) it fires them instead, for as long as it is held;
+##             in a tow with two pilots it lets the line go instead
 ##   11 S1     camera angle: centred, the angle it starts at (the start
 ##             screen's, or the drone's own); 35 degrees either way
 ##   12 S2     field of view: centred 95 degrees, 50 to 140 at its ends
+##
+## Any radio: in such a match the channel chosen on the start screen
+## (`Settings.fire_channel`) fires while it is high, and in a tow with two
+## pilots lets the line go.
 
 const Settings := preload("res://settings.gd")
 
@@ -34,10 +40,17 @@ var _switch := {}
 var _knob := {}
 var _tilt_centre := -1.0
 var _device := ""
+## Whether the radio's fire switch is held now, in a match that has one.
+var fire := false
 
 
 func _init(owner: Node) -> void:
 	main = owner
+
+
+## The device the switches were last read from; empty with none.
+func device() -> String:
+	return _device
 
 
 ## Whether the device flown with is a radio: its channels are switches and
@@ -53,6 +66,12 @@ func update() -> void:
 		_device = device
 		if is_radio(device):
 			Settings.set_arm_channel(main.drone, device)
+	# (In a tow with two pilots the same switch lets the line go.)
+	var firing: bool = ((main.versus != null and main.versus.takes_fire()) or (main.tow != null and main.tow.two)) and is_radio(device)
+	fire = false
+	if firing and Settings.fire_channel > 0:
+		var all: PackedFloat32Array = main.drone.get_raw_axes()
+		fire = all.size() >= Settings.fire_channel and all[Settings.fire_channel - 1] > 0.33
 	if not Settings.boxer_layout(device) or not is_radio(device):
 		_switch.clear()
 		_knob.clear()
@@ -60,13 +79,18 @@ func update() -> void:
 	var ch: PackedFloat32Array = main.drone.get_raw_axes()
 	if ch.size() < 10:
 		return
+	if firing and Settings.fire_channel == 0:
+		# SF fires, and is seen where it stands when it resets again.
+		fire = ch[9] > 0.33
+		_switch[9] = 1 if fire else (-1 if ch[9] < -0.33 else 0)
 	if _tilt_centre < 0.0:
 		_tilt_centre = main.camera.rotation_degrees.x
 	_on_switch(4, ch[4], func(p: int) -> void: _turtle(p > 0))
 	_on_switch(5, ch[5], func(p: int) -> void: _flight_mode(p))
 	_on_switch(6, ch[6], func(p: int) -> void: _readout(p))
 	_on_switch(7, ch[7], func(p: int) -> void: _camera_realism(p < 0))
-	_on_switch(9, ch[9], func(p: int) -> void: _reset(p > 0))
+	if not (firing and Settings.fire_channel == 0):
+		_on_switch(9, ch[9], func(p: int) -> void: _reset(p > 0))
 	if ch.size() > 10:
 		_on_knob(10, ch[10], func(v: float) -> void: _camera_angle(v))
 	if ch.size() > 11:
@@ -103,10 +127,10 @@ func _turtle(on: bool) -> void:
 func _flight_mode(position: int) -> void:
 	if main.lesson:
 		return
-	# Acro, angle, horizon (`main.FLIGHT_MODES`: 0, 2, 3); a plane has
-	# acro only of these.
+	# Acro, angle, horizon (`main.FLIGHT_MODES`: 0, 2, 3); a plane on a
+	# firmware has acro only of these.
 	var mode: int = [0, 2, 3][position + 1]
-	if main.drone.is_plane() and mode > 1:
+	if not main.plane_levels(mode):
 		mode = 0
 	if main.drone.get_flight_mode() != mode:
 		main.drone.set_flight_mode(mode)
@@ -134,8 +158,7 @@ func _reset(pressed: bool) -> void:
 	main.key_throttle = 0.0
 	main.drone.reset()
 	main.director.reset()
-	if main.race:
-		main.race.restart()
+	main._restart_race()
 
 
 ## The camera angle the knob turns about, or -1 before the knob is read.

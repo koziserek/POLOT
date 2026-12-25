@@ -17,6 +17,14 @@ const MARGIN := 0.15
 
 enum { WAITING, RUNNING }
 
+## The quad has flown through a piece of the lap, the start included: how
+## many it has been through since the race was restarted, and how long
+## before the end of this frame's flown time, s. For a match (versus.gd).
+signal passed(count: int, after: float)
+## Where the race stands has changed otherwise than by the clock running: a
+## piece flown through, or a restart. For the flight log (`note`).
+signal changed
+
 ## The lap's pieces in order: element 0 is the start and finish.
 var gates: Array[Node3D] = []
 var state := WAITING
@@ -34,6 +42,11 @@ var since_gate := 1000.0
 var gates_passed := 0
 ## Gates of the present lap flown through so far.
 var gates_in_lap := 0
+## Pieces flown through since the restart, the start included (`passed`).
+var pieces_passed := 0
+## A match's laps (versus.gd), shown beside the lap being flown; 0, a race
+## without end.
+var laps_total := 0
 
 ## The render layer the pointer to the next gate is on: each player of a
 ## split screen sees their own.
@@ -92,6 +105,45 @@ func restart() -> void:
 	since_gate = 1000.0
 	gates_passed = 0
 	gates_in_lap = 0
+	pieces_passed = 0
+	_has_last = false
+	changed.emit()
+
+
+## Where the race stands, as a line for the flight log, and back from such
+## a line `since` seconds later: what a replay shows the race by (replay.gd).
+const NOTED := ["state", "next", "lap", "lap_time", "last_lap", "best_lap", "split", "gates_passed", "gates_in_lap", "pieces_passed"]
+
+
+func note() -> String:
+	var words := PackedStringArray(["race"])
+	for what: String in NOTED:
+		var value: Variant = get(what)
+		words.append("%s=%s" % [what, ("%.3f" % value) if value is float else str(value)])
+	return " ".join(words)
+
+
+func show_noted(line: String, since: float) -> void:
+	for word in line.split(" ", false).slice(1):
+		var pair := word.split("=")
+		if pair.size() == 2 and pair[0] in NOTED:
+			set(pair[0], float(pair[1]) if get(pair[0]) is float else int(pair[1]))
+	next = clampi(next, 0, gates.size() - 1)
+	if state == RUNNING:
+		lap_time += since
+	since_gate = since
+	_has_last = false
+
+
+## The pointer to the next gate where it belongs, seen from `seen_from`,
+## without the quad having flown anywhere (a replay).
+func point(seen_from: Vector3) -> void:
+	_place_marker(seen_from)
+
+
+## The quad was put somewhere else (a reset in a match, which leaves the
+## race as it stands): the way there is not flown through anything.
+func moved() -> void:
 	_has_last = false
 
 
@@ -162,6 +214,9 @@ func _passed(after: float) -> void:
 		gates_in_lap += 1
 		_blip.play()
 	next = (next + 1) % gates.size()
+	pieces_passed += 1
+	passed.emit(pieces_passed, after)
+	changed.emit()
 
 
 func _has_arch() -> bool:
@@ -212,14 +267,15 @@ func readout() -> String:
 	if state == WAITING:
 		lines.append("RACE: fly through the start")
 	else:
-		lines.append("LAP %d   %s   gate %d / %d" % [lap, clock(lap_time), gates_in_lap, count])
+		var of := " / %d" % laps_total if laps_total > 0 else ""
+		lines.append("LAP %d%s   %s   gate %d / %d" % [mini(lap, laps_total) if laps_total > 0 else lap, of, clock(lap_time), gates_in_lap, count])
 		if since_gate < 3.0 and split > 0.0:
 			lines.append("split %s" % clock(split))
 	if last_lap > 0.0:
 		lines.append("last lap %s   best %s" % [clock(last_lap), clock(best_lap)])
 	if record > 0.0:
 		lines.append("record %s" % clock(record))
-	lines.append("gates passed %d   (Enter: restart)" % gates_passed)
+	lines.append("gates passed %d   (Enter: %s)" % [gates_passed, "rematch" if laps_total > 0 else "restart"])
 	return "\n".join(lines)
 
 

@@ -17,6 +17,7 @@ use crate::fc::{PLANE_LEVEL_BANK, PLANE_LEVEL_PITCH};
 use crate::params::DroneParams;
 use crate::sim::Sim;
 use crate::tow::{hook, Craft, Pair, Tow};
+use crate::world::World;
 
 /// A point or a direction on the ground: X east, Y south (the world's Z).
 fn flat(v: Vec3) -> Vec2 {
@@ -174,10 +175,98 @@ const OVAL_RADIUS: f32 = 60.0;
 fn tug_touchdown(speed: f32) -> f32 {
     (2.2 * speed + 1.2 * speed * speed).min(OVAL_BACK - 60.0)
 }
+/// The wind across the strip, m/s, at which the tug rolls out with all the
+/// stick into the wind and forward that it uses.
+const CROSSWIND: f32 = 5.0;
 /// Its approach, height for distance to go: a little steeper than it
 /// glides with the motor stopped (10.4 to 1 at best), so that the throttle
 /// has something to hold it with either way.
 const TUG_SLOPE: f32 = 0.11;
+
+/// Why the programs of a tow will not fly it where it stands: what they
+/// would fly through. The programs fly as if the world were level ground,
+/// so before they set off the ways they mean to fly are looked along
+/// ([`TowFlight::survey`]), and a tow whose way is not clear stays on the
+/// ground. This is no planner: it finds no other way round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    /// Something stands in the tug's way: on its strip, in its climb, round
+    /// its oval or on its approach.
+    Pattern,
+    /// Something stands where the glider comes down to its spot.
+    Spot,
+}
+
+impl Blocked {
+    /// For the readout.
+    pub fn message(self) -> &'static str {
+        match self {
+            Blocked::Pattern => "the pattern is blocked: choose open ground",
+            Blocked::Spot => "the landing spot is blocked: choose open ground",
+        }
+    }
+}
+
+/// Looking along a way: how far apart the looks straight down are, m; how
+/// far below the lowest a craft is meant to be there the top of anything
+/// may reach, m; and how much higher than the field the ground may lie
+/// under a strip (the field is taken to be level; this is how level).
+const LOOK_EVERY: f32 = 8.0;
+const LOOK_CLEAR: f32 = 4.0;
+const LOOK_ROUGH: f32 = 1.0;
+/// On the ground and in the air: how far to either side of the way is
+/// looked along as well, and the size of the ball that is passed along it,
+/// m. Three balls side by side leave no gap: 4.5 m to either side of a
+/// strip, 10.5 m of a way through the air.
+const LOOK_GROUND: (f32, f32) = (3.0, 1.5);
+const LOOK_AIR: (f32, f32) = (7.0, 3.5);
+
+/// The top of whatever stands at `at`, above `field`, m: looked for
+/// straight down from `ceiling` above the field. Anything that reaches as
+/// high as that counts as that high.
+fn top_at(world: &World, at: Vec2, field: f32, ceiling: f32) -> f32 {
+    const DEEP: f32 = 50.0;
+    let above = Vec3::new(at.x, field + ceiling, at.y);
+    world.clearance_below(above, ceiling + DEEP).map_or(-DEEP, |down| ceiling - down)
+}
+
+/// The most the top of anything may reach where a craft is meant to be no
+/// lower than `low`, above the field, m.
+fn most_under(low: f32) -> f32 {
+    (low - LOOK_CLEAR).max(LOOK_ROUGH)
+}
+
+/// Whether anything stands in one straight piece of a way over the
+/// ground, from `a` to `b`, a craft meant to be no lower than `lows` above
+/// the field at its ends (0: on the ground): anything that reaches to
+/// within `LOOK_CLEAR` of that, on the way or a little to either side.
+///
+/// Looked for twice over. Straight down from above, every `LOOK_EVERY` m:
+/// that finds a hill, a roof, whatever is broad. And with a ball passed
+/// along the piece just above the height things may reach to: that finds
+/// what stands up from the ground and is thin (a wall, a mast, a fence),
+/// which the looks straight down step over.
+fn piece_blocked(world: &World, field: f32, (a, b): (Vec2, Vec2), lows: (f32, f32), ceiling: f32) -> bool {
+    let side = right_of((b - a).normalize_or_zero());
+    let grounded = lows.0.min(lows.1) < LOOK_CLEAR + LOOK_ROUGH;
+    let (beside, ball) = if grounded { LOOK_GROUND } else { LOOK_AIR };
+    let looks = (a.distance(b) / LOOK_EVERY).ceil().max(1.0) as u32;
+    [-1.0, 0.0, 1.0].into_iter().any(|k| {
+        let off = side * (k * beside);
+        let at = |p: Vec2, low: f32| Vec3::new(p.x + off.x, field + most_under(low) + ball, p.y + off.y);
+        world.sweep_blocked(at(a, lows.0), at(b, lows.1), ball)
+            || (0..=looks).any(|i| {
+                let t = i as f32 / looks as f32;
+                top_at(world, a.lerp(b, t) + off, field, ceiling) > most_under(lows.0 + (lows.1 - lows.0) * t)
+            })
+    })
+}
+
+/// Whether anything stands in a way given as corners and the lowest a
+/// craft is meant to be at each.
+fn way_blocked(world: &World, field: f32, way: &[(Vec2, f32)], ceiling: f32) -> bool {
+    way.windows(2).any(|w| piece_blocked(world, field, (w[0].0, w[1].0), (w[0].1, w[1].1), ceiling))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TugPhase {
@@ -325,6 +414,45 @@ impl TugPlane {
         }
     }
 
+    /// The way it means to fly, for [`way_blocked`]: once round the oval
+    /// from where it stands, with the lowest it is meant to be at each
+    /// corner. On the ground from its touchdown (in still air) to 60 m past
+    /// its start, where it has left the ground with a glider behind it
+    /// (after 35 m in still air); from there no lower than a climb of
+    /// 0.15 (it climbs at 0.3 on tow), than the circuit's height less 8 m,
+    /// and than its approach less the same share.
+    fn way(&self) -> Vec<(Vec2, f32)> {
+        const RUN: f32 = 60.0;
+        const CLIMB: f32 = 0.15;
+        const CHORDS: u32 = 8;
+        const SAG: f32 = 8.0;
+        let o = flat(self.origin);
+        let (ahead, left) = (self.ahead, -right_of(self.ahead));
+        let touchdown = tug_touchdown(1.3 * self.stall);
+        let half_turn = std::f32::consts::PI * OVAL_RADIUS;
+        let round = 2.0 * (OVAL_OUT + OVAL_BACK + half_turn);
+        let circuit = TUG_SLOPE * (OVAL_BACK - touchdown + half_turn);
+        // The lowest it is, `gone` m round from its start. (Coming down
+        // it is let on to its approach from as much as `SAG` under the
+        // circuit's height, and is that share under its approach at first.)
+        let sag = (circuit - SAG) / circuit;
+        let low = |gone: f32| (CLIMB * (gone - RUN)).min(sag * TUG_SLOPE * (round - touchdown - gone)).min(sag * circuit).max(0.0);
+        let mut way = vec![(o, 0.0), (o + ahead * RUN, 0.0), (o + ahead * OVAL_OUT, low(OVAL_OUT))];
+        let far = o + ahead * OVAL_OUT + left * OVAL_RADIUS;
+        let near = o - ahead * OVAL_BACK + left * OVAL_RADIUS;
+        for i in 1..=CHORDS {
+            let (sin, cos) = (std::f32::consts::PI * i as f32 / CHORDS as f32).sin_cos();
+            way.push((far + (ahead * sin - left * cos) * OVAL_RADIUS, low(OVAL_OUT + half_turn * i as f32 / CHORDS as f32)));
+        }
+        let back = 2.0 * OVAL_OUT + OVAL_BACK + half_turn;
+        for i in 0..=CHORDS {
+            let (sin, cos) = (std::f32::consts::PI * i as f32 / CHORDS as f32).sin_cos();
+            way.push((near + (left * cos - ahead * sin) * OVAL_RADIUS, low(back + half_turn * i as f32 / CHORDS as f32)));
+        }
+        way.extend([(o - ahead * touchdown, 0.0), (o, 0.0)]);
+        way
+    }
+
     /// How far it still has to fly to its touchdown, from the near turn or
     /// the final approach, m.
     fn to_go(&self, v: &Seen) -> f32 {
@@ -426,6 +554,7 @@ impl TugPlane {
                     // Down to the circuit's height on the way back past the
                     // field: the near turn is then the turn on to final.
                     if self.leg == 2 {
+                        // (`way` counts on its being no lower than this.)
                         self.cleared = (v.height - circuit_height).abs() < 8.0;
                     }
                     if self.leg == 3 && self.cleared {
@@ -445,13 +574,29 @@ impl TugPlane {
             TugPhase::Flare => {
                 let bank = bank_for(turn_to(v.course, along_line(v.at, flat(self.origin), self.ahead, 40.0)), v.ground_speed, p.gravity, 0.1);
                 (c.roll, c.pitch) = plane_sticks(p, bank, 0.07);
+                // Across a wind it comes in with its nose into it: the
+                // rudder brings the nose round to the strip before the
+                // wheels touch, as far as it can (about 14 degrees of
+                // slip, where the fin stalls).
+                c.yaw = (4.0 * turn_to(v.heading, self.ahead)).clamp(-1.0, 1.0);
                 if sim.on_ground {
                     self.to(TugPhase::RollOut);
                 }
             }
             TugPhase::RollOut => {
-                c.yaw = steer;
-                (c.roll, c.pitch) = plane_sticks(p, 0.0, 0.0);
+                // Down the strip's own line, not only along its heading:
+                // towards a point on it a little way ahead, with the rudder
+                // and the nose wheel that turns with it.
+                let down = along_line(v.at, flat(self.origin), self.ahead, (3.0 * v.ground_speed).max(12.0));
+                c.yaw = (4.0 * turn_to(v.heading, down)).clamp(-1.0, 1.0);
+                // Across a wind the fin turns it into the wind harder than
+                // the rudder can hold, and the wing on that side lifts:
+                // the stick goes into the wind and forward, as a pilot's
+                // does, which keeps the weight on the wheels and the nose
+                // wheel gripping. By how much wind there is across: none,
+                // and the sticks are where they always were.
+                let across = (flat(sim.wind).dot(right_of(self.ahead)) / CROSSWIND).clamp(-1.0, 1.0);
+                (c.roll, c.pitch) = plane_sticks(p, -0.4 * across, -0.45 * across.abs());
                 if v.ground_speed < 0.5 && sim.on_ground {
                     self.to(TugPhase::Landed);
                 } else if v.height > 2.0 {
@@ -562,6 +707,21 @@ impl TugDrone {
             DronePhase::Land => "landing",
             DronePhase::Landed => "landed",
         }
+    }
+
+    /// The way it means to fly, for [`way_blocked`]: straight out along
+    /// the take-off heading and back, with the lowest it or the glider
+    /// behind it is meant to be at each corner. On the ground for 80 m
+    /// (the glider flies after some 55), from there no lower than a climb
+    /// of 0.15 (it climbs at 0.2) and than the height it flies back at, as
+    /// far as it has gone when it lets go.
+    fn way(&self) -> Vec<(Vec2, f32)> {
+        const RUN: f32 = 80.0;
+        const CLIMB: f32 = 0.15;
+        let o = flat(self.origin);
+        let level = RUN + Self::RETURN_HEIGHT / CLIMB;
+        let out = (140.0 + 5.0 * self.release_height).max(level);
+        vec![(o, 0.0), (o + self.ahead * RUN, 0.0), (o + self.ahead * level, Self::RETURN_HEIGHT), (o + self.ahead * out, Self::RETURN_HEIGHT)]
     }
 
     /// The sticks for a velocity over the ground and a rate of climb.
@@ -825,6 +985,40 @@ impl Landing {
         }
     }
 
+    /// Whether anything stands where it comes down to its spot. It lands
+    /// into the wind, whichever way that is on the day, so all round the
+    /// spot is looked at: level within `LOOK_ROUGH` as far as it slides
+    /// (35 m), then nothing within `LOOK_CLEAR` of the shallowest approach
+    /// it flies (0.08), nor of the height it leaves its circle at, out to
+    /// the far side of the circle from the longest approach (260 m).
+    /// Looked along as a tug's way is ([`piece_blocked`]): out from the
+    /// spot every 15 degrees, and round it every 35 m.
+    fn blocked(&self, world: &World) -> bool {
+        const SLIDE: f32 = 35.0;
+        const SLOPE: f32 = 0.08;
+        const SPOKES: u32 = 24;
+        let far = SLIDE + Self::FINAL_HEIGHT / SLOPE + 2.0 * Self::CIRCLE;
+        let (spot, field) = (flat(self.spot.position), self.spot.position.y);
+        let ceiling = 4.0 * Self::FINAL_HEIGHT;
+        // The lowest it is, this far from the spot; and where that stops
+        // being the ground and stops rising.
+        let low = |d: f32| (SLOPE * (d - SLIDE)).clamp(0.0, Self::FINAL_HEIGHT);
+        let lifts = SLIDE + (LOOK_CLEAR + LOOK_ROUGH) / SLOPE;
+        let levels = SLIDE + Self::FINAL_HEIGHT / SLOPE;
+        let out = |i: u32| {
+            let (sin, cos) = (std::f32::consts::TAU * i as f32 / SPOKES as f32).sin_cos();
+            Vec2::new(sin, cos)
+        };
+        (0..SPOKES).any(|i| {
+            [0.0, lifts, levels, far].windows(2).any(|d| {
+                piece_blocked(world, field, (spot + out(i) * d[0], spot + out(i) * d[1]), (low(d[0]), low(d[1])), ceiling)
+            }) || (1..=(far / SLIDE) as u32).any(|ring| {
+                let d = ring as f32 * SLIDE;
+                piece_blocked(world, field, (spot + out(i) * d, spot + out(i + 1) * d), (low(d), low(d)), ceiling)
+            })
+        })
+    }
+
     /// Start afresh from wherever the glider is now.
     pub fn restart(&mut self) {
         self.phase = LandPhase::Idle;
@@ -1043,6 +1237,10 @@ pub struct TowPlan {
 /// The pilot's sticks go to the active craft unless it is marked
 /// autonomous; whatever the pilot does not fly, its program does. Both
 /// craft are on the built-in controller: no firmware flies in a pair.
+///
+/// With two pilots (`two_pilots`, `step_two`) the first is with the
+/// active craft and the second with the other, each for good; a craft
+/// marked autonomous is still its program's.
 pub struct TowFlight {
     pub pair: Pair,
     pub plan: TowPlan,
@@ -1053,6 +1251,11 @@ pub struct TowFlight {
     /// The pilot's own flight mode and tutor, for the craft they fly.
     pub mode: FlightMode,
     pub tutor: u8,
+    /// A second pilot is with the craft that is not the active one, and
+    /// their own flight mode and tutor.
+    pub two_pilots: bool,
+    pub second_mode: FlightMode,
+    pub second_tutor: u8,
     tug_program: TugProgram,
     towed: Towed,
     landing: Landing,
@@ -1060,6 +1263,8 @@ pub struct TowFlight {
     programmed: [bool; 2],
     /// The pilot has armed, or nobody is waited for.
     going: bool,
+    /// What the programs would fly into here, if anything: see `survey`.
+    blocked: Option<Blocked>,
 }
 
 impl TowFlight {
@@ -1082,12 +1287,47 @@ impl TowFlight {
             autonomous: [false; 2],
             mode: FlightMode::Acro,
             tutor: 0,
+            two_pilots: false,
+            second_mode: FlightMode::Acro,
+            second_tutor: 0,
             tug_program,
             towed,
             landing,
             programmed: [true; 2],
             going: false,
+            blocked: None,
         }
+    }
+
+    /// Look along the ways the programs mean to fly from where the tug
+    /// stands, through the world the craft fly in: the tug's strip, climb,
+    /// oval and approach (a multirotor's way straight out and back), and
+    /// the ground round the glider's landing spot. Done at every `reset`
+    /// and `set_spot`. While anything is in the way the tug's program
+    /// does not set off, and `blocked` says what; a pilot may still fly
+    /// either craft themselves.
+    ///
+    /// What is not looked at: the glider's glide from the release to its
+    /// spot, which it flies high, and whatever moves.
+    pub fn survey(&mut self) {
+        let world = self.pair.tug.world.clone();
+        let (field, way) = match &self.tug_program {
+            TugProgram::Plane(t) => (t.origin.y, t.way()),
+            TugProgram::Drone(t) => (t.origin.y, t.way()),
+        };
+        let ceiling = self.plan.release_height.max(60.0) + 60.0;
+        self.blocked = if way_blocked(&world, field, &way, ceiling) {
+            Some(Blocked::Pattern)
+        } else if self.landing.blocked(&world) {
+            Some(Blocked::Spot)
+        } else {
+            None
+        };
+    }
+
+    /// What the programs would fly into here, if anything.
+    pub fn blocked(&self) -> Option<Blocked> {
+        self.blocked
     }
 
     /// Both back on the field at `position` (the tug's), the line laid out.
@@ -1101,6 +1341,7 @@ impl TowFlight {
         self.landing.restart();
         self.programmed = [true; 2];
         self.going = false;
+        self.survey();
     }
 
     /// Change the landing spot (before the glider is on its way to it).
@@ -1108,12 +1349,16 @@ impl TowFlight {
         self.plan.spot = spot;
         self.landing.spot = spot;
         self.landing.restart();
+        self.survey();
     }
 
     /// The pilot goes over to the other craft. The program takes the one
-    /// left, from what it is doing at that moment.
+    /// left, from what it is doing at that moment. With two pilots each
+    /// keeps their craft: nothing happens.
     pub fn switch(&mut self) {
-        self.active = self.active.other();
+        if !self.two_pilots {
+            self.active = self.active.other();
+        }
     }
 
     /// Let the line go, from whichever end.
@@ -1121,9 +1366,9 @@ impl TowFlight {
         self.pair.release();
     }
 
-    /// Whether the pilot's sticks fly `craft`.
+    /// Whether a pilot's sticks fly `craft`.
     pub fn piloted(&self, craft: Craft) -> bool {
-        self.active == craft && !self.autonomous[craft.index()]
+        (self.active == craft || self.two_pilots) && !self.autonomous[craft.index()]
     }
 
     pub fn active_sim(&self) -> &Sim {
@@ -1137,6 +1382,8 @@ impl TowFlight {
         }
         match craft {
             Craft::Tug => match &self.tug_program {
+                TugProgram::Plane(t) if self.blocked.is_some() && t.phase == TugPhase::Waiting => "blocked",
+                TugProgram::Drone(t) if self.blocked.is_some() && t.phase == DronePhase::Waiting => "blocked",
                 TugProgram::Plane(t) => t.phase(),
                 TugProgram::Drone(t) => t.phase(),
             },
@@ -1147,11 +1394,25 @@ impl TowFlight {
 
     /// One fixed step of everything, with the pilot's sticks.
     pub fn step(&mut self, pilot: &Controls) {
+        self.step_two(pilot, &Controls::default());
+    }
+
+    /// One fixed step of everything, with the sticks of the pilot of the
+    /// active craft and of the `second` pilot, who is with the other one
+    /// (heeded only with `two_pilots`).
+    pub fn step_two(&mut self, pilot: &Controls, second: &Controls) {
         let dt = Sim::DT;
+        // Whose sticks, mode and tutor each craft has when it is flown by hand.
+        let seconds = |craft: Craft| self.two_pilots && craft != self.active;
+        let hands = [Craft::Tug, Craft::Glider].map(|craft| {
+            if seconds(craft) { (*second, self.second_mode, self.second_tutor) } else { (*pilot, self.mode, self.tutor) }
+        });
         let attached = self.pair.tow.attached();
         let flown = [!self.piloted(Craft::Tug), !self.piloted(Craft::Glider)];
         // With a pilot aboard, nothing moves off until they have armed.
-        self.going |= pilot.armed || (flown[0] && flown[1]);
+        self.going |= pilot.armed || (self.two_pilots && second.armed) || (flown[0] && flown[1]);
+        // The tug's program does not set off into something.
+        let go = self.going && self.blocked.is_none();
         let field = match &self.tug_program {
             TugProgram::Plane(t) => t.origin.y,
             TugProgram::Drone(t) => t.origin.y,
@@ -1166,17 +1427,17 @@ impl TowFlight {
                 }
             }
             let (c, lets_go) = match &mut self.tug_program {
-                TugProgram::Plane(t) => t.step(&self.pair.tug, &self.pair.tow, self.going, dt),
+                TugProgram::Plane(t) => t.step(&self.pair.tug, &self.pair.tow, go, dt),
                 TugProgram::Drone(t) => {
                     let g = &self.pair.glider;
                     let airspeed = -(g.state.rotation.inverse() * (g.state.velocity - g.wind_now)).z;
-                    t.step(&self.pair.tug, &self.pair.tow, airspeed, self.going, dt)
+                    t.step(&self.pair.tug, &self.pair.tow, airspeed, go, dt)
                 }
             };
             release |= lets_go;
             c
         } else {
-            *pilot
+            hands[0].0
         };
 
         let glider = if flown[1] {
@@ -1192,7 +1453,7 @@ impl TowFlight {
                 self.landing.step(&self.pair.glider, dt)
             }
         } else {
-            *pilot
+            hands[1].0
         };
         self.programmed = flown;
         if release {
@@ -1202,8 +1463,8 @@ impl TowFlight {
         // A program flies a plane in angle mode; a multirotor in acro with
         // its height held, the throttle stick a rate of climb.
         let program = if self.pair.tug.params.is_plane() { (FlightMode::Angle, 0) } else { (FlightMode::Acro, Sim::TUTOR_HOLD_HEIGHT) };
-        (self.pair.tug.mode, self.pair.tug.tutor) = if flown[0] { program } else { (self.mode, self.tutor) };
-        (self.pair.glider.mode, self.pair.glider.tutor) = if flown[1] { (FlightMode::Angle, 0) } else { (self.mode, self.tutor) };
+        (self.pair.tug.mode, self.pair.tug.tutor) = if flown[0] { program } else { (hands[0].1, hands[0].2) };
+        (self.pair.glider.mode, self.pair.glider.tutor) = if flown[1] { (FlightMode::Angle, 0) } else { (hands[1].1, hands[1].2) };
         self.pair.step(&tug, &glider);
     }
 }
@@ -1389,14 +1650,167 @@ mod tests {
         flight.pair.glider.gusts = true;
         let f = fly(&mut flight, 600.0, false, |_, _| Controls::default());
         // Both come down harder in the gusts than in a steady wind (the
-        // glider sinking 1.0 m/s here, the tug 1.2), and the tug, which
-        // holds its heading on the ground and not the strip's line, is
-        // blown 26 m to the side as it rolls out.
+        // glider sinking 1.0 m/s here, the tug 1.2).
         check_touching("towplane, 4 m/s of wind with gusts", &flight, 120.0, &f, 30.0, 1.6);
         let (_, sink, _, bank) = f.tug_down.expect("the tug never came down");
         assert!(sink < 1.8 && bank.abs() < 8.0, "the tug touched sinking {sink}, banked {bank}");
         assert!(f.tug_stopped.expect("the tug never stopped") < 80.0);
         assert!((flight.pair.tug.state.rotation * Vec3::Y).y > 0.95, "the tug is not on its wheels");
+    }
+
+    /// The tug round its circuit alone (the line let go before the start):
+    /// how hard it touched (sinking, m/s, and banked, degrees), how far
+    /// beside the strip's line it touched and at the most while it rolled,
+    /// m, and how far beside it and from its start it stopped.
+    fn a_circuit(wind: Vec3, gusts: bool) -> (f32, f32, f32, f32, f32, f32) {
+        let mut flight = flight(Airframe::Tug, 150.0, SPOT, wind);
+        flight.pair.tug.gusts = gusts;
+        flight.release();
+        let (mut touched, mut widest, mut down) = (None, 0.0f32, (0.0, 0.0));
+        let f = fly(&mut flight, 300.0, false, |flight, _| {
+            let tug = &flight.pair.tug;
+            if flight.phase(Craft::Tug) == "flare" && touched.is_none() {
+                down = (-tug.state.velocity.y, bank_of(tug));
+            }
+            if flight.phase(Craft::Tug) == "rolling out" {
+                touched.get_or_insert(tug.state.position.x);
+                widest = widest.max(tug.state.position.x.abs());
+            }
+            if flight.phase(Craft::Tug) == "landed" {
+                // (The glider, left on the ground, is not waited for.)
+                flight.pair.glider.state.velocity = Vec3::ZERO;
+            }
+            Controls::default()
+        });
+        let tug = &flight.pair.tug;
+        assert_eq!(flight.phase(Craft::Tug), "landed", "the tug never stopped: at {} after {} s", tug.state.position, f.seconds);
+        assert!((tug.state.rotation * Vec3::Y).y > 0.95, "the tug is not on its wheels");
+        (down.0, down.1, touched.expect("it never rolled"), widest, tug.state.position.x, flat(tug.state.position).length())
+    }
+
+    /// Landing across a wind the tug keeps to the strip: it steers its
+    /// roll down the line it took off along with the rudder and the nose
+    /// wheel that turns with it, the stick into the wind and forward. (It
+    /// held its heading with the rudder and no more, on wheels that all
+    /// pointed ahead: across 5 m/s the fin turned it into the wind and it
+    /// stopped 53 m beside the line.) In still air it lands as it did:
+    /// 0.1 m beside the line, stopping 15.1 m short of its start.
+    #[test]
+    fn the_tug_keeps_to_the_strip_landing_across_a_wind() {
+        for (name, wind, gusts, beside) in [
+            ("still air", Vec3::ZERO, false, 1.0),
+            ("5 m/s from the left", Vec3::new(5.0, 0.0, 0.0), false, 4.0),
+            ("5 m/s from the right", Vec3::new(-5.0, 0.0, 0.0), false, 4.0),
+            ("2.5 m/s from the right", Vec3::new(-2.5, 0.0, 0.0), false, 4.0),
+            ("5 m/s across and 3 against", Vec3::new(5.0, 0.0, 3.0), false, 4.0),
+            ("5 m/s from the left, gusting", Vec3::new(5.0, 0.0, 0.0), true, 6.0),
+        ] {
+            let (sink, bank, touched, widest, stopped, from_start) = a_circuit(wind, gusts);
+            println!("{name}: touched sinking {sink:.2} m/s banked {bank:.1} degrees, {touched:.1} m beside the line; {widest:.1} m beside it at the most in the roll, stopped {stopped:.1} m beside it and {from_start:.1} m from its start");
+            assert!(sink < 1.8 && bank.abs() < 8.0, "{name}: touched sinking {sink}, banked {bank}");
+            assert!(widest < beside + touched.abs() && stopped.abs() < beside, "{name}: {widest} m beside the line in the roll, stopped {stopped} m beside it");
+            // (Where along the strip it touches depends on how the wind
+            // carried it round the last turn: the roll is what is new.)
+            assert!(from_start < 100.0, "{name}: stopped {from_start} m from its start");
+        }
+    }
+
+    /// A tow on level ground with walls on it, each given by its middle on
+    /// the ground, its size (across, high, thick) and its turn about +Y.
+    fn among(tug: Airframe, release_height: f32, walls: &[(Vec3, Vec3, f32)]) -> TowFlight {
+        let mut world = World::flat_ground();
+        for &(at, size, turned) in walls {
+            world.add_box(at + Vec3::Y * 0.5 * size.y, glam::Quat::from_rotation_y(turned), size);
+        }
+        let world = std::sync::Arc::new(world);
+        let mut flight = flight(tug, release_height, SPOT, Vec3::ZERO);
+        flight.pair.tug.world = world.clone();
+        flight.pair.glider.world = world;
+        let stance = flight.pair.tug.params.stance();
+        flight.reset(Vec3::new(0.0, stance, 0.0), 0.0);
+        flight
+    }
+
+    /// A wall across the tug's way, or by the glider's spot, and the
+    /// programs do not set off: the tug stays where it stands and says
+    /// why. (Nothing looked: the tug flew into whatever stood in its oval.)
+    #[test]
+    fn a_tow_whose_way_is_blocked_stays_on_the_ground() {
+        let wall = Vec3::new(60.0, 20.0, 2.0);
+        let across = std::f32::consts::FRAC_PI_2;
+        for (name, tug, walls, why) in [
+            ("open ground", Airframe::Tug, vec![], None),
+            ("a wall across the climb", Airframe::Tug, vec![(Vec3::new(0.0, 0.0, -150.0), wall, 0.0)], Some(Blocked::Pattern)),
+            ("a wall across the way back", Airframe::Tug, vec![(Vec3::new(-120.0, 0.0, 0.0), Vec3::new(60.0, 40.0, 2.0), 0.0)], Some(Blocked::Pattern)),
+            ("a wall across the far turn", Airframe::Tug, vec![(Vec3::new(-60.0, 0.0, -310.0), Vec3::new(60.0, 40.0, 2.0), across)], Some(Blocked::Pattern)),
+            ("a wall across the approach", Airframe::Tug, vec![(Vec3::new(0.0, 0.0, 250.0), wall, 0.0)], Some(Blocked::Pattern)),
+            ("a kerb on the strip", Airframe::Tug, vec![(Vec3::new(0.0, 0.0, 80.0), Vec3::new(20.0, 1.5, 0.5), 0.0)], Some(Blocked::Pattern)),
+            ("a wall inside the oval", Airframe::Tug, vec![(Vec3::new(-60.0, 0.0, -100.0), Vec3::new(2.0, 20.0, 60.0), 0.0)], None),
+            ("a wall well outside it", Airframe::Tug, vec![(Vec3::new(100.0, 0.0, 0.0), Vec3::new(2.0, 40.0, 900.0), 0.0)], None),
+            ("a hedge under the way back", Airframe::Tug, vec![(Vec3::new(-120.0, 0.0, 0.0), Vec3::new(60.0, 3.0, 2.0), 0.0)], None),
+            ("a wall by the glider's spot", Airframe::Tug, vec![(Vec3::new(-260.0, 0.0, -360.0), wall, 0.0)], Some(Blocked::Spot)),
+            ("a wall ahead of a multirotor", Airframe::Heavy, vec![(Vec3::new(0.0, 0.0, -150.0), wall, 0.0)], Some(Blocked::Pattern)),
+            ("a wall behind a multirotor", Airframe::Heavy, vec![(Vec3::new(0.0, 0.0, 150.0), wall, 0.0)], None),
+        ] {
+            let mut flight = among(tug, 100.0, &walls);
+            assert_eq!(flight.blocked(), why, "{name}");
+            let start = flight.pair.tug.state.position;
+            for _ in 0..8000 {
+                flight.step(&Controls::default());
+            }
+            let moved = flight.pair.tug.state.position.distance(start);
+            println!("{name}: {:?}, the tug {:?} and {moved:.1} m from its start after 8 s", flight.blocked(), flight.phase(Craft::Tug));
+            if let Some(why) = why {
+                assert!(moved < 0.05 && flight.pair.glider.state.velocity.length() < 0.01, "{name}: the tug went {moved} m");
+                assert_eq!(flight.phase(Craft::Tug), "blocked", "{name}");
+                assert!(why.message().contains("choose open ground"));
+            } else {
+                assert!(moved > 10.0, "{name}: the tug went {moved} m");
+            }
+        }
+    }
+
+    /// What the look lets through is flown clear of: with walls as high
+    /// as it allows across the climb, under the way back, across the far
+    /// turn and across the approach, the whole mission is flown and
+    /// neither craft touches anything but the ground it lands on.
+    #[test]
+    fn what_the_look_allows_is_flown_clear_of() {
+        let across = std::f32::consts::FRAC_PI_2;
+        // The climb is no lower than 13.5 m 150 m out, the approach than
+        // 5.6 m 250 m before the start, the circuit than 28.7 m. (The far
+        // turn is within reach of the glider's spot, which wants nothing
+        // over 8 m there.)
+        let walls = [
+            (Vec3::new(0.0, 0.0, -150.0), Vec3::new(60.0, 9.0, 2.0), 0.0),
+            (Vec3::new(-120.0, 0.0, 0.0), Vec3::new(60.0, 24.0, 2.0), 0.0),
+            (Vec3::new(-60.0, 0.0, -310.0), Vec3::new(60.0, 7.0, 2.0), across),
+            (Vec3::new(0.0, 0.0, 250.0), Vec3::new(60.0, 1.5, 2.0), 0.0),
+        ];
+        let mut flight = among(Airframe::Tug, 150.0, &walls);
+        assert_eq!(flight.blocked(), None);
+        let mut hardest = 0.0f32;
+        let mut lowest_over = [f32::MAX; 4];
+        let f = fly(&mut flight, 600.0, false, |flight, _| {
+            for sim in [&flight.pair.tug, &flight.pair.glider] {
+                // (A landing is a touch of some 0.5 m/s; a wall is met at
+                // flying speed.)
+                hardest = hardest.max(sim.impact);
+                let at = sim.state.position;
+                for (over, (wall, size, turned)) in lowest_over.iter_mut().zip(walls) {
+                    let off = glam::Quat::from_rotation_y(-turned) * (at - wall);
+                    if off.x.abs() < 0.5 * size.x && off.z.abs() < 3.0 {
+                        *over = over.min(at.y - size.y);
+                    }
+                }
+            }
+            Controls::default()
+        });
+        report("towplane, walls under its way", 150.0, &f);
+        println!("   the hardest touch {hardest:.2} m/s; the lowest either was over each wall: {lowest_over:.1?} m");
+        assert!(hardest < 2.0, "something was hit at {hardest} m/s");
+        assert!(lowest_over.iter().all(|&over| over > 1.5), "{lowest_over:?}");
+        assert!(f.glider_stopped.is_some() && f.tug_stopped.expect("the tug never stopped") < 40.0);
     }
 
     /// The line let go half way up: both fly on, the glider to its spot and
@@ -1489,5 +1903,172 @@ mod tests {
         assert!(f.released.is_some_and(|(_, h)| (h - 150.0).abs() < 6.0), "{:?}", f.released);
         assert!(f.peak < 0.8 * flight.pair.tow.weak_link, "{} N", f.peak);
         assert!(f.glider_stopped.is_some() && f.tug_stopped.is_some());
+    }
+
+    /// Two pilots, one with each craft, both in angle mode.
+    fn two_pilots(first: Craft) -> TowFlight {
+        let mut flight = flight(Airframe::Tug, 150.0, SPOT, Vec3::ZERO);
+        flight.autonomous = [false; 2];
+        flight.active = first;
+        flight.two_pilots = true;
+        flight.mode = FlightMode::Angle;
+        flight.second_mode = FlightMode::Angle;
+        flight
+    }
+
+    fn roll_stick_of(sim: &Sim) -> f32 {
+        sim.surface_commands[0]
+    }
+
+    /// With two pilots each one's sticks reach their own craft and not the
+    /// other's, whichever of them has the tug.
+    #[test]
+    fn two_pilots_each_fly_their_own_craft() {
+        for first in [Craft::Tug, Craft::Glider] {
+            let mut flight = two_pilots(first);
+            assert_eq!((flight.phase(Craft::Tug), flight.phase(Craft::Glider)), ("pilot", "pilot"));
+            // Nothing moves until one of them arms: here the second.
+            let idle = Controls::default();
+            for _ in 0..500 {
+                flight.step_two(&idle, &idle);
+            }
+            assert!(flight.pair.tug.state.velocity.length() < 0.01);
+            // The first holds full right aileron, the second full left.
+            let right = Controls { armed: true, roll: 1.0, ..Controls::default() };
+            let left = Controls { armed: true, roll: -1.0, ..Controls::default() };
+            for _ in 0..500 {
+                flight.step_two(&right, &left);
+            }
+            let (firsts, seconds) = (roll_stick_of(flight.pair.sim(first)), roll_stick_of(flight.pair.sim(first.other())));
+            assert!(firsts > 0.5 && seconds < -0.5, "first with the {first:?}: ailerons {firsts} and {seconds}");
+            // Tab is nobody's: each keeps their craft.
+            flight.switch();
+            assert_eq!(flight.active, first);
+            // One hands their craft to its program: it is flown for them,
+            // the other's sticks still go to the other craft alone.
+            flight.autonomous[first.index()] = true;
+            assert_eq!(flight.phase(first.other()), "pilot");
+            assert_ne!(flight.phase(first), "pilot");
+            for _ in 0..500 {
+                flight.step_two(&right, &left);
+            }
+            assert!(roll_stick_of(flight.pair.sim(first)).abs() < 0.5, "the program's craft heard the pilot's stick");
+            assert!(roll_stick_of(flight.pair.sim(first.other())) < -0.5);
+            // And takes it back.
+            flight.autonomous[first.index()] = false;
+            for _ in 0..500 {
+                flight.step_two(&right, &left);
+            }
+            assert!(roll_stick_of(flight.pair.sim(first)) > 0.5);
+        }
+    }
+
+    /// Two pilots take the pair up by hand (the tug's opening the throttle
+    /// over `ramp` seconds); the line is let go at 40 m and both fly on.
+    /// The tug's pilot then hands over, and its program has it.
+    fn two_by_hand(ramp: f32) -> (TowFlight, Option<f32>, f32) {
+        let mut flight = two_pilots(Craft::Tug);
+        let mut hand = Towed::new(&flight.pair.tug.params, &flight.pair.glider.params);
+        let (mut let_go, mut t, mut peak) = (None, 0.0, 0.0f32);
+        while t < 60.0 && flight.pair.tow.line != Line::Broken {
+            // The tug's pilot: a steady climb straight ahead. The
+            // glider's: a hand that follows the tug.
+            let tug = Controls { armed: true, throttle: (t / ramp).min(1.0), pitch: -0.5, ..Controls::default() };
+            let glider = if flight.pair.tow.attached() {
+                hand.step(&flight.pair.glider, &flight.pair.tug, &flight.pair.tow, 0.0, Sim::DT).0
+            } else {
+                Controls { armed: true, throttle: 1.0, ..Controls::default() }
+            };
+            if let_go.is_none() && flight.pair.glider.state.position.y > 40.0 {
+                flight.release();
+                let_go = Some(t);
+            }
+            flight.step_two(&tug, &glider);
+            peak = peak.max(flight.pair.tow.peak);
+            t += Sim::DT;
+            if let_go.is_some_and(|at| t - at > 8.0) {
+                break;
+            }
+        }
+        (flight, let_go, peak)
+    }
+
+    #[test]
+    fn two_pilots_fly_the_tow_and_let_go() {
+        let (mut flight, let_go, peak) = two_by_hand(3.0);
+        println!("two pilots, throttle opened over 3 s, let go at {let_go:?} s: {peak:.1} N at the most (link {:.1}); 8 s on the tug {:.0} m up at {:.1} m/s, the glider {:.0} m at {:.1} m/s",
+            flight.pair.tow.weak_link, flight.pair.tug.state.position.y, flight.pair.tug.state.velocity.length(),
+            flight.pair.glider.state.position.y, flight.pair.glider.state.velocity.length());
+        assert!(let_go.is_some(), "never got to 40 m");
+        assert_eq!(flight.pair.tow.line, Line::Released);
+        assert!(peak < flight.pair.tow.weak_link);
+        assert!(flight.pair.tug.state.position.y > 30.0 && flight.pair.glider.state.position.y > 20.0);
+        assert!(flight.pair.glider.state.velocity.length() > 1.15 * stall_speed(&flight.pair.glider.params));
+        // The tug's pilot hands over: the program takes it from here,
+        // while the glider stays its pilot's.
+        flight.autonomous[0] = true;
+        flight.step_two(&Controls::default(), &Controls::default());
+        assert_eq!(flight.phase(Craft::Glider), "pilot");
+        assert_ne!(flight.phase(Craft::Tug), "pilot");
+    }
+
+    /// How gently the tug's pilot has to open the throttle: measured, for
+    /// what the game tells them.
+    #[test]
+    #[ignore]
+    fn how_fast_a_hand_may_open_the_tugs_throttle() {
+        for ramp in [0.01, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0] {
+            let (flight, let_go, peak) = two_by_hand(ramp);
+            println!("throttle opened over {ramp} s: line {:?}, {peak:.1} N at the most (link {:.1}), let go at {let_go:?}", flight.pair.tow.line, flight.pair.tow.weak_link);
+        }
+    }
+
+    /// The weak link is the line's, not the pilots': with two aboard it
+    /// parts at the load it parts at with one.
+    #[test]
+    fn the_weak_link_breaks_the_same_with_two_pilots() {
+        let jerk = |two: bool| {
+            let mut flight = flight(Airframe::Tug, 150.0, SPOT, Vec3::ZERO);
+            flight.autonomous = [false, !two];
+            flight.two_pilots = two;
+            flight.pair.tug.state.velocity = Vec3::new(0.0, 0.0, -8.0);
+            let open = Controls { armed: true, throttle: 1.0, ..Controls::default() };
+            for _ in 0..1000 {
+                flight.step_two(&open, &open);
+            }
+            (flight.pair.tow.line, flight.pair.tow.peak, flight.pair.tow.weak_link)
+        };
+        let (one, two) = (jerk(false), jerk(true));
+        println!("a jerk at 8 m/s, one pilot {one:?}, two {two:?}");
+        assert_eq!((one.0, two.0), (Line::Broken, Line::Broken));
+        assert_eq!(one.2, two.2);
+        // The same link, parted by the same load.
+        assert_eq!((one.1, one.2), (two.1, two.2));
+        assert!(one.1 > one.2);
+    }
+
+    /// A flight with one pilot does not hear a second: the same bits, step
+    /// for step, whatever the second's sticks say.
+    #[test]
+    fn one_pilot_flies_as_before_whatever_a_second_does() {
+        let run = |second: Controls, by_two: bool| {
+            let mut flight = flight(Airframe::Tug, 150.0, SPOT, Vec3::ZERO);
+            flight.autonomous = [false; 2];
+            flight.active = Craft::Glider;
+            flight.mode = FlightMode::Angle;
+            flight.second_mode = FlightMode::Horizon;
+            flight.second_tutor = Sim::TUTOR_HOLD_HEIGHT;
+            let pilot = Controls { armed: true, throttle: 1.0, roll: 0.1, pitch: -0.2, ..Controls::default() };
+            for _ in 0..12_000 {
+                if by_two { flight.step_two(&pilot, &second) } else { flight.step(&pilot) }
+            }
+            (flight.pair.tug.state, flight.pair.glider.state)
+        };
+        let alone = run(Controls::default(), false);
+        let heckled = run(Controls { armed: true, throttle: 0.3, roll: -1.0, pitch: 1.0, yaw: 1.0, ..Controls::default() }, true);
+        assert_eq!(alone.0.position, heckled.0.position);
+        assert_eq!(alone.0.rotation, heckled.0.rotation);
+        assert_eq!(alone.1.position, heckled.1.position);
+        assert_eq!(alone.1.rotation, heckled.1.rotation);
     }
 }

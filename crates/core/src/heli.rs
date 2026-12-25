@@ -480,11 +480,27 @@ pub struct HeliControl {
     integral: Vec3,
     /// Holds them back while the sticks move.
     relax: crate::control::Relax,
+    /// The gyro's last reading and its rate of change, low-passed, for the
+    /// damping; `None` until it has run.
+    last_gyro: Option<Vec3>,
+    gyro_rate: Vec3,
 }
 
 /// Cutoff of the low-pass the integrals' relax takes the rates wanted
 /// through, Hz.
 const RELAX_CUTOFF: f32 = 3.0;
+/// How well damped the roll and the pitch loop are made (1 is critical),
+/// and the cutoff of the low-pass on the gyro's rate of change, Hz. The
+/// disc following the swashplate after `flap_time` and the hub's stiffness
+/// on the body make a loop that rings by itself: in roll, about the
+/// helicopter's least inertia, its damping was 0.49 and a roll overshot
+/// the rate asked by 16 %. A flybarless unit's D gain is for this. (The
+/// cutoff is well above the loop's 8 Hz and no higher: at the multirotors'
+/// 80 Hz the gyro's noise worked the servos six times as much as without
+/// the damping, at this three times, a fifth of a percent of a throw a
+/// step.)
+const DAMPING: f32 = 0.8;
+const DAMPING_CUTOFF_HZ: f32 = 25.0;
 /// Tail servo ahead of the rotor's torque, per rad² of collective beyond
 /// the hover's: with more collective, and with it pushed below nothing.
 const TAIL_AHEAD: f32 = 12.0;
@@ -494,6 +510,8 @@ impl HeliControl {
     pub fn reset(&mut self) {
         self.integral = Vec3::ZERO;
         self.relax = Default::default();
+        self.last_gyro = None;
+        self.gyro_rate = Vec3::ZERO;
     }
 
     /// Outputs for body rates `wanted` (rad/s, the axes of
@@ -528,12 +546,23 @@ impl HeliControl {
         let bandwidth = 25.0;
         // The integrals wait while the sticks move, as the multirotors' do.
         let relax = self.relax.update(wanted, RELAX_CUTOFF, dt);
+        // How fast the body's turning changes, smoothed as the
+        // multirotors' D term is; nothing on the first step.
+        let blend = dt / (dt + 1.0 / (std::f32::consts::TAU * DAMPING_CUTOFF_HZ));
+        self.gyro_rate += ((gyro - self.last_gyro.unwrap_or(gyro)) / dt - self.gyro_rate) * blend;
+        self.last_gyro = Some(gyro);
         let mut tilt = Vec3::ZERO;
         for axis in [0, 2] {
             let kp = bandwidth * p.inertia[axis] / stiffness;
             let ki = 10.0 * kp;
+            // The loop of the disc's lag and the hub's stiffness swings at
+            // `natural` rad/s and is damped by the lag alone, 1 / (2 lag
+            // natural): what is short of `DAMPING` is made up against the
+            // rate's change.
+            let natural = (stiffness / p.inertia[axis] + bandwidth / lag).sqrt();
+            let kd = (2.0 * DAMPING * natural * lag - 1.0).max(0.0) * p.inertia[axis] / stiffness;
             self.integral[axis] = (self.integral[axis] + ki * error[axis] * relax[axis] * dt).clamp(-0.1, 0.1);
-            tilt[axis] = lag * wanted[axis] + kp * error[axis] + self.integral[axis];
+            tilt[axis] = lag * wanted[axis] + kp * error[axis] + self.integral[axis] - kd * self.gyro_rate[axis];
         }
         // A rotation vector about X (nose up) is the disc tilted back;
         // about Z (roll left), tilted left.
@@ -752,12 +781,13 @@ mod tests {
     /// much, and the helicopter stops where the stick is let go. (Its
     /// integrals adding up all through the turn, roll, pitch and yaw
     /// overshot by 27, 20 and 20 % and swung back 6.8, 10.4 and 11.9
-    /// degrees.)
+    /// degrees. And before the roll and pitch loops were damped, the roll
+    /// overshot by 16 % yet.)
     #[test]
     fn a_turn_stops_where_the_stick_is_let_go() {
         let (p, _) = heli();
         let rates = crate::fc::BuiltinFc::new(p.clone()).rates;
-        for (name, axis, most_over, most_back) in [("roll", 2, 0.20, 3.5), ("pitch", 0, 0.06, 2.0), ("yaw", 1, 0.08, 5.0)] {
+        for (name, axis, most_over, most_back) in [("roll", 2, 0.05, 1.5), ("pitch", 0, 0.05, 1.5), ("yaw", 1, 0.08, 5.0)] {
             for stick in [1.0, -1.0] {
                 let mut sim = flying(200.0, FlightMode::Acro);
                 let mut c = Controls { armed: true, throttle: p.hover_throttle(), ..Controls::default() };
