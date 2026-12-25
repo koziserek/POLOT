@@ -13,7 +13,7 @@ const SHIPPED := "res://racing_lines.res"
 ## same number as the planner's own (`racing_line::VERSION`); the shipped
 ## lines say which they were worked out with, and are not used if it is not
 ## this one (tests/racing_lines_test.gd fails then too).
-const VERSION := 6
+const VERSION := 7
 ## Kept with each line worked out here: bump when the planner finds lines
 ## where it did not before, the others staying as they were.
 const PLANNED_BY := 1

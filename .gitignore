@@ -7,8 +7,6 @@ godot/.godotfab/
 # Citadel v2's copies of what the bought packs give (tools/bake_citadel_v2.gd):
 # like the packs themselves, not passed on. Back them up yourself.
 godot/maps/citadel_v2/fab/
-# Your own music for the radio (godot/radio.gd).
-/Music/
 
 # Import settings of the photographed surfaces matter (compression, mipmaps).
 !godot/maps/citadel/fancy/*.import

@@ -1126,7 +1126,65 @@ without them the woodwork's scene does not load (v2 opens without it).
 `POLOT_NO_WOODWORK=1` leaves the woodwork out, drawn and solid, to
 compare.
 
+**Props.** On top of the woodwork the city is dressed with eleven families
+of things made here in code (`maps/props/`, placed by
+`maps/citadel_v2_props.gd`), none of them from the bought kits:
+
+| Family | What and where |
+| --- | --- |
+| flags | pennants on the towers' roofs and the kit spires, gonfalons at the barbican and in the squares |
+| smoke | plumes over a tenth to a sixth of the chimneys, more over the mill, the ovens and the forges |
+| birds | pigeons round the white tower and the squares, crows at the wall towers, gulls at the harbour, swifts in the streets |
+| fire | braziers on the wall-walk, torches in the gate passages, cressets at gates and squares, a forge at each smithy |
+| laundry | washing lines across the lanes, drying poles from upper windows, awnings on the main streets |
+| street | at about half the doors: signs, water butts, firewood, brooms, ladders, handbarrows, troughs, flower boxes on the sills |
+| works | a masons' yard under the outer wall with scaffold and a treadwheel crane, two scaffolds on cliff walls |
+| mills | six windmills on the hilltops round the city, a turning wheel at each watermill |
+| fields | fences and gates round pasture, dew ponds, hurdles, beehives, sheds, stooks and wains, wayside crosses |
+| boats | two jetties on the great river with a cog, a smack, a barge and small boats; punts under three bridges |
+| siege | the defenders' gear only: springalds at the crenels with bolt racks and stores, pavises, pitch cauldrons, alarm bells, watchmen's shelters, fire buckets, water barrels, hoardings over the battlements, one mangonel on the barbican's roof, stake rows and chevaux de frise outside the gate |
+
+The besiegers' engines the family also has (siege towers, rams, mantlets,
+trebuchets) are not placed, and the map refuses them.
+
+Finding the places takes thousands of collider queries, so it is done ahead
+and the list kept (`maps/citadel_v2/props/places.res`, 6,567 places); the map
+only builds the pieces from it, in about 0.4 s. After houses, walls, tracks
+or racing lines change, make the list again:
+
+```sh
+godot --headless --path godot -s tools/build_citadel_v2_props.gd   # -- --dry-run, --list, --only=a,b, --probe
+```
+
+What a drone can hit is solid (2,284 boxes in the hidden mesh `Props/Solid`:
+poles, braziers, butts, firewood, scaffolds, mills, fences' gates, boats, the
+wall-walk's gear); cloth, smoke, flames, birds, ropes and flower boxes are
+not. Everything is kept 2 m clear of the tracks' gates, the spawns and the
+racing lines. What moves takes the sim's wind (in a calm, light air of
+2.5 m/s, so that flags and washing are not dead). Street pieces cast no
+shadow.
+
+At High the props add about 104 draws to the 2,270 of an average place in
+the city (4.5 %) and 46 shadow draws (1.5 %), 0.8 % more triangles. Medium
+has seven tenths of what is not solid, Low a third without shadows, the
+MacBook Air level a fifth (1.4 % more draws); the solid pieces are there at
+every level. Timed at 3840x2160 on High, twice each way: the streets at
+143 fps with them and 147 without (2.5 %), the walls at 154 and 156; the
+cost is on the CPU side (0.2 ms more to hand the frame over), none measured
+on the GPU. `POLOT_PROPS=flags,smoke` (or `--props=`) builds
+only those families, `none` none, for comparing.
+
+Weak so far: the outworks are sparse north of the gate, the hoardings'
+timber is too fresh against the dark wall, the harbour is jetties on a bank
+without a quay, the villages outside the wall are not dressed, and the
+birds have been seen only in stills.
+
 ### Citadel v2 by night
+
+By night the props' flames and coals glow but light nothing (no light is
+added to the 16 shadowed lanterns), the birds roost, and only the siege
+gear, the works and the mills cast shadows.
+
 
 `maps/citadel_v2_night.tscn` is Citadel v2 under a full moon: a scene
 inherited from `citadel_v2.tscn`, so every change made to v2 is in it too,
@@ -1439,7 +1497,7 @@ narrowest opening (the coaxial hexa in the 1.5 m gates, the four big craft
 in the bistro's whoop course) gets no shipped line either. Maps can share a
 course (the citadel's three looks do, and the citadel with and without its
 bought kits mostly does): its line is checked on each, and left out if it
-is not clear on all of them. The game ships 1726 lines; what is left out
+is not clear on all of them. The game ships 1630 lines; what is left out
 and why is listed when the file is made.
 
 After a change to the planner (bump `racing_line::VERSION` and `VERSION` in
@@ -2105,8 +2163,8 @@ Arguments after `--` go to the game, as with `run.sh`:
 `polot` (the default package) is an ordinary Nix build: the library, and
 the Godot project with everything imported, run by nixpkgs' Godot. It has
 the game's own maps; the Bistro and the scenery packs from Fab are not in
-the repository and so not in it. Music is looked for in `~/Music`, or where
-`POLOT_MUSIC` points. It brings GStreamer along, so `--video` works
+the repository and so not in it. The radio plays the repository's `Music/`,
+which is in the package; `POLOT_MUSIC` points it at a folder of your own. It brings GStreamer along, so `--video` works
 without setting anything up.
 
 `polot-full` adds two commands. `polot-firmware` builds the firmwares
@@ -2763,9 +2821,13 @@ level, seen from outside, and judged with the controller's own curves.
 
 ## Radio
 
-Music of your own while you fly. Make a folder `Music` beside `run.sh` (it is
-git-ignored), or point `POLOT_MUSIC` at one; without either `~/Music` is
-used. Every folder in it is a station, named after the folder, holding MP3,
+Music while you fly. The repository and the builds come with twelve stations
+of 14 songs each in `Music/` (old tunes, from Dies Irae and Greensleeves to
+Shchedryk and Molihua, played as bardcore, chiptune, doom counterpoint,
+grunge, electro jazz, medieval drum and bass, rave, synthwave and more;
+made by the game's author, 168 Ogg Vorbis files, 330 MB). Put folders of
+your own beside them, or point `POLOT_MUSIC` at another folder; where
+there is no `Music` at all, `~/Music` is used. Every folder in it is a station, named after the folder, holding MP3,
 Ogg Vorbis or WAV files (folders inside it count as part of it); songs lying
 loose in `Music` make one more station.
 
@@ -3010,6 +3072,7 @@ godot --headless --path godot -s tests/racing_lines_test.gd     # the shipped ra
 godot --headless --path godot -s tests/osd_test.gd             # the flight displays: still parts drawn once, cost a frame
 godot --headless --path godot -s tools/check_citadel_v2_courses.gd   # Citadel v2's stored gates are clear of the city
 godot --headless --path godot -s tests/woodwork_test.gd        # Citadel v2's woodwork: saved whole, every thing with a surface, solid where it should be
+godot --headless --path godot -s tests/props_test.gd           # Citadel v2's props: every family placed, standing on something, no besiegers' engines, solid where it should be
 ```
 
 ## Licence

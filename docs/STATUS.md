@@ -1,6 +1,10 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-24, with release
+Written 2026-12-13 and last brought up to date on 2026-12-25, with release
+0.11.0: a review's corrections to the flight model, the built-in controller,
+the loop and the racing lines, four more planes, towing a glider, ArduPilot
+fed by the sim as an outside inertial unit (against SITL), a faster citadel
+and eleven families of props in it (see the next section); on top of
 0.10.1: the Kayoumini no longer shaking on a board in the loop (the sim makes
 up for the delay of the board's answers) nor wobbling on the built-in
 controller, the rotor wake's turbulence paced by the rotor's turns (a light
@@ -23,13 +27,14 @@ state, video to QGroundControl). The README describes how things work;
 this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
 
-## Since 0.10.1, not released (2026-12-25)
+## What 0.11.0 brought (2026-12-25)
 
-In the working tree, checked by `scripts/check.sh` (core 163 tests, runtime
-84, 71 game checks) and by automated flights; none of it flown by a pilot,
-the Mac and Windows builds not made from it, and the racing lines not yet
-worked out anew (the planner changed: its `VERSION` must go to 7 in
-`racing_line.rs` and `racing_line.gd` together, and all 1,726 lines again).
+Checked by `scripts/check.sh` and by automated flights; none of it flown by
+a pilot, and the Mac and Windows builds not started on a Mac or on Windows.
+The racing lines were all worked out again with the corrected planner
+(`VERSION` 7) and the props in place: 1,630 are shipped, where 1,726 were;
+the planner now leaves out more that it cannot make clear. Player against player (race,
+deathmatch, chase) is built and held back for 0.12.
 
 - **A review of the sim** and what it corrected. Flight: the built-in
   controller's I-term relax and its throttle stick (linear in the motors'
@@ -73,9 +78,15 @@ worked out anew (the planner changed: its `VERSION` must go to 7 in
   merged per 128 m square. Streets 143 to 147 fps, walls 151 to 158 at 4K
   High. Ambient occlusion off would give 0.8 ms more: not adopted, the
   picture changes.
-- **Props for the citadel**, made and not placed: flags, smoke, birds, fire,
-  laundry, street things, works, mills, fields, boats, siege engines
-  (`godot/maps/props/`), each with a preview scene.
+- **Props in Citadel v2**, day and night (README, "Citadel v2", Props):
+  flags, smoke, birds, fire, laundry, street things, works, mills, fields,
+  boats, and of the siege gear the defenders' only. 6,567 places kept in
+  `maps/citadel_v2/props/places.res` (made by
+  `tools/build_citadel_v2_props.gd`; again after the map, the tracks or the
+  racing lines change), 2,284 solid boxes. Counted, not timed: about 104
+  more draws (4.5 %) and 46 more shadow draws at High. Timed at 4K High:
+  streets 143 fps with them, 147 without; walls 154 and 156. If more is
+  wanted back, thin the fields' far forms and the fires' reach first.
 
 ## In one paragraph
 

@@ -18,7 +18,7 @@
       # The flight model and its bridge to Godot.
       library = pkgs.rustPlatform.buildRustPackage {
         pname = "polot-godot";
-        version = "0.10.1";
+        version = "0.11.0";
         src = lib.fileset.toSource {
           root = ./.;
           # With the files outside crates/ that the code takes in whole
@@ -45,10 +45,12 @@
       # written beside them later (the store is read-only).
       game = pkgs.stdenv.mkDerivation {
         pname = "polot";
-        version = "0.10.1";
+        version = "0.11.0";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [ ./godot ./LICENSE ];
+          # With the radio's stations: godot/radio.gd looks for them in
+          # Music/ beside the project folder.
+          fileset = lib.fileset.unions [ ./godot ./Music ./LICENSE ];
         };
         nativeBuildInputs = [ pkgs.godot pkgs.coreutils ];
         dontConfigure = true;
@@ -81,7 +83,7 @@
         installPhase = ''
           runHook preInstall
           mkdir -p $out/share/polot $out/bin
-          cp -r godot target $out/share/polot/
+          cp -r godot target Music $out/share/polot/
           install -Dm644 LICENSE $out/share/licenses/polot/LICENSE
           cat > $out/bin/polot <<SH
           #!${pkgs.runtimeShell}

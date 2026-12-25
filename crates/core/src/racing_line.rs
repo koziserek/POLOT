@@ -29,7 +29,7 @@ use crate::world::World;
 /// give a different line, so that lines worked out before (kept by the
 /// game, and the ones it ships, `godot/racing_lines.res`) are not used.
 /// `godot/racing_line.gd` has the same number, and a test holds them equal.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// A gate's opening: its middle, the way it is flown through (either way
 /// counts), and half its width and half its height as vectors across it.

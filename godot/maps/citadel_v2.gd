@@ -28,6 +28,7 @@ extends Node3D
 const Kit := preload("res://maps/course_kit.gd")
 const SunShadow := preload("res://maps/sun_shadow.gd")
 const TreeImpostors := preload("res://maps/tree_impostors.gd")
+const Props := preload("res://maps/citadel_v2_props.gd")
 
 ## Add the race lap (start arch and gates), from "Courses/classic".
 @export var race_course := false
@@ -90,6 +91,11 @@ func _ready() -> void:
 		far_trees.name = "Kit_trees_far"
 		far_trees.trees = kit_trees
 		kit_trees.get_parent().add_child(far_trees)
+	# The scenery props (citadel_v2_props.gd: flags, smoke, birds, fires,
+	# the garrison's gear on the walls and the rest), before the lamps are
+	# looked for: their fires and lanterns are lit with the houses'.
+	# POLOT_PROPS names the families to make, to compare; `none` for none.
+	Props.apply(self)
 	var seen := {}
 	for node in find_children("*", "GeometryInstance3D", true, false):
 		var mats: Array = [(node as GeometryInstance3D).material_override]
@@ -118,6 +124,12 @@ func _process(_delta: float) -> void:
 	_lamp = lamp
 	for mat in _lamp_mats:
 		mat.set_shader_parameter("lamp", lamp)
+
+
+## Everything solid is in `drone` now (main.gd): it is also who knows the
+## wind, which the map is not told. The props take it from there.
+func colliders_ready(drone: Object) -> void:
+	Props.follow_wind(self, drone)
 
 
 ## How far the house lamps are lit, 0 to 1 (NAN: not known yet): they come

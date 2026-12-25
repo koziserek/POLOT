@@ -434,6 +434,7 @@ func _fog(haze: Color) -> void:
 ## kept from going through walls (night_pools.gd `occlude`).
 ## POLOT_LANTERN_WALLS=0 leaves it going through, to compare.
 func colliders_ready(drone: Object) -> void:
+	super(drone)
 	var pools := get_node_or_null("Night_pools")
 	if pools and OS.get_environment("POLOT_LANTERN_WALLS") != "0":
 		pools.occlude(drone)
