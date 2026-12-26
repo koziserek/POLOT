@@ -1,7 +1,7 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-26, with release
-0.12.0: player against player on the split screen (race, deathmatch,
+0.12.1 (two fixes on 0.12.0, below). 0.12.0: player against player on the split screen (race, deathmatch,
 chase) and a tow flown by two, replay and a Recordings list, a pair log for
 flights of two craft, a minimap, a new start screen with the craft on the
 map's picture, a model of its own for every airframe, planes levelling
@@ -35,6 +35,20 @@ autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
 state, video to QGroundControl). The files in `docs/` that the README
 lists describe how things work; this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
+
+## What 0.12.1 brought (2026-12-26)
+
+Two fixes, nothing else.
+
+- **Under Wayland the game always ends when it quits.** Godot 4.7's
+  Wayland driver can wait for ever as it closes; POLOT's library now sees
+  to it (under "Caveats and known problems", the Wayland entry, for the cause and the
+  runs). The builds are unchanged in running on X11 unless asked.
+- **Time on the ground is no longer counted as marked moments** in flight
+  logs written by 0.9.2 and 0.10.0. Their rows end with the mark; later
+  logs have the controller after it, and the count took the last column
+  but one. Those logs showed hundreds of marks in Recordings and were never
+  tidied away; now they are tidied like any other.
 
 ## What 0.12.0 brought (2026-12-26)
 
@@ -730,7 +744,7 @@ The log also fills with warnings that the alpine pack's tree bark shader
 wants tangents its mesh has not got. Harmless; not silenced.
 
 **Wayland: the program not ending on quitting** (found 2026-12-25, cured
-after 0.12.0). Under Wayland, Godot 4.7's display driver can wait for ever
+in 0.12.1). Under Wayland, Godot 4.7's display driver can wait for ever
 as it closes (godotengine/godot#123059, open: a lost wake-up between its
 main thread and its "Wayland Events" thread, in two forms; in a bare Godot
 project too). Seen here on KDE with NVIDIA (595.45.04) at about one exit in
@@ -1328,7 +1342,7 @@ licence. Its other findings, each as it stands after 0.12:
 - **The Linux build runs through XWayland**: looked into in 0.12 and kept,
   by choice. `POLOT_DISPLAY=wayland ./POLOT.sh` talks to Wayland; `run.sh`
   and the Nix package use Wayland by default. Godot's Wayland driver could
-  hang at exit; POLOT's library handles that since 0.12.0 (above).
+  hang at exit; POLOT's library handles that since 0.12.1 (above).
 - **Flight logs were never deleted**: done in 0.12 (the newest 200 or
   500 MB kept, a choice on the start screen).
 - **Godot's own licence notice was not in the builds**: done in 0.12. Every
