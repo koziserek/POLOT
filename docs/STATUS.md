@@ -1,7 +1,8 @@
 # Where POLOT stands
 
 Written 2026-12-13 and last brought up to date on 2026-12-26, with release
-0.12.1 (two fixes on 0.12.0, below). 0.12.0: player against player on the split screen (race, deathmatch,
+0.12.2 (the Bistro in the Windows and Mac builds) after 0.12.1 (two fixes
+on 0.12.0), both below. 0.12.0: player against player on the split screen (race, deathmatch,
 chase) and a tow flown by two, replay and a Recordings list, a pair log for
 flights of two craft, a minimap, a new start screen with the craft on the
 map's picture, a model of its own for every airframe, planes levelling
@@ -35,6 +36,14 @@ autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
 state, video to QGroundControl). The files in `docs/` that the README
 lists describe how things work; this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
+
+## What 0.12.2 brought (2026-12-27)
+
+The Bistro map is in the Windows and Mac builds, as it is in the Linux
+one. It was left out only to keep each download under GitHub's 2 GiB a
+file, and since 0.12.0 every download comes in parts anyway. Each grows by
+about 0.6 GB. The game itself is as in 0.12.1. Neither build was started,
+so the map is untried on Windows and on a Mac.
 
 ## What 0.12.1 brought (2026-12-26)
 

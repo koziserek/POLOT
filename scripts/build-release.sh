@@ -17,8 +17,7 @@
 # the flake's `macos` shell, Terrain3D's own Mac library, and Godot's Mac
 # template. The app is signed ad hoc, with no certificate: a Mac runs it,
 # but blocks a downloaded copy until its owner allows it. The built-in
-# flight controller, Betaflight on a board of the pilot's own, and no
-# Bistro, as on Windows.
+# flight controller and Betaflight on a board of the pilot's own.
 #
 # What goes in: the game with its own maps, the Bistro if it has been
 # fetched (scripts/fetch-bistro.sh; it more than doubles the size), the
@@ -284,8 +283,7 @@ nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#python3 -c sh -c '
 	|| { echo "The Rust crates' licences could not be listed: no build without them"; exit 1; }
 grep -q "^The licence texts the crates come with" "$NOTICES/Rust-crates.txt" \
 	|| { echo "The Rust crates' licences came out wrong ($NOTICES/Rust-crates.txt): no build without them"; exit 1; }
-# (Not in the Windows and Mac builds, which leave it out to stay under 2 GiB.)
-if [ $WINDOWS = 0 ] && [ $MACOS = 0 ] && [ -f godot/bistro/ATTRIBUTION ]; then
+if [ -f godot/bistro/ATTRIBUTION ]; then
 	# The level is CC BY 4.0: its credits go wherever it goes.
 	if [ ! -f godot/bistro/Audio/silence.wav ] || [ "$(ls godot/bistro/Audio | grep -vc '^silence\.wav')" != 0 ]; then
 		echo "The Bistro was fetched with its sounds, one of which may not be sold: run scripts/fetch-bistro.sh --silence first"

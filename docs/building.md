@@ -177,7 +177,7 @@ installed again if the rustup it came with has since been collected), with
 zig as the MinGW linker. Terrain3D's Windows library is built by
 `scripts/build-terrain3d.sh --windows`, with MinGW's GCC. The export uses
 Godot's own Windows template. Both libraries need only what Windows itself
-has. The Bistro is left out of it (0.8 GB), to keep the download small. On Windows only the built-in flight controller flies (the firmwares
+has. On Windows only the built-in flight controller flies (the firmwares
 are Linux programs), gamepads and radios are read through Godot rather
 than straight from the system (see [Stick input](controllers.md#stick-input)), and the sim loop runs
 without real-time priority. It has been run under Wine (Vulkan on the
@@ -199,8 +199,9 @@ these Macs read the desktop formats as well, so the export is made as for
 an Intel Mac, with Godot's program for both kinds of Mac in it. The app is
 signed ad hoc, without Apple's certificate: macOS blocks a downloaded copy
 until it is allowed in System Settings, Privacy & Security. The built-in
-flight controller flies, and Betaflight on a board of your own; the Bistro
-is left out. It has been
+flight controller flies, and Betaflight on a board of your own. The Bistro
+is in the Windows and Mac builds since they come in parts anyway (it was
+left out before, to stay under GitHub's 2 GiB a file). It has been
 run on an M3 MacBook Air, with a radio as a USB joystick and with Betaflight
 on a board (hardware in the loop).
 
