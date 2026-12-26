@@ -414,6 +414,17 @@ fn csv_files(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
         .collect()
 }
 
+/// How many columns from the end a row's mark is, by the line of column
+/// names: the last but one since the `controller` column came after it
+/// (0.10.1), the last in the logs of 0.9.2 and 0.10.0, which end with it.
+/// (Taken for the last but one there, `on_ground` was read as the mark and
+/// every row on the ground counted as a marked moment.)
+fn mark_from_end(names: &[u8]) -> usize {
+    let names = names.strip_suffix(b"\n").unwrap_or(names);
+    let names = names.strip_suffix(b"\r").unwrap_or(names);
+    usize::from(!names.ends_with(b",mark"))
+}
+
 /// Whether the file is a flight log of ours (by its first line), and
 /// whether the pilot marked a moment in it. `None` if it is not one, or
 /// cannot be read, or `stop` came true meanwhile: such a file is left alone.
@@ -430,16 +441,16 @@ fn marked(path: &Path, stop: &dyn Fn() -> bool) -> Option<bool> {
     if !first.starts_with(if pair { crate::pair_log::COLUMNS.as_bytes() } else { COLUMNS.as_bytes() }) {
         return None;
     }
+    let from_end = if pair { 0 } else { mark_from_end(&first) };
     for (number, line) in lines.enumerate() {
         let line = line.ok()?;
         // (A note, or the last line: not a row.)
         if line.starts_with(b"#") {
             continue;
         }
-        // The mark is the last column but one (of two craft: the last);
-        // every other row has 0 there.
+        // Every other row has 0 in the mark's column.
         let mut cells = line.rsplitn(3, |&b| b == b',');
-        let mark = cells.nth(if pair { 0 } else { 1 })?;
+        let mark = cells.nth(from_end)?;
         if mark != b"0" {
             return Some(true);
         }
@@ -912,6 +923,7 @@ pub fn summary(path: &Path) -> Option<Summary> {
         return Some(summary);
     }
     file.seek(SeekFrom::Start(0)).ok()?;
+    let from_end = mark_from_end(first.as_bytes());
     let mut columns = false;
     for line in BufReader::with_capacity(1 << 16, file).split(b'\n') {
         let line = line.ok()?;
@@ -923,8 +935,9 @@ pub fn summary(path: &Path) -> Option<Summary> {
             continue;
         }
         summary.rows += 1;
-        // The mark is the last column but one; every other row has 0 there.
-        if line.rsplitn(3, |&b| b == b',').nth(1).is_some_and(|mark| mark != b"0") {
+        // Every other row has 0 in the mark's column.
+        let line = line.strip_suffix(b"\r").unwrap_or(&line);
+        if line.rsplitn(3, |&b| b == b',').nth(from_end).is_some_and(|mark| mark != b"0") {
             summary.marks += 1;
         }
     }
@@ -934,6 +947,24 @@ pub fn summary(path: &Path) -> Option<Summary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A log of 0.9.2 or 0.10.0 ends its rows with the mark, not with the
+    /// controller: time on the ground is not a marked moment in it.
+    #[test]
+    fn a_log_from_before_the_controller_column_has_only_its_own_marks() {
+        let dir = std::env::temp_dir().join(format!("polot-old-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, marked_once) = (dir.join("2026-12-22_10-00-00_flat_racer.csv"), dir.join("2026-12-22_10-01-00_flat_racer.csv"));
+        let head = "time_s,armed,mode,on_ground,mark\n";
+        std::fs::write(&plain, format!("{head}0.00,0,acro,1,0\n0.01,1,acro,1,0\n0.02,1,acro,0,0\n")).unwrap();
+        std::fs::write(&marked_once, format!("{head}0.00,0,acro,1,0\n0.01,1,acro,0,1\n0.02,1,acro,0,0\n")).unwrap();
+        let of = |path: &Path| summary(path).map(|s| (s.rows, s.marks));
+        assert_eq!(of(&plain), Some((3, 0)));
+        assert_eq!(of(&marked_once), Some((3, 1)));
+        assert_eq!(marked(&plain, &|| false), Some(false));
+        assert_eq!(marked(&marked_once, &|| false), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use polot_core::glam::Quat;
 
     /// A made-up flights folder: each log named, of `rows` rows, with or
