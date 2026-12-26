@@ -19,6 +19,7 @@ pub mod input;
 pub mod mavlink;
 pub mod pair_log;
 pub mod px4;
+pub mod quit_guard;
 pub mod realtime;
 pub mod rotorflight;
 pub mod sched;

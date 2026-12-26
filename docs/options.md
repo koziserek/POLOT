@@ -83,6 +83,7 @@ Options new in 0.12 are marked **(0.12)**.
 | Variable | What |
 | --- | --- |
 | `POLOT_DISPLAY=x11` or `wayland` | the display driver, for `run.sh`, the Nix package and the Linux build's `POLOT.sh` (**0.12** for the last two). `run.sh` and the Nix package take Wayland on a Wayland desktop unless told; the build takes X11 unless told ([building](building.md#a-build-to-hand-out)). |
+| `POLOT_QUIT_GUARD=off` | turns off the guard that makes sure the program ends on quitting under Wayland (Godot 4.7's Wayland driver can hang as it closes) |
 | `POLOT_WINDOW=<w>x<h>`, `POLOT_FPS=<n>` | `run.sh`: a window of a set size without a title bar, and a frame cap, for recording |
 | `POLOT_MUSIC=<folder>` | the radio's stations, in place of `Music/` |
 | `POLOT_QGC_TILES=<folder>` **(0.12)** | where the map server and the minimap look for the citadel's tiles first |

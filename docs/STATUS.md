@@ -729,17 +729,28 @@ dump of a crash can be read with
 The log also fills with warnings that the alpine pack's tree bark shader
 wants tangents its mesh has not got. Harmless; not silenced.
 
-**Wayland: the program not ending on quitting** (found 2026-12-25). Under
-KDE on Wayland with the NVIDIA driver (595.45.04) about every other exit
-hangs: the main thread is in Godot 4.7.2's `DisplayServerWayland`
-destructor joining its "Wayland Events" thread, which sits in `poll()`. 3 of
-6 runs quitting by themselves hung; with `--quit-after`, and under X11,
-none. An engine fault at teardown. `run.sh` and the Nix package talk to
-Wayland by default and carry it (`POLOT_DISPLAY=x11` avoids it, on the path
-where a frame once froze); the exported Linux build stays on X11, with
-`POLOT_DISPLAY=wayland ./POLOT.sh` for those who want Wayland. Which the
-defaults should be is open. Not checked under Wayland: full screen, tearing,
-gamepads, the window's icon.
+**Wayland: the program not ending on quitting** (found 2026-12-25, cured
+after 0.12.0). Under Wayland, Godot 4.7's display driver can wait for ever
+as it closes (godotengine/godot#123059, open: a lost wake-up between its
+main thread and its "Wayland Events" thread, in two forms; in a bare Godot
+project too). Seen here on KDE with NVIDIA (595.45.04) at about one exit in
+ten; never under X11. POLOT's library (`crates/runtime/src/quit_guard.rs`)
+wakes the engine's thread once the game has shut down, and frees the main
+thread if it is the one left waiting; as a last resort it ends the program
+after 10 s and says so on stderr. With the fault forced, 188 of 188 exits
+ended by themselves, and 50 of 50 unforced. `POLOT_QUIT_GUARD=off` turns it
+off. A hung exit lost nothing even before: logs and settings are written
+before the display driver closes. `run.sh` and the Nix package keep Wayland
+on a Wayland desktop; the exported Linux build keeps X11, with
+`POLOT_DISPLAY=wayland ./POLOT.sh` as the way to Wayland, only because no
+exported build has been run under Wayland with the cure. Not checked: other
+compositors and cards, full screen, tearing, gamepads, the window's icon.
+Drop the guard when Godot merges a fix.
+
+**Quitting Citadel v2 on its very first frame** with an empty data folder
+does not end, on X11 too (found 2026-12-26): Godot's worker pool waits in
+`exit_languages_threads()`, before the point the guard above covers. With a
+warm cache it did not come back in 10 runs. Not looked into.
 
 **The islands' sea is not the same from run to run** when the graphics
 card is busy (found 2026-12-25, while its run ahead was moved behind the
@@ -1315,11 +1326,9 @@ licence. Its other findings, each as it stands after 0.12:
   0.12, behind the loading screen over the first frames. Found on the way
   and open: the sea is not bit for bit the same from run to run (above).
 - **The Linux build runs through XWayland**: looked into in 0.12 and kept,
-  by choice. `POLOT_DISPLAY=wayland ./POLOT.sh` talks to Wayland, where on
-  KDE with NVIDIA about every other exit leaves the program hanging in
-  Godot's Wayland teardown; `run.sh` and the Nix package use Wayland by
-  default and have the same fault (`POLOT_DISPLAY=x11`). Open: which the
-  defaults should be.
+  by choice. `POLOT_DISPLAY=wayland ./POLOT.sh` talks to Wayland; `run.sh`
+  and the Nix package use Wayland by default. Godot's Wayland driver could
+  hang at exit; POLOT's library handles that since 0.12.0 (above).
 - **Flight logs were never deleted**: done in 0.12 (the newest 200 or
   500 MB kept, a choice on the start screen).
 - **Godot's own licence notice was not in the builds**: done in 0.12. Every
@@ -1370,10 +1379,10 @@ licence. Its other findings, each as it stands after 0.12:
     controllers, a replay worked with the mouse, the minimap, a plane in
     angle mode, the stick calibration, the receiver's board list with a
     board plugged in, and the Mac and Windows builds started at all.
-12. Wayland: decide the defaults. Under KDE with NVIDIA about every other
-    exit hangs in Godot's Wayland teardown; `run.sh` and the Nix package
-    default to Wayland and carry it, the exported Linux build stays on X11
-    with `POLOT_DISPLAY=wayland ./POLOT.sh` as the way in.
+12. Wayland: the exit hang is handled in POLOT's library; the exported
+    Linux build has not been run under Wayland with it, and stays on X11
+    until it has. Quitting Citadel v2 on its first frame with an empty data
+    folder hangs in Godot's worker pool, on X11 too.
 13. The islands' sea is not bit for bit the same from run to run when the
     card is busy, before and after the loading change; the cause is not
     found. It may bear on item 2.

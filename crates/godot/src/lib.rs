@@ -34,6 +34,16 @@ struct PolotExtension;
 
 #[gdextension]
 unsafe impl ExtensionLibrary for PolotExtension {
+    fn on_stage_init(stage: InitStage) {
+        // Which display driver the game runs on is asked while the engine
+        // is whole (see `on_stage_deinit`). Not in the editor, which sheds
+        // the library's stages to load it anew and goes on living.
+        if matches!(stage, InitStage::MainLoop) && !godot::classes::Engine::singleton().is_editor_hint() {
+            let driver = godot::classes::DisplayServer::singleton().get_name().to_string();
+            ON_WAYLAND.store(driver == "Wayland", Ordering::Relaxed);
+        }
+    }
+
     fn on_stage_deinit(stage: InitStage) {
         // The threads reading the sticks finish before the library they
         // run in is unloaded: one waking up after that crashed the game as
@@ -45,9 +55,34 @@ unsafe impl ExtensionLibrary for PolotExtension {
         }
         if matches!(stage, InitStage::Scene) {
             release_retired_streams();
+            // Last of all, with the flights closed, the settings saved and
+            // every thread of the game's finished: Godot's Wayland driver,
+            // closed next, can wait for ever for its events thread
+            // (polot_runtime::quit_guard says why). The thread is woken
+            // until it has gone. POLOT_QUIT_GUARD=off leaves the engine to
+            // itself; =stuck is for the test of what is on disk by now
+            // (godot/tests/quit_guard_test.gd): the engine never gets
+            // further than here, on any display, and the watch soon gives up.
+            let asked = std::env::var("POLOT_QUIT_GUARD").unwrap_or_default();
+            let stuck = asked == "stuck";
+            if stuck || (ON_WAYLAND.load(Ordering::Relaxed) && asked != "off") {
+                let mut plan = polot_runtime::quit_guard::Plan::wayland();
+                if stuck {
+                    plan.give_up = Duration::from_millis(300);
+                }
+                // Never stood down: this is the last the engine tells the
+                // library, and the watch ends with the process.
+                std::mem::forget(polot_runtime::quit_guard::watch(plan));
+                while stuck {
+                    std::thread::park();
+                }
+            }
         }
     }
 }
+
+/// Whether the game (not the editor) draws through Godot's Wayland driver.
+static ON_WAYLAND: AtomicBool = AtomicBool::new(false);
 
 /// Racing lines being worked out, each on a thread of its own: told to
 /// stop and waited for as the library is unloaded, like the stick readers

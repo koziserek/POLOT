@@ -326,9 +326,8 @@ else
 On a Wayland desktop it runs through XWayland. To have it talk to Wayland
 itself:  POLOT_DISPLAY=wayland ./POLOT.sh  (or ./POLOT.x86_64
 --display-driver wayland; if Wayland cannot be had it goes back to X11 by
-itself). Tried on one computer only (KDE, NVIDIA): it flies the same there,
-but every other time the program did not end on quitting and had to be
-killed, which is why it is not the usual way."
+itself). Tried on one computer only (KDE, NVIDIA), where it flies the same;
+that is the only reason it is not the usual way."
 	# The way in for that: POLOT_DISPLAY names Godot's display driver.
 	cat >"$OUT/POLOT.sh" <<'SH'
 #!/bin/sh

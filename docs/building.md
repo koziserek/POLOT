@@ -153,12 +153,14 @@ it.
 **The display on Linux.** The build runs on X11, on a Wayland desktop
 through XWayland. `POLOT_DISPLAY=wayland ./POLOT.sh` (or `./POLOT.x86_64
 --display-driver wayland`) has it talk to Wayland itself, and falls back to
-X11 where Wayland cannot be had. It is not the usual way because on the one
-computer it was tried on (KDE, NVIDIA) about every other exit left the
-program hanging in Godot's Wayland teardown, to be killed. Frame times were
-alike (0.79 ms on X11, 0.64 ms on Wayland in a 1920x1080 window of the flat
-map). `run.sh` and the Nix package talk to Wayland by default and so have
-that hang; `POLOT_DISPLAY=x11` sends them through XWayland.
+X11 where Wayland cannot be had. It is not the usual way only because it has been
+tried on one computer (KDE, NVIDIA). Frame times were alike (0.79 ms on
+X11, 0.64 ms on Wayland in a 1920x1080 window of the flat map). `run.sh`
+and the Nix package talk to Wayland by default; `POLOT_DISPLAY=x11` sends
+them through XWayland. Godot 4.7's Wayland driver can hang as it closes
+(godotengine/godot#123059); POLOT's library handles that
+(`crates/runtime/src/quit_guard.rs`, off with `POLOT_QUIT_GUARD=off`). Drop
+it when Godot merges a fix.
 
 The firmwares are not in it. The start screen shows a flight controller
 that is not installed as such and does not offer it; a folder `firmware/`
