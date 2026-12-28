@@ -227,7 +227,11 @@ map does not reach is plain green. The tiles are looked for, in this order:
 3. `qgc-tiles` in the game's user folder.
 
 The builds of 0.12 have the tiles in them, so the switch works there
-without drawing anything. The minimap reads the same folder. Tested by
+without drawing anything. The minimap reads the same folder. Since 0.13
+the tiles are kept as WebP (59 MB where the PNGs were 760 MB), and since
+QGroundControl's releases up to 5.1 show only PNG, JPEG and GIF tiles, the
+map server in the game and `scripts/qgc-map.sh serve` turn each into a PNG
+as it is asked for (about 5 ms); an older PNG set is served as it is. Tested by
 `godot/tests/map_server_test.gd`; not yet tried with QGroundControl itself
 since it moved into the game.
 

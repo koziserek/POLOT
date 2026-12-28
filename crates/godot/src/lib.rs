@@ -41,6 +41,7 @@ unsafe impl ExtensionLibrary for PolotExtension {
         if matches!(stage, InitStage::MainLoop) && !godot::classes::Engine::singleton().is_editor_hint() {
             let driver = godot::classes::DisplayServer::singleton().get_name().to_string();
             ON_WAYLAND.store(driver == "Wayland", Ordering::Relaxed);
+            IN_GAME.store(true, Ordering::Relaxed);
         }
     }
 
@@ -49,9 +50,30 @@ unsafe impl ExtensionLibrary for PolotExtension {
         // run in is unloaded: one waking up after that crashed the game as
         // it closed.
         if matches!(stage, InitStage::MainLoop | InitStage::Scene) {
+            // The watch over the main loop ends with the game: its thread
+            // runs in this library.
+            if let Some(FreezeWatch { watch: Some(watch), .. }) = FREEZE_WATCH.lock().unwrap().replace(FreezeWatch {
+                watch: None,
+                round: 0,
+                drawn: 0,
+                looked: None,
+            }) {
+                watch.stand_down();
+            }
             polot_runtime::stop_device_readers();
             polot_runtime::flight_log::stop_tidying();
             stop_planners();
+        }
+        // First of all as the game closes, with the scene still standing:
+        // the engine's background work is let finish, or Godot may never
+        // end (`finish_background_work` says why). POLOT_QUIT_GUARD=off
+        // leaves this out too; =say tells how long it took.
+        let asked = std::env::var("POLOT_QUIT_GUARD").unwrap_or_default();
+        if matches!(stage, InitStage::MainLoop) && IN_GAME.load(Ordering::Relaxed) && asked != "off" {
+            let waited = finish_background_work(Duration::from_secs(60));
+            if asked == "say" {
+                eprintln!("POLOT: waited {} ms for the engine's background work before closing", waited.as_millis());
+            }
         }
         if matches!(stage, InitStage::Scene) {
             release_retired_streams();
@@ -63,7 +85,6 @@ unsafe impl ExtensionLibrary for PolotExtension {
             // itself; =stuck is for the test of what is on disk by now
             // (godot/tests/quit_guard_test.gd): the engine never gets
             // further than here, on any display, and the watch soon gives up.
-            let asked = std::env::var("POLOT_QUIT_GUARD").unwrap_or_default();
             let stuck = asked == "stuck";
             if stuck || (ON_WAYLAND.load(Ordering::Relaxed) && asked != "off") {
                 let mut plan = polot_runtime::quit_guard::Plan::wayland();
@@ -81,8 +102,146 @@ unsafe impl ExtensionLibrary for PolotExtension {
     }
 }
 
+/// Run by the system the moment the library is loaded, which is before
+/// Godot looks for a display: a build with none to draw on says what is
+/// missing in one line and ends, where Godot would crash
+/// (polot_runtime::display_check). The command line is taken as the system
+/// hands it over here: Rust's own copy may not be made yet.
+#[cfg(target_os = "linux")]
+#[used]
+#[link_section = ".init_array"]
+static LOOK_FOR_A_DISPLAY: extern "C" fn(std::ffi::c_int, *const *const std::ffi::c_char, *const *const std::ffi::c_char) = {
+    extern "C" fn look(count: std::ffi::c_int, words: *const *const std::ffi::c_char, _env: *const *const std::ffi::c_char) {
+        if words.is_null() {
+            return;
+        }
+        let args: Vec<String> = (0..count.max(0) as usize)
+            .map(|i| unsafe { *words.add(i) })
+            .take_while(|word| !word.is_null())
+            .map(|word| unsafe { std::ffi::CStr::from_ptr(word) }.to_string_lossy().into_owned())
+            .collect();
+        polot_runtime::display_check::check_or_end(&args);
+    }
+    look
+};
+
 /// Whether the game (not the editor) draws through Godot's Wayland driver.
 static ON_WAYLAND: AtomicBool = AtomicBool::new(false);
+/// Whether this is the game and not the editor.
+static IN_GAME: AtomicBool = AtomicBool::new(false);
+
+/// The watch over the main loop that writes down what is known when the
+/// picture stops in flight (polot_runtime::freeze_watch says why), and
+/// what the loop last told it: the engine's count of times round, its
+/// count of pictures, and when the window was last looked at.
+/// POLOT_FREEZE_WATCH=off leaves it out; a number is the seconds without a
+/// picture after which it writes, in place of five.
+struct FreezeWatch {
+    watch: Option<polot_runtime::freeze_watch::Watch>,
+    round: u64,
+    drawn: i32,
+    looked: Option<Instant>,
+}
+
+static FREEZE_WATCH: Mutex<Option<FreezeWatch>> = Mutex::new(None);
+
+/// Told by every craft every time round the main loop; counts once a time
+/// round, however many craft there are. A second between looks at the
+/// window: under X11 a look asks the server.
+fn freeze_watch_beat() {
+    let engine = godot::classes::Engine::singleton();
+    let mut held = FREEZE_WATCH.lock().unwrap();
+    let state = held.get_or_insert_with(|| {
+        let asked = std::env::var("POLOT_FREEZE_WATCH").unwrap_or_default();
+        let display = godot::classes::DisplayServer::singleton().get_name().to_string();
+        // Not in the editor, and not where there is no window to stand still.
+        let wanted = asked != "off" && IN_GAME.load(Ordering::Relaxed) && display != "headless";
+        let watch = wanted
+            .then(|| {
+                let folder = godot::classes::Os::singleton().get_user_data_dir().to_string();
+                let mut plan = polot_runtime::freeze_watch::Plan::game(Some(std::path::Path::new(&folder).join("freezes")));
+                if let Some(seconds) = asked.parse::<f32>().ok().filter(|s| *s >= 0.5) {
+                    plan.after = Duration::from_secs_f32(seconds);
+                }
+                polot_runtime::freeze_watch::Watch::start(plan)
+            })
+            .flatten();
+        FreezeWatch { watch, round: 0, drawn: 0, looked: None }
+    });
+    let Some(watch) = &state.watch else { return };
+    let round = engine.get_process_frames();
+    if round == state.round {
+        return;
+    }
+    state.round = round;
+    let drawn = engine.get_frames_drawn();
+    watch.beat(drawn != state.drawn);
+    state.drawn = drawn;
+    if state.looked.is_none_or(|then| then.elapsed() >= Duration::from_secs(1)) {
+        state.looked = Some(Instant::now());
+        let display = godot::classes::DisplayServer::singleton();
+        let size = display.window_get_size();
+        let about = format!(
+            "display driver {}, window {}x{}, mode {:?}, {}, {:?}, frame cap {}, {} pictures so far",
+            display.get_name(),
+            size.x,
+            size.y,
+            display.window_get_mode(),
+            if display.window_is_focused() { "focused" } else { "not focused" },
+            display.window_get_vsync_mode(),
+            engine.get_max_fps(),
+            drawn
+        );
+        watch.seen(display.window_can_draw(), &about);
+    }
+}
+
+/// The flight is left, or the game closes: the loop's silence from here
+/// on is not a fault.
+fn freeze_watch_rest() {
+    if let Some(FreezeWatch { watch: Some(watch), .. }) = &*FREEZE_WATCH.lock().unwrap() {
+        watch.rest();
+    }
+}
+
+/// Wait until none of the engine's low-priority background tasks is still
+/// queued, `limit` at most; how long that took. Called as the game closes,
+/// while the engine is still whole.
+///
+/// Godot 4.7 never ends if it is closed with such tasks waiting their turn
+/// (godotengine/godot#126038): its worker threads are woken once to say
+/// they are idle, those that see a task still queued go back to sleep
+/// without saying so, nothing wakes them again, and the main thread waits
+/// for them for ever in `WorkerThreadPool::exit_languages_threads()`. The
+/// tasks are the renderer's: every pipeline it has not compiled before is
+/// compiled as one, a few at a time, so there are hundreds of them in the
+/// first seconds of a big map on a computer that has not drawn it before.
+///
+/// The queue is served in order, so a task of our own put at its end has
+/// run only when all that were there before it have been taken up, and by
+/// then the queue is empty. Nothing draws any more, so nothing adds to it.
+fn finish_background_work(limit: Duration) -> Duration {
+    use godot::classes::{WorkerThreadPool, Os};
+    let began = Instant::now();
+    let mut pool = WorkerThreadPool::singleton();
+    // (Any call that is safe on any thread and does nothing.)
+    let last = Callable::from_object_method(&Os::singleton(), "get_processor_count");
+    let task = pool.add_task_ex(&last).high_priority(false).description("POLOT: the last before closing").done();
+    while !pool.is_task_completed(task) {
+        if began.elapsed() >= limit {
+            eprintln!(
+                "POLOT: the engine's background work was not done {} s after the game was closed: \
+                 closing without it (Godot may then never end, godotengine/godot#126038).",
+                limit.as_secs()
+            );
+            return began.elapsed();
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // (Asked for, or the engine says at its end that nobody did.)
+    pool.wait_for_task_completion(task);
+    began.elapsed()
+}
 
 /// Racing lines being worked out, each on a thread of its own: told to
 /// stop and waited for as the library is unloaded, like the stick readers
@@ -339,6 +498,7 @@ impl INode3D for Drone {
     }
 
     fn exit_tree(&mut self) {
+        freeze_watch_rest();
         self.runtime = None;
         *self.seat_offer.lock().unwrap() = None;
         if let Some(mut sound) = self.sound.take() {
@@ -348,6 +508,7 @@ impl INode3D for Drone {
     }
 
     fn process(&mut self, _delta: f64) {
+        freeze_watch_beat();
         if self.showing {
             // A recorded flight: the node is where `show_moment` put it;
             // what is heard is the recorded rotors.

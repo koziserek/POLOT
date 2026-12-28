@@ -672,6 +672,13 @@ fn x12() -> DroneParams {
     })
 }
 
+/// The way every plane's propeller turns: clockwise seen from the cockpit,
+/// as the ordinary propeller of a model or of most full-size engines does.
+/// Along its thrust that is anticlockwise seen from ahead, where a rotor's
+/// "above" is: a `reaction` of -1. So the frame is turned to the left by its
+/// propeller, and rolls left when the throttle is opened.
+const PLANE_PROPELLER: f32 = -1.0;
+
 fn plane() -> DroneParams {
     // Wing: 1.5 m span, 0.22 m chord, set at 3 degrees with a cambered
     // section, 4 degrees of dihedral. In four pieces, the outer two with the
@@ -742,7 +749,7 @@ fn plane() -> DroneParams {
         inertia: Vec3::new(0.12, 0.20, 0.09),
         motors: vec![MotorMount {
             position: Vec3::new(0.0, 0.0, -0.32),
-            reaction: 1.0,
+            reaction: PLANE_PROPELLER,
             efficiency: 1.0,
             axis: Vec3::NEG_Z,
         }],
@@ -938,8 +945,11 @@ fn wing() -> DroneParams {
         // Battery, motor and camera sit in the middle: little to turn in
         // pitch, the foam wing's 0.35 kg in roll.
         inertia: Vec3::new(0.013, 0.036, 0.024),
-        // A pusher behind the trailing edge, on the centre line.
-        motors: vec![MotorMount { position: Vec3::new(0.0, 0.0, 0.19), reaction: 1.0, efficiency: 1.0, axis: Vec3::NEG_Z }],
+        // A pusher behind the trailing edge, on the centre line. It turns
+        // the way the tractors do: wings of this kind fly an ordinary
+        // propeller put on to push, the motor run the other way round, far
+        // more often than a left-handed one.
+        motors: vec![MotorMount { position: Vec3::new(0.0, 0.0, 0.19), reaction: PLANE_PROPELLER, efficiency: 1.0, axis: Vec3::NEG_Z }],
         panels,
         drag_area: Vec3::new(0.012, 0.02, 0.0035),
         angular_drag: 0.001,
@@ -1191,7 +1201,7 @@ fn tug() -> DroneParams {
         airframe: Airframe::Tug,
         mass: 4.2,
         inertia: Vec3::new(0.48, 0.80, 0.36),
-        motors: vec![MotorMount { position: Vec3::new(0.0, 0.0, -0.45), reaction: 1.0, efficiency: 1.0, axis: Vec3::NEG_Z }],
+        motors: vec![MotorMount { position: Vec3::new(0.0, 0.0, -0.45), reaction: PLANE_PROPELLER, efficiency: 1.0, axis: Vec3::NEG_Z }],
         panels,
         drag_area: Vec3::new(0.04, 0.06, 0.012),
         angular_drag: 0.006,
@@ -1315,7 +1325,7 @@ fn aerobat() -> DroneParams {
         airframe: Airframe::Aerobat,
         mass: 1.5,
         inertia: Vec3::new(0.060, 0.095, 0.038),
-        motors: vec![MotorMount { position: Vec3::new(0.0, 0.0, -0.33), reaction: 1.0, efficiency: 1.0, axis: Vec3::NEG_Z }],
+        motors: vec![MotorMount { position: Vec3::new(0.0, 0.0, -0.33), reaction: PLANE_PROPELLER, efficiency: 1.0, axis: Vec3::NEG_Z }],
         panels,
         drag_area: Vec3::new(0.02, 0.03, 0.007),
         angular_drag: 0.002,
@@ -2939,6 +2949,97 @@ mod tests {
                 let (reached, risen, over, left) = step_response(airframe, pitch);
                 println!("   {} step: reaches {:.0} % of the rate asked, nine tenths in {risen:.2} s, overshoots {:.0} %, {:.0} % left 0.4 s after", if pitch { "pitch" } else { "roll" }, 100.0 * reached, 100.0 * over, 100.0 * left);
             }
+        }
+    }
+
+    /// The bare airframe with nobody and nothing holding it, level at its
+    /// reference speed with its surfaces centred: how fast it is rolling,
+    /// deg/s, and how far it has banked, degrees, a second after the
+    /// throttle is opened full. Both to the left.
+    fn roll_with_the_throttle_opened(airframe: Airframe) -> (f32, f32) {
+        let p = airframe.params();
+        let mut st = crate::dynamics::State { position: Vec3::new(0.0, 500.0, 0.0), velocity: Vec3::new(0.0, 0.0, -p.plane.reference_speed), ..Default::default() };
+        let around = crate::dynamics::Surroundings::default();
+        let mut signals = [0.0; crate::MAX_ROTORS];
+        signals[0] = 1.0;
+        for _ in 0..1000 {
+            st.integrate(&p, signals, [0.0; 4], &around, 0.001);
+        }
+        let up = st.rotation.inverse() * Vec3::Y;
+        (st.angular_velocity.z.to_degrees(), up.x.atan2(up.y).to_degrees())
+    }
+
+    /// Every plane's propeller turns clockwise seen from the cockpit, the
+    /// one that pulls at the nose and the wing's that pushes alike: with the
+    /// throttle opened and nobody holding it, the plane rolls to the left,
+    /// against its propeller.
+    #[test]
+    fn every_planes_propeller_rolls_it_to_the_left() {
+        for airframe in planes().filter(|a| !a.params().is_glider()) {
+            let p = airframe.params();
+            assert!(p.motors.len() == 1 && p.motors[0].axis == Vec3::NEG_Z && p.motors[0].reaction == -1.0, "{airframe:?}: {:?}", p.motors);
+            let (rate, bank) = roll_with_the_throttle_opened(airframe);
+            println!("{:8} a second after full throttle, nobody holding it: rolling {rate:.1} deg/s to the left, banked {bank:.1} degrees to the left", airframe.key());
+            assert!(rate > 3.0 && bank > 3.0, "{airframe:?}: rolling {rate} deg/s, banked {bank} degrees to the left");
+        }
+        // (The glider has no propeller to turn it.)
+        assert!(Airframe::Glider.params().motors.is_empty());
+    }
+
+    /// Prints what its propeller's turning does to every plane with a
+    /// motor: the bare airframe's roll with the throttle opened and nobody
+    /// holding it, what the controller lets through of that, and how far to
+    /// the side a take-off from the wheels and one from the catapult go.
+    /// (To the left is positive for the rolls, to the right for the metres.)
+    #[test]
+    #[ignore]
+    fn how_the_propeller_turns_every_plane() {
+        for airframe in planes().filter(|a| !a.params().is_glider()) {
+            let p = airframe.params();
+            let key = airframe.key();
+            let (rate, bank) = roll_with_the_throttle_opened(airframe);
+            println!("== {key}: nobody holding it, a second after full throttle at {:.0} m/s: rolling {rate:.1} deg/s, banked {bank:.1} degrees", p.plane.reference_speed);
+
+            // Flown by the controller in acro, the sticks centred.
+            let (mut sim, mut c) = plane_flying(airframe, p.plane.reference_speed);
+            c.throttle = 1.0;
+            let mut most = 0.0f32;
+            run(&mut sim, 5.0, &c, |s, _| {
+                let rate = s.state.angular_velocity.z.to_degrees();
+                if rate.abs() > most.abs() {
+                    most = rate;
+                }
+            });
+            println!("   on the controller, hands off: rolling {most:.2} deg/s at the most, banked {:.2} degrees after 5 s", -bank_and_nose(&sim).0);
+
+            if p.wheels > 0 {
+                let (stall, _, _) = by_its_numbers(airframe);
+                let (mut sim, mut c) = on_the_ground(airframe);
+                c.throttle = 1.0;
+                let (mut on_the_run, mut lift_off) = (0.0f32, None);
+                for _ in 0..8000 {
+                    // Nobody steers: the nose up once it is fast enough to fly.
+                    c.pitch = if sim.state.velocity.length() > 1.2 * stall { -0.25 } else { 0.0 };
+                    sim.step(&c);
+                    if sim.on_ground && lift_off.is_none() {
+                        if sim.state.position.x.abs() > on_the_run.abs() {
+                            on_the_run = sim.state.position.x;
+                        }
+                    } else if lift_off.is_none() {
+                        lift_off = Some((-sim.state.position.z, sim.state.position.x));
+                    }
+                }
+                let (length, beside) = lift_off.expect("never left the ground");
+                println!("   from its wheels, nobody steering: {on_the_run:.2} m to the side at the most on a run of {length:.0} m, {beside:.2} m at lift-off; 8 s from the start {:.1} m to the side, banked {:.1} degrees", sim.state.position.x, -bank_and_nose(&sim).0);
+            }
+
+            let (mut sim, mut c) = on_the_ground(airframe);
+            c.throttle = 1.0;
+            sim.launch();
+            run(&mut sim, 0.4, &c, |_, _| {});
+            let off = sim.state.position.x;
+            run(&mut sim, 6.0, &c, |_, _| {});
+            println!("   from the catapult: {off:.3} m to the side as it lets go, {:.2} m after 6 s, banked {:.2} degrees, {:.1} m up", sim.state.position.x, -bank_and_nose(&sim).0, sim.state.position.y);
         }
     }
 

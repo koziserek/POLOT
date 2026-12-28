@@ -1,8 +1,12 @@
 # Where POLOT stands
 
-Written 2026-12-13 and last brought up to date on 2026-12-26, with release
+Written 2026-12-13 and last brought up to date on 2026-12-28, with release 0.13.0 (the planes'
+propellers the usual way round, the islands' sea the same every run, the
+minimap over Citadel v2 its own, maps without shadows, wrong options
+refused, the Linux build on Wayland, downloads 0.7 GB smaller; the next
+section) after
 0.12.2 (the Bistro in the Windows and Mac builds) after 0.12.1 (two fixes
-on 0.12.0), both below. 0.12.0: player against player on the split screen (race, deathmatch,
+on 0.12.0), all below. 0.12.0: player against player on the split screen (race, deathmatch,
 chase) and a tow flown by two, replay and a Recordings list, a pair log for
 flights of two craft, a minimap, a new start screen with the craft on the
 map's picture, a model of its own for every airframe, planes levelling
@@ -36,6 +40,86 @@ autonomy setup, a rangefinder, a realistic GPS, the firmware's own arm
 state, video to QGroundControl). The files in `docs/` that the README
 lists describe how things work; this page says what state they are in, what has and has not been checked, and
 what to remember when coming back to it.
+
+## What 0.13.0 brought (2026-12-28)
+
+Checked by scripts and tests; flown by nobody, and none of the three
+builds was started by a person.
+
+- **The planes' propellers turn the usual way**: clockwise seen from the
+  cockpit, so the torque rolls a plane left (trainer, wing, tug, aerobat;
+  `PLANE_PROPELLER` in `crates/core/src/airframe.rs`). Every measurement is
+  the exact mirror of what it was; the tug lands within 2 m as before. The
+  flying wing's pusher turns the same way as the tractors (an ordinary
+  propeller put on to push). Slipstream swirl and P-factor are not
+  modelled. The trainer's fingerprint is now `1421d47c6c1134ff`; the
+  multirotors, the glider and the helicopter fly bit for bit as before.
+- **The minimap over Citadel v2 shows Citadel v2** (it showed the first
+  citadel's tiles): a tile set of its own drawn from above, WebP, zoom 13
+  to 20, 3746 tiles, 25 MB, made by `scripts/qgc-map.sh minimap` (run whole
+  once) into `dist/minimap/citadel_v2` and copied into a build as
+  `minimap-tiles/`. The night map uses the same set under its night tint.
+  The copy into a Mac build is unrun.
+- **The islands' sea is the same every run**: after the same number of
+  solver steps the swell is bit for bit identical (49 runs, idle and with
+  the card busy, 720p and 4K, 30 to 144 pictures a second; the old sea gave
+  4 different seas in 7 runs). Under "Caveats and known problems" for the
+  causes. It is another realisation than 0.12.2's (the surface differs by
+  3.2 cm on average). The wet sand and the foam advance 71 times a second
+  of sea at any frame rate (`GROUND_EVERY` in `shore_sim.gd`), not once a
+  picture; a slow frame's backlog is dropped past 8 steps. A step costs
+  357 µs where it cost 433. On an RTX 5090 only.
+- **Quitting Citadel v2 on its first frames ends** (Godot 4.7 hangs when
+  closed with background tasks queued, godotengine/godot#126038): the
+  library waits for them as the game closes (`finish_background_work`).
+- **A wrong option says so and ends the game** with one line beginning
+  `POLOT:` and exit code 2 (`godot/options.gd`): a value that does not
+  exist (`--map=flta`, `--drone=rocket`), a name the game does not know
+  (`--mpa=flat`, with the nearest named), a value set apart by a space
+  (`--map flat`), and a game option before the `--`. Before, a wrong map
+  crashed a build and other wrong values were passed over in silence.
+  `--map=flat` is enough: the bare name of a map. Tools' and tests' own
+  options are listed but not checked.
+- **Closing the start screen's window keeps what was chosen**, and so does
+  Escape (map, wind, time and drone were lost).
+- **The Linux build talks to Wayland by default**, with X11 where Wayland
+  cannot be had and `POLOT_DISPLAY=x11 ./POLOT.sh` to ask for it. A build
+  with no display to draw on says what is missing in one line and ends
+  with 1, where Godot crashed; a driver asked for that cannot be had is
+  said in one line (`crates/runtime/src/display_check.rs`, off with
+  `POLOT_DISPLAY_CHECK=off`). On NixOS `./POLOT.sh` takes the X11 libraries
+  that nix-ld lacks from nixpkgs when X11 is wanted and nix is at hand.
+  Tried in a test build on one computer (KDE, NVIDIA, NixOS); no full
+  build was made after the last of these changes.
+- **The QGroundControl tile set is WebP**: 59 MB against 760 MB as PNG
+  (quality 90; 44.1 dB PSNR against the PNG on a sample of 1,209 tiles of
+  the set as it was with shadows, 46 MB then;
+  the clear edges exact), which should take about 700 MB off each download
+  (still two parts). QGroundControl's releases up to 5.1 show only PNG,
+  JPEG and GIF tiles, so the map server in the game and
+  `scripts/qgc-map.sh serve` turn each tile into a PNG as it is asked for
+  (about 5 ms), and give the same picture: bit for bit on 248 opaque real
+  tiles, within 1/255 on edge and enlarged tiles. The minimap reads WebP
+  and an older PNG set alike. The user took quality 90. Not
+  checked: QGroundControl itself against the new set, a build made with
+  it, Windows and Mac.
+- **Maps without shadows**: the citadel's tiles, Citadel v2's and the
+  valley's and the islands' minimap pictures are drawn with nothing
+  casting a shadow, the clouds neither (`no_shadows` in
+  `godot/tools/from_above.gd`), and all were drawn again.
+- **A watch for the freeze** (`crates/runtime/src/freeze_watch.rs`; under
+  "Caveats and known problems"): when the picture has stood for 5 s in
+  flight the game writes what it knows to `freezes/` in the user-data
+  folder. It only reads; no cost in frame rate was measurable. Off with
+  `POLOT_FREEZE_WATCH=off`.
+- **Smaller**: a loop held more than 40 ms while paused no longer adds
+  that time to the pair log's clock; the tests on the clock no longer fail
+  on a busy machine (one, on a quiet machine only, is run by
+  `scripts/check.sh`); the `RefCounted` leaked at exit on the valley and
+  the islands is gone (the minimap's ground picture, loaded and never
+  collected); the tug's wheel in `plane_model_test` is measured in the
+  model's own frame (it failed while the tug still rocked after its drop);
+  the PX4 catapult test says when the firmware was starved.
 
 ## What 0.12.2 brought (2026-12-27)
 
@@ -108,8 +192,8 @@ hardware-in-the-loop firmware is unchanged from 0.10.0.
   QGroundControl tiles read from disk, the valley and the islands on a
   picture each, elsewhere a grid. No second camera. No cost above the
   spread between runs at 4K High on Citadel v2; whether a frame ever stalls
-  for it was not settled on a shared machine. The tiles are of
-  `citadel.tscn`, not v2.
+  for it was not settled on a shared machine. The tiles were of
+  `citadel.tscn`, not v2; v2 has had its own since (above).
 - **A new start screen** ("Hangar sheet"; `godot/ui/menu_theme.gd`): a
   light sheet of cards, the map as a framed print with the craft chosen
   standing on it and turning (`godot/menu_craft.gd`), Fly the one orange
@@ -501,7 +585,7 @@ gives another count, this one is the newer. The tests on the clock
 
 | Suite | What it does | Last result |
 | --- | --- | --- |
-| Core (176 passed, 4 ignored, as reported by the worker; 89 at 0.10) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, the throttle hold and the governor bringing the rotor back after it, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight; with 0.12: the big craft not overshooting a turn with the throttle shut, every plane levelling from a steep bank in angle and horizon, the tug keeping to the strip landing across a wind, a blocked tow staying on the ground and what the look allows being flown clear of, two pilots on one tow (each flies their own craft, the weak link breaks the same, one pilot flies as before whatever a second does); the trainer still flies bit for bit as it did (ignored test, fingerprint `e239cb99d0bee873`) | pass, as reported |
+| Core (176 passed, 4 ignored, as reported by the worker; 89 at 0.10) | Flight model, collisions, every multirotor on the built-in controller, the plane's take-off, cruise, glide and catapult, the helicopter's spool-up, hover, sticks, forward flight and autorotation with a flared landing, the throttle hold and the governor bringing the rotor back after it, turtle mode, noclip, racing lines (kept clear of a wall, a sheet and a pole between two of their points, stopped when told, the planner's version the same as the game's), the rangefinder, the GPS model, the optical flow sensor (signs as PX4 reads them, slant range, range and quality limits, water, plain floors and darkness, noise), the video link budget, its range presets and the ideal link, the GPS switched in flight; with 0.12: the big craft not overshooting a turn with the throttle shut, every plane levelling from a steep bank in angle and horizon, the tug keeping to the strip landing across a wind, a blocked tow staying on the ground and what the look allows being flown clear of, two pilots on one tow (each flies their own craft, the weak link breaks the same, one pilot flies as before whatever a second does); the trainer still flies bit for bit as it did (ignored test, fingerprint `e239cb99d0bee873`; `1421d47c6c1134ff` since 0.13, with the propellers turned) | pass, as reported |
 | Runtime units (111 passed, 1 ignored, as reported by the worker; 60 at 0.10) | With 0.12: serial ports chosen by what the system says of them, without opening any; the receiver's board choice; which stick device becomes the controller; the calibration's arithmetic, an uncalibrated device read bit for bit as before; which flight logs are kept; the flight log's `#` lines, new columns and reader; the pair log written and read, its clock across two loops with a pause (under 2 ms apart); a second seat on a tow. From before: the flight log's lines and attitude, its file made only at arming; the board's GPS report and the barometer and GPS after the frame's other fields; frames (and back from the globe), the joystick fed by the host (Windows: a gamepad in mode 2, a radio by its channels, a mapping of the pilot's own with its arm and throttle-hold switches), MAVLink framing and parsing, the waypoint of a mission heard from a firmware (`HIL_OPTICAL_FLOW` for PX4, `OPTICAL_FLOW` for ArduPilot), PX4's setups and its helicopter mixing worked through against the model's swashplate, sound, loop, CRSF frames and the bind command, MSP status; Rotorflight's packets, frames, channel order, servo mapping and swash throws against the model's, its settings and MSP; the ignored one streams through GStreamer, with the ideal link (F6) switched on and off | pass |
 | `betaflight` (10) | Both Betaflight options fly the racer, the in-process one the 3" and the 7"; attitude estimate; reboot; determinism; both take the sim's GPS (a fix within a centimetre of the craft, 250 m north and 120 m east of the origin) and barometer (20 m higher reads 20.1 and 19.3 m higher) | pass |
 | `autopilots` (33) | ArduPilot and PX4 each fly all seven test multirotors and the plane, and the plane off the catapult; ArduPilot flies the helicopter in acro, and in stabilize and loiter (holding its place within about a metre) down to a landing, and through the throttle hold (the interlock down while armed) from 40 m in autorotation with a power recovery at 15 m; PX4 flies it in acro, and in position mode (within 0.09 m) down to a landing; the rangefinder and terrain following; ArduPilot reading the optical flow; the GPS lost under a roof and found again; PX4 holding its place under the roof on optical flow (0.35 m) and not without it (40 m, with the wind); the firmware's own arm state, and PX4's mission waypoint heard for the flight director | pass |
@@ -734,6 +818,29 @@ ever happened on the islands map, whose water they suspect; the notes of that
 time do not name the map. None of some 40 off-screen runs
 (pictures, film, benchmarks, tests) on 2026-12-17 and 18 hung, though
 those do not draw into a desktop window as the game does.
+(Another note of that time has the main thread using no processor and
+asleep in `poll`, waking about 130 times a second; which of the two is
+right is not known.)
+
+Looked for on 2026-12-28 and not found: with vsync off, as the game runs,
+nothing blocked the main loop under Wayland or XWayland (window minimised,
+on another desktop, covered, outside every screen, resized, switched to
+full screen; 12 starts on the islands). A hidden window only stops the
+pictures: Godot goes round about 150 times a second without drawing and
+draws again within a second of being shown, and the flight goes on unseen
+meanwhile. With vsync on, which the game never sets, a window under
+XWayland that the desktop does not present makes one picture every 2 s
+(the driver waits for the picture's turn in `vkAcquireNextImageKHR`); that
+is what two of the sea's test runs met, and it is neither of the freeze's
+noted stacks for a game with vsync off. Since then the game keeps watch:
+when the main loop stands for 5 s in flight, or makes no picture for 5 s
+in a window that can be drawn to, it writes
+`freezes/freeze-<date>-<time>.txt` in the user-data folder and a line on
+stderr, with the window's state, the last frame times and what every
+thread waits in (`crates/runtime/src/freeze_watch.rs`; off with
+`POLOT_FREEZE_WATCH=off`; the thread states on Linux only). Not tried: a
+locked screen, a display asleep, a mode change; all of it ran on a 30 Hz
+virtual screen, not the 4K one.
 
 **A crash just after a map loaded** (seen once, 2026-12-13, on the citadel;
 there are older core dumps that may be the same). Not the freeze above. A
@@ -764,28 +871,53 @@ after 10 s and says so on stderr. With the fault forced, 188 of 188 exits
 ended by themselves, and 50 of 50 unforced. `POLOT_QUIT_GUARD=off` turns it
 off. A hung exit lost nothing even before: logs and settings are written
 before the display driver closes. `run.sh` and the Nix package keep Wayland
-on a Wayland desktop; the exported Linux build keeps X11, with
-`POLOT_DISPLAY=wayland ./POLOT.sh` as the way to Wayland, only because no
-exported build has been run under Wayland with the cure. Not checked: other
+on a Wayland desktop, and since 0.13 the exported Linux build does too
+(a test build took Wayland 5 times of 5). Not checked: other
 compositors and cards, full screen, tearing, gamepads, the window's icon.
 Drop the guard when Godot merges a fix.
 
 **Quitting Citadel v2 on its very first frame** with an empty data folder
-does not end, on X11 too (found 2026-12-26): Godot's worker pool waits in
-`exit_languages_threads()`, before the point the guard above covers. With a
-warm cache it did not come back in 10 runs. Not looked into.
+did not end, on X11 too (found 2026-12-26, cured in 0.13.0): Godot 4.7
+never ends if it is closed with low-priority background tasks queued
+(godotengine/godot#126038, open), and the renderer compiles every pipeline
+it has not met as one. The library now queues a task of its own behind
+them as the game closes and waits for it, 60 s at most
+(`finish_background_work` in `crates/godot/src/lib.rs`; 1.7 to 2.7 s on
+the first frame, 2 ms later; `POLOT_QUIT_GUARD=say` prints the wait). With
+the wait off, 3 of 3 hung; with it, 77 of 77 cold first-frame quits ended,
+on X11 and Wayland. One earlier run that did not end in 150 s was a slow
+start on a busy machine (inferred: it left no stack): alone the first
+frame of v2 with an empty data folder takes 43 to 57 s, beside 72 busy
+processes 200 s; full graphics memory makes no difference. Drop the wait
+when Godot merges a fix.
 
-**The islands' sea is not the same from run to run** when the graphics
-card is busy (found 2026-12-25, while its run ahead was moved behind the
-loading screen). Two frames after the view opens the solver's state is
-identical to the old path's in 6 runs of 6; 120 frames later the old path
-was identical in every 720p run and the new one in some. Two runs had about
-a million of 16.8 million values off by 3e-4 at most, in the wave-maker's
-strip at the west edge; one had gone another way altogether, an equally
-plausible sea. The old path is not repeatable either at 3840x2160 (2 of 4
-runs differed over 900 frames). So something in the solver depends on the
-card's timing, before and after the change; the cause was not found and the
-kernels were not touched. This is the water the freeze is suspected of.
+**The Linux build's X11 on NixOS.** Godot's own program finds its
+libraries through nix-ld, which here has no libXext, libXinerama or
+libXrender, so the build cannot use X11 as it comes; with no Wayland
+either Godot crashed. The library now says so in one line, and `POLOT.sh`
+fetches them through nix (about 6 s and the network the first time). Not
+tried: any other Linux, an X11-only desktop.
+
+**The islands' sea was not the same from run to run** when the graphics
+card was busy (found 2026-12-25, cured in 0.13.0). Four causes, each
+shown by a run with and without: the wind sea's compute passes had no
+barriers between them (`ocean/wave_generator.gd`); the boundary kernel
+read cells it wrote in the same dispatch (the edges are now written by the
+step kernel, each by one writer); the same kernel with the same inputs
+changed its last bits partway through a run on NVIDIA (now `precise`
+arithmetic, and the wave table made on the processor; that the driver
+swaps in another compiled form is inferred, not shown); and the sea
+depended on how the steps came per frame, the wet sand and foam advancing
+once a picture. After the same number of steps the swell is now identical
+bit for bit. Left: the wind sea follows the real frame times, so it
+repeats only at a fixed frame rate; a replay does not run the sea again
+but shows the one running; only an RTX 5090 was tried. The bit-for-bit
+test needs a window (`tests/shore_test.gd`; the check runs its counting
+part). Nothing in the water waits on the graphics card, so the freeze did
+not come from there. Seen on the way and not looked into: with vsync on,
+two runs drew nothing for 60 s and 280 s while the desktop was not
+presenting their window (7 s with vsync off): that is vsync under
+XWayland, which the game never sets, and not the freeze (see there).
 
 **A drone freed while its prop sound played** could leave the engine's
 audio thread spinning for good: the generator's stream was freed under the
@@ -798,9 +930,7 @@ leaving the tree stops its player and its stream is kept alive 5 s
 The glider's model no longer leaks at exit (a reference cycle in its build,
 mended), nor the retired sound streams (dropped when the library is let go),
 nor do `tow_test` and `replay_test` print a font-size error from `osd.gd`.
-One `RefCounted` is still leaked at exit on the valley and the islands (not
-found). Tests on the clock (`realtime::tests`) can fail on a busy machine,
-and the sim clock shown can step back a few ms at the very start of a flight
+The sim clock shown can step back a few ms at the very start of a flight
 when the loop's thread comes up late. Nothing written over the flight lies
 over anything else, in any of the four displays, on half a screen or in a
 replay (`layout_test`); the islands' flight stands still and cannot be armed
@@ -834,10 +964,9 @@ and passed the second time.
   but by hand: change one and the other has to follow. That holds for every
   airframe's model since 0.12 (`godot/craft_<name>.gd`); the model tests say
   when they part.
-- The sim against real craft, known and left: the planes' propellers turn
-  clockwise seen from in front, the reverse of a usual tractor propeller
-  (the torque rolls right, not left; turning it over changes how the
-  trainer flies and its fingerprint); the helicopter stands 10 to 15 cm
+- The sim against real craft, known and left: the planes have no
+  slipstream swirl and no P-factor (their propellers' torque and gyroscopic
+  pull are there, the usual way round since 0.13); the helicopter stands 10 to 15 cm
   taller than a real 700 (lowering it needs the drawn gear made again and a
   re-trim); the glider keeps a low tail; the 5" racer rests about 26 mm
   high on its back. The real figures are from memory, not measured.
@@ -1109,7 +1238,11 @@ and passed the second time.
   so the fix, satellites and accuracy are set as `SIM_GPS1_*` parameters
   while it flies, and its height error is its own.
 - The offboard test misses its bounds under heavy load (other builds
-  running): run it on a quiet machine.
+  running): run it on a quiet machine. So does PX4's plane off the
+  catapult (beside 72 busy processes the firmware missed a tenth of its
+  steps and the plane came down on its wheels; alone it sags to 0.85 to
+  0.94 m against a limit of 0.5, the same with the propeller either way);
+  the test says so when the firmware was starved.
 - The video costs about 3 ms a frame at 4K and arrives some 70 ms late, twice
   a real digital link: for watching, not for flying by.
 
@@ -1346,12 +1479,13 @@ licence. Its other findings, each as it stands after 0.12:
   the controller only once moved or chosen. On Linux tested with virtual
   devices; the Mac and Windows path unrun.
 - **The islands worked out their sea before the first picture**: done in
-  0.12, behind the loading screen over the first frames. Found on the way
-  and open: the sea is not bit for bit the same from run to run (above).
-- **The Linux build runs through XWayland**: looked into in 0.12 and kept,
-  by choice. `POLOT_DISPLAY=wayland ./POLOT.sh` talks to Wayland; `run.sh`
-  and the Nix package use Wayland by default. Godot's Wayland driver could
-  hang at exit; POLOT's library handles that since 0.12.1 (above).
+  0.12, behind the loading screen over the first frames. Found on the way:
+  the sea was not bit for bit the same from run to run; mended in
+  0.13.0 (above).
+- **The Linux build runs through XWayland**: kept in 0.12; since 0.13
+  the build talks to Wayland by default, as `run.sh` and the Nix package
+  do. Godot's Wayland driver could hang at exit; POLOT's library handles
+  that since 0.12.1 (above).
 - **Flight logs were never deleted**: done in 0.12 (the newest 200 or
   500 MB kept, a choice on the start screen).
 - **Godot's own licence notice was not in the builds**: done in 0.12. Every
@@ -1373,8 +1507,9 @@ licence. Its other findings, each as it stands after 0.12:
 1. Optical flow: fly the Citadel's mission through the barbican's tunnel
    with it (PX4), and set up ArduPilot's EKF3 to use it.
 1. Fly the new airframes and firmwares by hand and retune.
-2. The freeze: fly the islands map long and often; if it comes back there,
-   the water first, then the stable NVIDIA driver.
+2. The freeze: if it comes back, the newest file in `freezes/` in the
+   user-data folder names the call the main thread waits in (since
+   0.13). The water is cleared of it. Then the stable NVIDIA driver.
 3. Hardware in the loop: turtle mode, GPS rescue and position hold flown
    with it; an F7 and an H7 board.
 4. Citadel v2 to a steady 120 fps at 4K: the slowest frames and hitches,
@@ -1402,19 +1537,18 @@ licence. Its other findings, each as it stands after 0.12:
     controllers, a replay worked with the mouse, the minimap, a plane in
     angle mode, the stick calibration, the receiver's board list with a
     board plugged in, and the Mac and Windows builds started at all.
-12. Wayland: the exit hang is handled in POLOT's library; the exported
-    Linux build has not been run under Wayland with it, and stays on X11
-    until it has. Quitting Citadel v2 on its first frame with an empty data
-    folder hangs in Godot's worker pool, on X11 too.
-13. The islands' sea is not bit for bit the same from run to run when the
-    card is busy, before and after the loading change; the cause is not
-    found. It may bear on item 2.
+12. Wayland: the Linux build takes it by default since 0.13; the user
+    has yet to run that build (on NixOS). Not tried on another Linux or an
+    X11-only desktop.
+13. The islands' sea: mended in 0.13.0. Open from it: whether the wet
+    sand and foam at 71 Hz look right in motion (`GROUND_EVERY` 1 is finer
+    and costs 0.03 ms a picture).
 14. The Air75's and the Kayoumini's motor resistances (0.3 and 0.37 ohm
     against windings of roughly 0.1 and 0.14 from memory): their
     zero-throttle overshoot of 11 % and 15 % hangs on them.
-15. The planes' propellers turn the reverse of a usual tractor propeller
-    (torque rolls right, not left); turning them over changes how the
-    trainer flies. Needs the user's word.
+15. The planes' propellers: turned the usual way in 0.13.0, on the
+    user's word. Whether the wing's pusher should turn the other way is
+    open.
 16. The helicopter stands 10 to 15 cm taller than a real 700; lowering it
     needs the drawn gear made again and a re-trim.
 17. ArduPilot on a real board: the firmware is not flashed onto the Flywoo

@@ -210,12 +210,25 @@ if [ $MACOS = 1 ]; then
 fi
 # Headless runs reorder the project file: put it back afterwards.
 cp godot/project.godot "$ROOT/dist/project.godot.keep"
+if [ $WINDOWS = 0 ] && [ $MACOS = 0 ]; then
+	# The Linux build asks for Godot's Wayland display driver first: on a
+	# Wayland desktop it talks to it directly, and where there is none
+	# Godot goes on to X11 by itself. In the build only (the source tree's
+	# way in is run.sh, which chooses the same), and for Linux only: the
+	# setting is written into the project for the export and taken out
+	# again with the rest.
+	sed -i 's|^\[display\]$|[display]\n\ndisplay_server/driver.linuxbsd="wayland"|' godot/project.godot
+fi
 godot --headless --path godot --export-release $PRESET "$OUT/$EXE" >"$ROOT/dist/export.log" 2>&1 || true
 cp "$ROOT/dist/project.godot.keep" godot/project.godot
 rm -f "$ROOT/dist/project.godot.keep"
 # (Its exit code says little: a warning is enough for a failure.)
 if grep -E "SCRIPT ERROR|Parse Error|^ERROR" "$ROOT/dist/export.log"; then
 	echo "The export had errors: see dist/export.log"
+	exit 1
+fi
+if [ $WINDOWS = 0 ] && [ $MACOS = 0 ] && ! grep -aq 'display/display_server/driver.linuxbsd' "$OUT/POLOT.pck"; then
+	echo "The export did not take the Wayland display driver as its first choice (godot/project.godot was changed under it?): build again"
 	exit 1
 fi
 if [ $MACOS = 1 ]; then
@@ -244,9 +257,14 @@ if [ -d Music ]; then
 		cp -r Music "$OUT/Music"
 	fi
 fi
-# The citadel's map for QGroundControl (scripts/qgc-map.sh draws it; 750 MB),
-# where the game's map server (godot/map_server.gd) looks for it.
+# The citadel's map for QGroundControl (scripts/qgc-map.sh draws it; 59 MB
+# as WebP), where the game's map server (godot/map_server.gd) looks for it.
 if [ -d dist/qgc/citadel/tiles ]; then
+	# A set from before the tiles were WebP is 760 MB and would go into
+	# every download: said, not stopped (the game serves and shows either).
+	if [ -n "$(find dist/qgc/citadel/tiles -name '*.png' -print -quit)" ]; then
+		echo "dist/qgc/citadel/tiles has PNG tiles ($(du -sh dist/qgc/citadel/tiles | cut -f1)): scripts/qgc-map.sh cuts them anew as WebP, 59 MB."
+	fi
 	if [ $MACOS = 1 ]; then
 		cp -r dist/qgc/citadel/tiles "$OUT/POLOT.app/Contents/Resources/qgc-tiles"
 	else
@@ -254,6 +272,17 @@ if [ -d dist/qgc/citadel/tiles ]; then
 	fi
 else
 	echo "No map tiles in dist/qgc/citadel/tiles: the build goes without the citadel's map for QGroundControl (scripts/qgc-map.sh draws it)."
+fi
+# Citadel v2's own map for the minimap (scripts/qgc-map.sh minimap draws
+# it; 25 MB), where godot/minimap_ground.gd looks for it.
+if [ -d dist/minimap ]; then
+	if [ $MACOS = 1 ]; then
+		cp -r dist/minimap "$OUT/POLOT.app/Contents/Resources/minimap-tiles"
+	else
+		cp -r dist/minimap "$OUT/minimap-tiles"
+	fi
+else
+	echo "No dist/minimap: over Citadel v2 the build's minimap shows the generated citadel (scripts/qgc-map.sh minimap draws v2's own map)."
 fi
 cp LICENSE "$OUT/LICENSE"
 # The missions for QGroundControl (docs/autonomy.md, "Missions with QGroundControl").
@@ -319,19 +348,64 @@ Betaflight on a flight controller of your own, plugged in by USB with
 POLOT's firmware on it. ArduPilot, PX4, Rotorflight and Betaflight without
 a board need the Linux version."
 else
-	RUN="Run ./POLOT.x86_64. It needs a graphics card with Vulkan.
+	RUN="Run ./POLOT.x86_64 (or ./POLOT.sh). It needs a graphics card with Vulkan.
 
-On a Wayland desktop it runs through XWayland. To have it talk to Wayland
-itself:  POLOT_DISPLAY=wayland ./POLOT.sh  (or ./POLOT.x86_64
---display-driver wayland; if Wayland cannot be had it goes back to X11 by
-itself). Tried on one computer only (KDE, NVIDIA), where it flies the same;
-that is the only reason it is not the usual way."
+On a Wayland desktop it talks to Wayland itself; where there is no Wayland
+(an X11 desktop) it goes on to X11 by itself, after a few lines of Godot's
+(\"ERROR: Can't connect to a Wayland display\" and what follows) saying
+that Wayland could not be had: they are no fault. To have it run through
+XWayland on a Wayland desktop:  POLOT_DISPLAY=x11 ./POLOT.sh  (or
+./POLOT.x86_64 --display-driver x11). Wayland has been tried on one
+computer only (KDE, NVIDIA): if the picture or the window is wrong on
+yours, try X11 so, and please report it.
+
+If the display asked for cannot be had (X11 without all of its libraries
+on the system, say), the game says so in one line beginning \"POLOT:\" and
+runs on the other; with no display at all it says what is missing and
+ends. On NixOS, whose nix-ld lacks some of the X11 libraries, ./POLOT.sh
+takes them from nixpkgs when X11 is wanted and nix is at hand;
+nix run github:koziserek/POLOT  is the other way there."
 	# The way in for that: POLOT_DISPLAY names Godot's display driver.
 	cat >"$OUT/POLOT.sh" <<'SH'
 #!/bin/sh
-# Starts POLOT. POLOT_DISPLAY=wayland (or x11) chooses how it talks to the
-# desktop; without it, Godot's own choice (X11, on Wayland through XWayland).
+# Starts POLOT. POLOT_DISPLAY=x11 (or wayland) chooses how it talks to the
+# desktop; without it, the build's own choice: Wayland where there is one,
+# else X11 (on a Wayland desktop that is XWayland).
 # Anything given here goes to the game.
+#
+# NixOS runs other systems' programs through nix-ld, which brings some of
+# the X11 libraries Godot loads and not others (libXext, libXinerama):
+# without them there is no X11 for the game, only Wayland. Where X11 is
+# wanted there (asked for, or no Wayland desktop) and nix is at hand, those
+# not found are taken from nixpkgs (fetched the first time) for this run.
+# Nothing is done on other systems, or where they are all there. The game
+# itself says in one line if a display it was asked for cannot be had.
+if [ -e /etc/NIXOS ] && [ "${POLOT_DISPLAY:-}" != wayland ] && { [ "${POLOT_DISPLAY:-}" = x11 ] || [ -z "${WAYLAND_DISPLAY:-}" ]; }; then
+	new= old= names=
+	for lib in libX11.so.6:libx11:libX11 libXcursor.so.1:libxcursor:libXcursor libXext.so.6:libxext:libXext \
+		libXinerama.so.1:libxinerama:libXinerama libXrandr.so.2:libxrandr:libXrandr \
+		libXrender.so.1:libxrender:libXrender libXi.so.6:libxi:libXi; do
+		file=${lib%%:*}
+		found=0
+		for dir in $(printf '%s' "${LD_LIBRARY_PATH:-}:${NIX_LD_LIBRARY_PATH:-}" | tr ':' ' '); do
+			[ -e "$dir/$file" ] && found=1
+		done
+		if [ $found = 0 ]; then
+			package=${lib#*:}
+			names="$names $file"
+			# (nixpkgs' names for them, today's and the older.)
+			new="$new nixpkgs#${package%%:*}"
+			old="$old nixpkgs#xorg.${package#*:}"
+		fi
+	done
+	if [ -n "$names" ] && command -v nix >/dev/null 2>&1; then
+		echo "POLOT: taking the X11 libraries nix-ld has not got ($(echo $names | sed 's/ /, /g')) from nixpkgs..." >&2
+		for out in $(nix build --no-link --print-out-paths $new 2>/dev/null || nix build --no-link --print-out-paths $old 2>/dev/null); do
+			[ -d "$out/lib" ] && LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$out/lib"
+		done
+		export LD_LIBRARY_PATH
+	fi
+fi
 exec "$(dirname "$0")/POLOT.x86_64" ${POLOT_DISPLAY:+--display-driver "$POLOT_DISPLAY"} "$@"
 SH
 	chmod +x "$OUT/POLOT.sh"

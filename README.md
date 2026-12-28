@@ -50,8 +50,8 @@ Everything is on the
 [release page](https://github.com/koziserek/POLOT/releases/latest). You need
 a graphics card with Vulkan, or an Apple Silicon Mac.
 
-GitHub takes files of up to 2 GiB, and since 0.12 the citadel's map tiles
-are in the downloads, so a download may come in parts
+GitHub takes files of up to 2 GiB, and the downloads are larger, so a
+download may come in parts
 (`NAME.part-0`, `NAME.part-1`). Join them first; `NAME.sha256` lists what
 the pieces and the whole must hash to.
 

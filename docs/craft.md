@@ -159,10 +159,10 @@ sim's measures and checked against them by `tests/plane_model_test.gd`.
   as the sim has it.
 - The towplane's nose wheel steers with the rudder, 14 degrees either way.
   The trainer's does not in the sim (its drawn wheel does).
-- The planes' propellers turn clockwise seen from in front, the reverse of
-  a usual tractor propeller: the torque rolls them right where a real one
-  rolls left. Left so, because turning it over changes how the trainer
-  flies.
+- The planes' propellers turn clockwise seen from the cockpit, as a usual
+  tractor propeller does, so the torque rolls them left (the other way up
+  to 0.12.2). The wing's pusher turns the same way. Slipstream swirl and
+  P-factor are not modelled.
 
 ### Towing a glider
 

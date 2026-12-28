@@ -113,7 +113,11 @@ Godot, Rust or this repository. In it are the game's own maps, the Bistro
 if it has been fetched (which takes the build from 320 MB to nearly 1 GB),
 the built-in flight controller, the music in `Music/` if there is any, the
 citadel's map tiles for QGroundControl and the minimap in `qgc-tiles/` if
-they have been drawn (`scripts/qgc-map.sh`; 750 MB, 14,500 files), and a
+they have been drawn (`scripts/qgc-map.sh`; 750 MB, 14,500 files as PNG up
+to 0.12.2, 59 MB as WebP after; the build says so if the folder still holds
+PNG tiles), Citadel
+v2's own minimap tiles in `minimap-tiles/` if they have (`scripts/qgc-map.sh
+minimap`; 25 MB, 3746 files; since 0.13), and a
 folder `licences/` (below). Not in it: the
 scenery packs from Fab. The Bistro goes in without its sounds, one of which
 may not be sold (`scripts/fetch-bistro.sh --silence` takes them out of a
@@ -150,14 +154,21 @@ two parts (estimated, before the build: Linux about 3.2 GB, Windows and
 Mac about 2.7 GB). `POLOT_PART_BYTES` sets another piece size, for trying
 it.
 
-**The display on Linux.** The build runs on X11, on a Wayland desktop
-through XWayland. `POLOT_DISPLAY=wayland ./POLOT.sh` (or `./POLOT.x86_64
---display-driver wayland`) has it talk to Wayland itself, and falls back to
-X11 where Wayland cannot be had. It is not the usual way only because it has been
+**The display on Linux.** Up to 0.12.2 the build runs on X11, on a
+Wayland desktop through XWayland, with `POLOT_DISPLAY=wayland ./POLOT.sh`
+as the way to Wayland. Since 0.13 it talks to Wayland itself and takes
+X11 where Wayland cannot be had; `POLOT_DISPLAY=x11 ./POLOT.sh` (or
+`./POLOT.x86_64 --display-driver x11`) asks for X11. The build script sets
+the driver in the project for the Linux export only. Wayland has been
 tried on one computer (KDE, NVIDIA). Frame times were alike (0.79 ms on
 X11, 0.64 ms on Wayland in a 1920x1080 window of the flat map). `run.sh`
 and the Nix package talk to Wayland by default; `POLOT_DISPLAY=x11` sends
-them through XWayland. Godot 4.7's Wayland driver can hang as it closes
+them through XWayland. With no display to draw on, or with a driver asked
+for that cannot be had, the build says what is missing in one line
+(`crates/runtime/src/display_check.rs`, off with `POLOT_DISPLAY_CHECK=off`).
+On NixOS `./POLOT.sh` takes the X11 libraries nix-ld lacks (libXext,
+libXinerama, libXrender) from nixpkgs when X11 is wanted and nix is at
+hand; `./POLOT.x86_64` alone says what is missing. Godot 4.7's Wayland driver can hang as it closes
 (godotengine/godot#123059); POLOT's library handles that
 (`crates/runtime/src/quit_guard.rs`, off with `POLOT_QUIT_GUARD=off`). Drop
 it when Godot merges a fix.

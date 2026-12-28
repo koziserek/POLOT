@@ -246,9 +246,9 @@ static func build(layout: PackedVector4Array, prop_radius: float) -> Dictionary:
 		"bell": bell.mesh(),
 		# Clockwise seen from above first, as the layout's +1. (For a prop
 		# on the nose, turned to point along it, "above" is in front of the
-		# plane: the sim's trainer turns its prop clockwise seen from in
-		# front, the other way from a usual tractor prop, and the blades'
-		# pitch here suits that.)
+		# plane: the sim's trainer turns its prop the other way, clockwise
+		# seen from the cockpit as a usual tractor prop does, and takes the
+		# second.)
 		"props": props,
 		"front": PROP,
 		"rear": PROP,

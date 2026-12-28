@@ -8,11 +8,17 @@ the source tree, `./run.sh --map=...`, `nix run github:koziserek/POLOT --
 --map=...`, `POLOT.exe -- --map=...`). Naming a map skips the start screen.
 Options new in 0.12 are marked **(0.12)**.
 
+Since 0.13 a wrong option ends the game with one line beginning `POLOT:`
+and exit code 2: a value that does not exist, a misspelt name
+(`--mpa=flat`, with the nearest named), a value set apart by a space
+(`--map flat`), or a game option before the `--`. Before, a wrong map
+crashed a build and other wrong values were passed over.
+
 ## The flight
 
 | Option | What |
 | --- | --- |
-| `--map=res://maps/<name>.tscn` | the map; skips the start screen ([maps](maps.md)). Without it the start screen opens. |
+| `--map=res://maps/<name>.tscn` | the map; skips the start screen ([maps](maps.md)). Without it the start screen opens. Since 0.13 the bare name is enough (`--map=flat`). |
 | `--drone=<name>` | the airframe: `racer` (the default), `whoop`, `air75`, `kayoumini`, `three`, `longrange`, `heavy`, `hexa`, `x8`, `x12`, `plane`, `wing`, `glider`, `tug`, `aerobat`, `heli` ([craft](craft.md)) |
 | `--fc=<name>` | the flight controller: `builtin`, `betaflight` (in process), `betaflight-sitl`, `betaflight-hitl` (a board of your own), `ardupilot-sitl`, `px4-sitl`, `px4-autonomy`, `rotorflight-sitl` (the helicopter only) ([firmware](firmware.md)) |
 | `--time=<when>` | time of day: `morning`, `noon`, `golden`, `dusk` |
@@ -82,8 +88,11 @@ Options new in 0.12 are marked **(0.12)**.
 
 | Variable | What |
 | --- | --- |
-| `POLOT_DISPLAY=x11` or `wayland` | the display driver, for `run.sh`, the Nix package and the Linux build's `POLOT.sh` (**0.12** for the last two). `run.sh` and the Nix package take Wayland on a Wayland desktop unless told; the build takes X11 unless told ([building](building.md#a-build-to-hand-out)). |
-| `POLOT_QUIT_GUARD=off` | turns off the guard that makes sure the program ends on quitting under Wayland (Godot 4.7's Wayland driver can hang as it closes) |
+| `POLOT_DISPLAY=x11` or `wayland` | the display driver, for `run.sh`, the Nix package and the Linux build's `POLOT.sh` (**0.12** for the last two). `run.sh` and the Nix package take Wayland on a Wayland desktop unless told; the build takes X11 unless told up to 0.12.2, Wayland after ([building](building.md#a-build-to-hand-out)). |
+| `POLOT_FREEZE_WATCH=off` | since 0.13: turns off the watch that writes `freezes/freeze-<date>-<time>.txt` in the user-data folder when the picture has stood still for 5 s in flight; a number is another count of seconds |
+| `POLOT_DISPLAY_CHECK=off` | since 0.13: leaves out the Linux build's own look for a display before Godot's |
+| `POLOT_MINIMAP_TILES=<folder>` | since 0.13: where Citadel v2's minimap tiles are, in place of the build's `minimap-tiles` |
+| `POLOT_QUIT_GUARD=off` | turns off the guard that makes sure the program ends on quitting under Wayland (Godot 4.7's Wayland driver can hang as it closes) and, since 0.13, the wait for the engine's background tasks; `say` prints how long that wait took |
 | `POLOT_WINDOW=<w>x<h>`, `POLOT_FPS=<n>` | `run.sh`: a window of a set size without a title bar, and a frame cap, for recording |
 | `POLOT_MUSIC=<folder>` | the radio's stations, in place of `Music/` |
 | `POLOT_QGC_TILES=<folder>` **(0.12)** | where the map server and the minimap look for the citadel's tiles first |

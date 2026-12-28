@@ -185,7 +185,9 @@ pub struct MotorMount {
     /// Position of the rotor hub relative to the centre of mass, body frame, metres.
     pub position: Vec3,
     /// Sign of the reaction torque the spinning prop puts on the body about +Y.
-    /// A prop turning clockwise seen from above gives `+1.0`.
+    /// A prop turning clockwise seen from above gives `+1.0`. (About its
+    /// `axis`, where that is not up: a plane's, seen from ahead. The usual
+    /// propeller, clockwise seen from the cockpit, is `-1.0`.)
     pub reaction: f32,
     /// Share of its thrust this rotor makes where it sits, 0..1: less than
     /// one for the lower rotor of a coaxial pair, working in the wash of

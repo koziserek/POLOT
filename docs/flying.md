@@ -306,7 +306,8 @@ player, in a replay the whole recorded line with its marks and laps.
 
 | Map | Ground shown |
 | --- | --- |
-| the citadels (all six) | the QGroundControl map tiles read straight from disk, no server needed: `dist/qgc/citadel/tiles` in the source tree, `qgc-tiles` in a build; without them one picture, `godot/maps/minimap/citadel.jpg` (0.7 m to the pixel) |
+| Citadel v2 and its night map (since 0.13) | tiles of their own, drawn from above: `dist/minimap/citadel_v2` in the source tree (`scripts/qgc-map.sh minimap` makes them), `minimap-tiles` in a build, or the folder in `POLOT_MINIMAP_TILES`; the night map shows them under a night tint; without them as the other citadels |
+| the other citadels | the QGroundControl map tiles (WebP since 0.13; an older PNG set is read just the same) read straight from disk, no server needed: `dist/qgc/citadel/tiles` in the source tree, `qgc-tiles` in a build; without them one picture, `godot/maps/minimap/citadel.jpg` (0.7 m to the pixel) |
 | valley | `valley.jpg`: 2048 m square round the origin, 1 m to the pixel; beyond it plain ground with a grid |
 | islands | `islands.jpg`: the whole simulated sea, 1 m to the pixel |
 | flat, the flying school, the Bistro, scenery packs | plain ground with a grid |

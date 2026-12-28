@@ -49,10 +49,13 @@ quits with 1 if a check failed. The game tests that came with 0.12:
 | `replay_test` | a recorded flight shown again: position and attitude against the flight, the sim's clock standing still, F11 and back, a log of 0.11 loading, a missing map refused |
 | `pair_log_test` | the pair log written, listed and replayed for a tow, a tow of two pilots, a deathmatch and a race; the two craft's clocks; a file cut short; a file of a later version |
 | `minimap_test` | the georeference against the tiles, threaded tile reads and their cache, the fallbacks, the keys and options, the path's length bound, a recording |
-| `map_server_test` | the tiles served over HTTP as `scripts/qgc/serve.py` serves them, finer zooms cut and enlarged, the plain tile, the folders looked in |
+| `map_server_test` | the tiles served over HTTP as `scripts/qgc/serve.py` serves them, finer zooms cut and enlarged, the plain tile, the folders looked in; since 0.13 WebP tiles going out as PNGs of exactly their picture, and `serve.py` started beside the game's server and held to the same answers where python3 with Pillow is on the path (not in `scripts/check.sh`'s shell) |
 | `menu_look_test` | the start screen's look: the theme and its typefaces in force, and at each window size nothing outside the window or lying over another |
 | `menu_craft_test` | the craft on the start screen's picture: the model the flight draws, made off the main thread, a tow shown as tug and glider |
 | `licences_test` | the licences window and the engine's notices written out |
+| `options_test` (since 0.13) | every option's wrong values and misspelt names refused with one line; the list of options held against what the scripts read |
+| `close_test` (since 0.13) | closing the start screen's window and Escape keep what was chosen |
+| `shore_test` (since 0.13) | the islands' sea: the steps owed per frame and the wet sand's cadence; with a window, the swell bit for bit the same over runs |
 
 In Rust, 0.12 added tests for the big craft's stop after a turn with the
 throttle shut, the planes levelling from a steep bank, the tug's landing

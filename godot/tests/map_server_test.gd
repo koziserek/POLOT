@@ -2,11 +2,19 @@ extends SceneTree
 ## The map server for QGroundControl (map_server.gd), headless:
 ##   godot --headless --path godot -s tests/map_server_test.gd
 ## A small folder of tiles at two zooms is made among the game's own files
-## and served on a free port: a tile there comes back byte for byte, a finer
-## zoom is the right quarter enlarged, a missing tile is the plain green
-## one, a clear edge is laid on the green, a bad path is a 404; each answer
+## and served on a free port: a PNG tile there (an older set's) comes back
+## byte for byte, a WebP one (as the tiles are made) as a PNG of exactly its
+## picture, a finer zoom is the right quarter enlarged, a missing tile is
+## the plain green one, a clear edge is laid on the green, a bad path is a
+## 404; each answer
 ## closes its connection, several are answered at once; switching off
 ## closes the port, and a second server on a port in use says so.
+## Where there is python3 with Pillow, scripts/qgc/serve.py is started on
+## the same folder and asked the same: the two give the same bytes where a
+## file goes out as it is, the same picture to the last bit for a WebP tile,
+## and the same to within a step or two where one is made (laid on the
+## green, enlarged). Where the citadel's real tiles are, a few of them are
+## among those asked for.
 ## Quits with 1 if a check failed.
 
 const MapServer := preload("res://map_server.gd")
@@ -39,10 +47,44 @@ func _quarters(colours: Array, alpha: bool) -> Image:
 	return picture
 
 
-func _save(picture: Image, zoom: int, x: int, y: int) -> void:
+func _save(picture: Image, zoom: int, x: int, y: int, ending := ".png") -> void:
 	var folder := _tiles.path_join("%d/%d" % [zoom, x])
 	DirAccess.make_dir_recursive_absolute(folder)
-	picture.save_png(folder.path_join("%d.png" % y))
+	if ending == ".webp":
+		# (Lossy, as the tiles are.)
+		picture.save_webp(folder.path_join("%d.webp" % y), true, 0.9)
+	else:
+		picture.save_png(folder.path_join("%d.png" % y))
+
+
+## A tile with something in it for a lossy packing to lose: slopes of
+## colour under a grid of dark lines. Its top left quarter clear, if asked.
+func _slopes(clear_corner: bool) -> Image:
+	var picture := Image.create_empty(256, 256, false, Image.FORMAT_RGBA8 if clear_corner else Image.FORMAT_RGB8)
+	for y in 256:
+		for x in 256:
+			var lined := x % 32 == 7 or y % 48 == 11
+			picture.set_pixel(x, y, Color8(20, 20, 20) if lined else Color8(x, y, (x * 3 + y * 5) % 256))
+	if clear_corner:
+		picture.fill_rect(Rect2i(0, 0, 128, 128), Color(0, 0, 0, 0))
+	return picture
+
+
+## How far apart the two pictures are at worst, of 255; 999 if they are not
+## the same size.
+func _apart(a: Image, b: Image) -> int:
+	if a.get_size() != b.get_size():
+		return 999
+	var one := a.duplicate() as Image
+	var other := b.duplicate() as Image
+	one.convert(Image.FORMAT_RGBA8)
+	other.convert(Image.FORMAT_RGBA8)
+	var p := one.get_data()
+	var q := other.get_data()
+	var worst := 0
+	for k in p.size():
+		worst = maxi(worst, absi(p[k] - q[k]))
+	return worst
 
 
 ## A port nobody listens on.
@@ -127,6 +169,43 @@ func _run() -> void:
 	_save(_quarters(CORNERS, true), 4, 6, 6)
 	_save(_quarters([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color8(200, 30, 30), Color8(200, 30, 30, 128)], true), 4, 5, 7)
 	_save(_quarters([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE], false), 3, 1, 1)
+	# The same in WebP, as the tiles are made: one whole, one with a clear
+	# corner, and one that is there in both (the WebP is the one served).
+	_save(_slopes(false), 4, 7, 6, ".webp")
+	_save(_slopes(true), 4, 7, 7, ".webp")
+	_save(_quarters([Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE], false), 4, 7, 5)
+	_save(_quarters(CORNERS, false), 4, 7, 5, ".webp")
+	# A few of the citadel's real ones, where they are: one from the middle
+	# of the finest zoom, one on the west edge, and the coarsest, whose
+	# edges are half clear.
+	var real := ""
+	var real_paths: Array[String] = []
+	for place in MapServer.places():
+		if MapServer.finest_in(place) >= 0:
+			real = place
+			break
+	if real.is_empty():
+		print("      (no tiles of the citadel here: the look at real ones is left out)")
+	else:
+		var zooms := DirAccess.get_directories_at(real)
+		var finest_real := MapServer.finest_in(real)
+		var coarsest_real := finest_real
+		for zoom in zooms:
+			if zoom.is_valid_int():
+				coarsest_real = mini(coarsest_real, zoom.to_int())
+		var picked: Array[String] = []
+		var columns := DirAccess.get_directories_at(real.path_join(str(finest_real)))
+		columns.sort()
+		for column: String in [columns[columns.size() / 2], columns[0]]:
+			var files := DirAccess.get_files_at(real.path_join("%d/%s" % [finest_real, column]))
+			files.sort()
+			picked.append(real.path_join("%d/%s/%s" % [finest_real, column, files[files.size() / 2]]))
+		var first := DirAccess.get_directories_at(real.path_join(str(coarsest_real)))[0]
+		picked.append(real.path_join("%d/%s/%s" % [coarsest_real, first, DirAccess.get_files_at(real.path_join("%d/%s" % [coarsest_real, first]))[0]]))
+		DirAccess.make_dir_recursive_absolute(_tiles.path_join("4/8"))
+		for k in picked.size():
+			DirAccess.copy_absolute(picked[k], _tiles.path_join("4/8/%d.%s" % [k, picked[k].get_extension()]))
+			real_paths.append("/4/8/%d.png" % k)
 	var there := FileAccess.get_file_as_bytes(_tiles.path_join("4/5/6.png"))
 	var plain := Marshalls.base64_to_raw(MapServer.PLAIN_BASE64)
 
@@ -158,6 +237,37 @@ func _run() -> void:
 		got = await _fetch(port, path)
 		_check("the same tile as %s" % path, got["status"] == 200 and got["body"] == there)
 
+	# A WebP tile: handed over as a PNG of exactly its picture.
+	var again: Dictionary
+	_check("a tile's file is the WebP, or the PNG of an older set, or none", MapServer.tile_file(_tiles, 4, 7, 6) == _tiles.path_join("4/7/6.webp")
+			and MapServer.tile_file(_tiles, 4, 5, 6) == _tiles.path_join("4/5/6.png") and MapServer.tile_file(_tiles, 4, 7, 5).ends_with(".webp")
+			and MapServer.tile_file(_tiles, 4, 9, 9).is_empty())
+	var packed := Image.load_from_file(_tiles.path_join("4/7/6.webp"))
+	got = await _fetch(port, "/4/7/6.png")
+	var handed := _picture(got["body"])
+	_check("a WebP tile: 200, a PNG", got["status"] == 200 and got["headers"].get("content-type") == "image/png"
+			and got["body"].slice(0, 8) == PackedByteArray([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+			and got["headers"].get("content-length") == str(got["body"].size()), "%d bytes for the WebP's %d" % [got["body"].size(),
+			FileAccess.get_file_as_bytes(_tiles.path_join("4/7/6.webp")).size()])
+	_check("a WebP tile: its picture to the last bit, without alpha", handed.detect_alpha() == Image.ALPHA_NONE and handed.get_format() == Image.FORMAT_RGB8
+			and _apart(handed, packed) == 0 and _apart(packed, _slopes(false)) > 0, "%d apart; the packing lost %d" % [_apart(handed, packed), _apart(packed, _slopes(false))])
+	again = await _fetch(port, "/4/7/6.png")
+	_check("asked again it is the same", again["body"] == got["body"])
+	got = await _fetch(port, "/4/7/5.png")
+	_check("a tile there in both: the WebP is the one served", _near(_picture(got["body"]).get_pixel(60, 60), CORNERS[0], 3), str(_picture(got["body"]).get_pixel(60, 60)))
+	got = await _fetch(port, "/4/7/7.png")
+	var corner := _picture(got["body"])
+	packed = Image.load_from_file(_tiles.path_join("4/7/7.webp"))
+	_check("a WebP tile with a clear corner: green there, itself elsewhere, no alpha left", got["status"] == 200 and corner.detect_alpha() == Image.ALPHA_NONE
+			and _near(corner.get_pixel(60, 60), MapServer.GRASS, 0) and _near(corner.get_pixel(200, 200), packed.get_pixel(200, 200), 0)
+			and _near(corner.get_pixel(60, 200), packed.get_pixel(60, 200), 0), "%s, %s" % [corner.get_pixel(60, 60), corner.get_pixel(200, 200)])
+	# (Its red and green, which slope: 100, 100 of the quarter is 178, 178 of the tile.)
+	got = await _fetch(port, "/5/15/13.png")
+	var finer_webp := _picture(got["body"])
+	var its_place := finer_webp.get_pixel(100, 100)
+	_check("a zoom finer than a WebP tile: its quarter enlarged", got["status"] == 200 and finer_webp.get_size() == Vector2i(256, 256)
+			and finer_webp.detect_alpha() == Image.ALPHA_NONE and absi(its_place.r8 - 178) <= 6 and absi(its_place.g8 - 178) <= 6, str(its_place))
+
 	# Clear parts are laid on the green.
 	got = await _fetch(port, "/4/5/7.png")
 	var laid := _picture(got["body"])
@@ -182,7 +292,7 @@ func _run() -> void:
 		_check("%s: 256 x 256 of the right colour" % finer[2], got["status"] == 200 and part.get_size() == Vector2i(256, 256) and right
 				and part.detect_alpha() == Image.ALPHA_NONE, "%s %s" % [part.get_size(), part.get_pixel(128, 128)])
 	got = await _fetch(port, "/6/21/24.png")
-	var again: Dictionary = await _fetch(port, "/6/21/24.png")
+	again = await _fetch(port, "/6/21/24.png")
 	_check("asked again it is the same, from those kept", again["body"] == got["body"] and server._made.has(Vector3i(6, 21, 24)))
 	got = await _fetch(port, "/6/22/28.png")
 	var edge := _picture(got["body"])
@@ -196,6 +306,24 @@ func _run() -> void:
 	var green := _picture(plain)
 	_check("the plain tile is 256 x 256 of serve.py's green", plain.size() == 570 and green.get_size() == Vector2i(256, 256)
 			and _near(green.get_pixel(0, 0), MapServer.GRASS, 0) and _near(green.get_pixel(255, 255), MapServer.GRASS, 0))
+
+	# The real ones, and how long a tile takes to hand over.
+	for path in real_paths:
+		var file := MapServer.tile_file(_tiles, 4, 8, path.get_file().get_basename().to_int())
+		got = await _fetch(port, path)
+		var real_tile := _picture(got["body"])
+		var as_packed := Image.load_from_file(file)
+		var clear := as_packed.detect_alpha() != Image.ALPHA_NONE
+		_check("a real tile (%s%s): its picture%s" % [file.get_extension(), ", clear in parts" if clear else "", " on the green" if clear else " to the last bit"],
+				got["status"] == 200 and real_tile.detect_alpha() == Image.ALPHA_NONE and (clear or _apart(real_tile, as_packed) == 0),
+				"%d bytes for the file's %d" % [got["body"].size(), FileAccess.get_file_as_bytes(file).size()])
+	var took := Time.get_ticks_usec()
+	for k in 50:
+		server._tile(4, 7, 6)
+	print("      (a WebP tile is made a PNG in %.1f ms)" % (float(Time.get_ticks_usec() - took) / 50000.0))
+
+	# serve.py beside it, asked the same.
+	await _beside_serve_py(port, real_paths)
 
 	# What is not a tile's path.
 	for bad: String in ["/", "/foo", "/4/5", "/4/5/6/7.png", "/a/b/c.png", "/4/5/x.png", "/4.0/5/6.png", "/../../etc/passwd"]:
@@ -295,6 +423,70 @@ func _run() -> void:
 	_wipe(_tiles)
 	print("%d failed" % _failed)
 	quit(1 if _failed else 0)
+
+
+## scripts/qgc/serve.py on the same folder, where there is python3 with
+## Pillow: what it answers against what the game's server at `port` does.
+func _beside_serve_py(port: int, real_paths: Array[String]) -> void:
+	var script := ProjectSettings.globalize_path("res://").path_join("../scripts/qgc/serve.py").simplify_path()
+	if not FileAccess.file_exists(script) or OS.execute("python3", ["-c", "import PIL.features, sys; sys.exit(0 if PIL.features.check('webp') else 1)"]) != 0:
+		print("      (no scripts/qgc/serve.py, or no python3 with Pillow here: the look at the two servers side by side is left out)")
+		return
+	var its_port := 0
+	var probe := TCPServer.new()
+	for candidate in range(port + 1, port + 200):
+		if probe.listen(candidate, "127.0.0.1") == OK:
+			probe.stop()
+			its_port = candidate
+			break
+	var pid := OS.create_process("python3", [script, _tiles, str(its_port)])
+	var up: StreamPeerTCP = null
+	var until := Time.get_ticks_msec() + 15000
+	while up == null and Time.get_ticks_msec() < until:
+		await _seconds(0.2)
+		up = await _connect(its_port)
+	_check("serve.py serves the same folder", pid > 0 and up != null, "port %d" % its_port)
+	if up != null:
+		up.disconnect_from_host()
+		# What goes out as it is: the same bytes.
+		for path: String in ["/4/5/6.png", "/4/6/6.png", "/3/1/1.png", "/4/0/0.png", "/9/160/192.png", "/23/1/1.png"]:
+			var ours: Dictionary = await _fetch(port, path)
+			var theirs: Dictionary = await _fetch(its_port, path)
+			_check("both servers, %s: the same bytes" % path, ours["status"] == 200 and theirs["status"] == 200 and ours["body"] == theirs["body"]
+					and ours["headers"].get("content-type") == theirs["headers"].get("content-type"))
+		# A WebP tile: the same picture to the last bit.
+		var whole: Array[String] = ["/4/7/6.png", "/4/7/5.png"]
+		var made: Array[String] = ["/4/7/7.png", "/4/5/7.png"]
+		for path in real_paths:
+			var file := MapServer.tile_file(_tiles, 4, 8, path.get_file().get_basename().to_int())
+			if Image.load_from_file(file).detect_alpha() == Image.ALPHA_NONE:
+				whole.append(path)
+			else:
+				made.append(path)
+		for path in whole:
+			var ours: Dictionary = await _fetch(port, path)
+			var theirs: Dictionary = await _fetch(its_port, path)
+			var apart := _apart(_picture(ours["body"]), _picture(theirs["body"]))
+			_check("both servers, %s: the same picture to the last bit" % path, theirs["status"] == 200 and theirs["headers"].get("content-type") == "image/png"
+					and _picture(theirs["body"]).detect_alpha() == Image.ALPHA_NONE and apart == 0, "%d apart" % apart)
+		# Laid on the green: the same to a step (the two round differently).
+		for path in made:
+			var ours: Dictionary = await _fetch(port, path)
+			var theirs: Dictionary = await _fetch(its_port, path)
+			var apart := _apart(_picture(ours["body"]), _picture(theirs["body"]))
+			_check("both servers, %s: laid on the green alike" % path, theirs["status"] == 200 and apart <= 1, "%d apart" % apart)
+		# Enlarged: the same but for how each enlarges (flat colour is the same).
+		for path: String in ["/5/10/12.png", "/6/23/27.png", "/8/95/111.png", "/6/22/28.png"]:
+			var ours: Dictionary = await _fetch(port, path)
+			var theirs: Dictionary = await _fetch(its_port, path)
+			var apart := _apart(_picture(ours["body"]), _picture(theirs["body"]))
+			_check("both servers, %s: enlarged alike" % path, theirs["status"] == 200 and apart <= 1, "%d apart" % apart)
+		for path: String in ["/", "/4/5", "/a/b/c.png"]:
+			var ours: Dictionary = await _fetch(port, path)
+			var theirs: Dictionary = await _fetch(its_port, path)
+			_check("both servers, %s: %d" % [path, ours["status"]], ours["status"] == theirs["status"] and ours["body"] == theirs["body"])
+	if pid > 0:
+		OS.kill(pid)
 
 
 ## Remove the folder and all in it.

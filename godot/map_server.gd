@@ -1,5 +1,5 @@
 extends Node
-## The map server: a folder of map tiles (z/x/y.png) served to
+## The map server: a folder of map tiles (z/x/y.webp or z/x/y.png) served to
 ## QGroundControl over HTTP, so that the citadel is the map missions are
 ## planned on. It is what `scripts/qgc/serve.py` is, inside the game: the
 ## start screen has a switch for it, and it goes on through the flights,
@@ -10,6 +10,13 @@ extends Node
 ## the finest tile there and enlarged, and anywhere the map does not reach
 ## gets a plain green tile. Clear edges of the map are laid on that green.
 ##
+## QGroundControl is handed PNG whatever the folder holds: its releases up
+## to 5.1 show a tile only if it is PNG, JPEG or GIF (their `getImageFormat`
+## knows no other, and the custom map names none). The tiles
+## `scripts/qgc-map.sh` makes are WebP, a sixteenth of the size: each is
+## turned into a PNG as it is asked for (5 ms, on the server's own thread). A PNG tile, which older sets
+## are made of, goes out as it is.
+##
 ## In QGroundControl the server's address is
 ## http://localhost:8123/{z}/{x}/{y}.png. It listens on this computer only
 ## (127.0.0.1), answers in HTTP/1.0 and closes after each answer, all as
@@ -19,7 +26,7 @@ extends Node
 ## `POLOT_QGC_TILES` names, then where that script puts them
 ## (dist/qgc/citadel/tiles in the source tree) or, in a build handed out, in
 ## `qgc-tiles` beside the game, then in `qgc-tiles` among the game's own
-## files (user://).
+## files (user://). The first of them that has tiles is served, WebP or PNG.
 ##
 ## `--map-server` or `--map-server=PORT` on the command line starts it
 ## whatever the start screen's switch says.
@@ -138,6 +145,17 @@ static func places() -> PackedStringArray:
 			found.append(here.path_join("../Resources/qgc-tiles").simplify_path())
 	found.append(ProjectSettings.globalize_path("user://qgc-tiles"))
 	return found
+
+
+## The tile's file in the folder `tiles`: WebP, or PNG as older sets are.
+## Empty if there is neither. (The minimap's ground reads its tiles by this
+## too.)
+static func tile_file(tiles: String, zoom: int, x: int, y: int) -> String:
+	var path := tiles.path_join("%d/%d/%d" % [zoom, x, y])
+	for ending: String in [".webp", ".png"]:
+		if FileAccess.file_exists(path + ending):
+			return path + ending
+	return ""
 
 
 ## The finest zoom `tiles` has a folder for; -1 if it has none, which is to
@@ -428,33 +446,43 @@ func _date() -> String:
 ## The tile's PNG. Empty if its file is there and is no picture.
 func _tile(zoom: int, x: int, y: int) -> PackedByteArray:
 	var key := Vector3i(zoom, x, y)
-	var path := folder.path_join("%d/%d/%d.png" % [zoom, x, y])
-	if FileAccess.file_exists(path):
+	var path := tile_file(folder, zoom, x, y)
+	if not path.is_empty():
 		var data := FileAccess.get_file_as_bytes(path)
+		var webp := path.ends_with(".webp")
 		# Only a PNG of colour and alpha (type 6 in its header) can have
-		# clear parts: anything else goes out as it is.
-		if data.size() < 26 or data[25] != 6:
+		# clear parts: any other PNG goes out as it is.
+		if not webp and (data.size() < 26 or data[25] != 6):
 			return data
 		var written := FileAccess.get_modified_time(path)
 		if _made.has(key) and _made[key][0] == written:
 			var ready := _kept(key)
-			return ready if not ready.is_empty() else data
+			if not ready.is_empty():
+				return ready
+			if not webp:
+				return data
 		var picture := Image.new()
-		if picture.load_png_from_buffer(data) != OK:
+		if (picture.load_webp_from_buffer(data) if webp else picture.load_png_from_buffer(data)) != OK:
 			return PackedByteArray()
-		picture.convert(Image.FORMAT_RGBA8)
 		# Clear edges of the map are laid on the green; a tile with none
-		# goes out as it is (and is remembered as that: empty).
-		var made := PackedByteArray()
-		if picture.detect_alpha() != Image.ALPHA_NONE:
-			made = _on_grass(picture).save_png_to_buffer()
+		# goes out as it is (and is remembered as that: empty), a WebP one
+		# as the PNG of it, which is made anew each time: QGroundControl
+		# keeps what it is sent, and a set's worth kept here would be large.
+		if picture.detect_alpha() == Image.ALPHA_NONE:
+			if not webp:
+				_keep(key, written, PackedByteArray())
+				return data
+			picture.convert(Image.FORMAT_RGB8)
+			return picture.save_png_to_buffer()
+		picture.convert(Image.FORMAT_RGBA8)
+		var made := _on_grass(picture).save_png_to_buffer()
 		_keep(key, written, made)
-		return made if not made.is_empty() else data
+		return made
 	if zoom > finest and zoom - finest <= FINER:
 		# Finer than the folder has: the part of its finest tile, enlarged.
 		var shift := zoom - finest
-		path = folder.path_join("%d/%d/%d.png" % [finest, x >> shift, y >> shift])
-		if FileAccess.file_exists(path):
+		path = tile_file(folder, finest, x >> shift, y >> shift)
+		if not path.is_empty():
 			var written := FileAccess.get_modified_time(path)
 			if _made.has(key) and _made[key][0] == written:
 				return _kept(key)

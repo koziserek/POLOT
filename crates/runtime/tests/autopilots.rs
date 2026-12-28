@@ -746,10 +746,18 @@ fn catapult_plane(firmware: Firmware) {
     hub.request_launch();
     sleep(Duration::from_millis(450));
     let mut lowest = f32::MAX;
+    // The most steps of one second for which the firmware sent nothing
+    // new, and of how many.
+    let mut behind = (0, 1000);
     for tenth in 0..60 {
         sleep(Duration::from_millis(100));
         let s = rt.snapshot();
         lowest = lowest.min(s.state.position.y);
+        if let Some(link) = s.stats.fc_link {
+            if link.missed > behind.0 {
+                behind = (link.missed, link.steps);
+            }
+        }
         if tenth % 5 == 4 {
             let nose = s.state.rotation * Vec3::NEG_Z;
             println!(
@@ -764,8 +772,25 @@ fn catapult_plane(firmware: Firmware) {
     }
     let s = rt.snapshot();
     let up = s.state.rotation * Vec3::Y;
-    assert!(lowest > 0.5, "sank to {lowest} m");
-    assert!(s.state.position.y > 4.0 && up.y > 0.9, "did not fly away: {:?}, up {up}", s.state.position);
+    println!("never lower than {lowest:.2} m; the firmware sent nothing new for at most {} of {} steps of a second", behind.0, behind.1);
+    // A firmware that is not given the processor answers late, the nose
+    // drops further after the catapult than it steers it, and the plane
+    // touches the ground before it climbs (measured: alone, never under
+    // 0.85 m in twenty flights and no step missed; beside 72 busy
+    // processes, down on its wheels in two of three, a tenth of the
+    // steps missed). Said with the failure, so that it is not taken for
+    // the plane's.
+    let starved = if behind.0 * 50 > behind.1 {
+        format!(
+            " (the firmware sent nothing new for {} of {} steps of one second: it was not given the processor. \
+             Run this again with the machine to itself)",
+            behind.0, behind.1
+        )
+    } else {
+        String::new()
+    };
+    assert!(lowest > 0.5, "sank to {lowest} m{starved}");
+    assert!(s.state.position.y > 4.0 && up.y > 0.9, "did not fly away: {:?}, up {up}{starved}", s.state.position);
 }
 
 #[test]

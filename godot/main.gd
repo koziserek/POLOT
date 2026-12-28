@@ -58,6 +58,7 @@ const Daylight := preload("res://maps/daylight.gd")
 const FabMap := preload("res://maps/fab_map.gd")
 const Tracks := preload("res://maps/tracks.gd")
 const Quality := preload("res://quality.gd")
+const Options := preload("res://options.gd")
 const DEFAULT_MAP := "res://maps/valley.tscn"
 const CAMERA_TILT_DEG := 25.0
 const CAMERA_TILT_STEP_DEG := 5.0
@@ -331,7 +332,10 @@ func _ready() -> void:
 	else:
 		for arg in args:
 			if arg.begins_with("--map="):
+				# By its whole path or its name alone (`--map=flat`).
 				map_path = arg.trim_prefix("--map=")
+				if Options.map_path(map_path) != "":
+					map_path = Options.map_path(map_path)
 			elif arg.begins_with("--time="):
 				time = arg.trim_prefix("--time=")
 			elif arg.begins_with("--wind="):
@@ -427,7 +431,18 @@ func _ready() -> void:
 		map.name = "FabMap"
 		map.level = map_path
 	else:
-		map = load(map_path).instantiate()
+		# A map there is none of is said and the game ended, here too (the
+		# start screen has looked at the command line already, options.gd;
+		# this is for a flight started some other way). Going on without a
+		# map crashed a build.
+		var scene := load(map_path) as PackedScene if Options.map_path(map_path) != "" else null
+		if scene == null:
+			printerr("POLOT: " + (Options.wrong_map(map_path) if Options.wrong_map(map_path) != "" else "'%s' is not a map." % map_path))
+			set_process(false)
+			set_process_unhandled_input(false)
+			get_tree().quit(Options.EXIT_CODE)
+			return
+		map = scene.instantiate()
 		# Read ahead with a bar by loading.gd: let it go now it is used.
 		if Engine.has_meta("loaded_map"):
 			Engine.remove_meta("loaded_map")

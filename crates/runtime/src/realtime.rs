@@ -825,6 +825,9 @@ fn run(mut flown: Flown, shared: &Shared, hub: &InputHub, second_hub: Option<&In
         let paused = shared.paused.load(Ordering::Relaxed);
         if paused {
             pair_resumed = true;
+            // (Held up while it stands, the loop has dropped nothing that
+            // was to be flown: the pair's clock stands through it.)
+            pair_dropped_ms = 0;
             flown.each(|sim| sim.hold_fc());
             let pair = flown.pair();
             let sim = flown.sim();
@@ -1225,6 +1228,39 @@ mod tests {
     use super::*;
     use polot_core::DroneParams;
 
+    // What the loop does with a step is tested off the clock: the loop is
+    // told how many steps to take (`advance`) and has taken exactly those
+    // when it is looked at, however busy the machine. A test that slept a
+    // while and then looked for what the loop "must have done by now" failed
+    // whenever the machine left the loop's thread or the test's waiting
+    // longer than the sleep: about one run in thirty under builds.
+    //
+    // What only the clock can show is tested on it, in three tests named
+    // for it. Two hold on any machine: they wait for the thing itself and
+    // not for a length of time (`wait_for`), and what they bound in time
+    // they bound from one side only, the side a slow machine cannot reach
+    // (see each). The third measures milliseconds and is left out unless
+    // asked for (`--ignored`): scripts/check.sh asks.
+
+    /// Take the loop off the clock, standing: from here on it goes as far
+    /// as `advance` says and no further. (A loop begins on the clock. The
+    /// step it may be in the middle of when it is told is over by the time
+    /// a step asked for has been taken, which is when `advance` returns.)
+    fn off_the_clock(runtime: &Runtime) {
+        runtime.set_manual_clock(true);
+        runtime.advance(1);
+    }
+
+    /// Wait for something the loop does on the clock: for the thing, not
+    /// for a time by which it ought to have been done.
+    fn wait_for(what: &str, mut there: impl FnMut() -> bool) {
+        let give_up = Instant::now() + Duration::from_secs(30);
+        while !there() {
+            assert!(Instant::now() < give_up, "{what}: not in thirty seconds");
+            thread::sleep(Duration::from_micros(500));
+        }
+    }
+
     #[test]
     fn pause_freezes_the_sim_and_release_carries_on() {
         let hub = Arc::new(InputHub::default());
@@ -1234,27 +1270,68 @@ mod tests {
             Vec3::new(0.0, 5.0, 0.0),
             0.0,
         );
+        off_the_clock(&runtime);
         // Falling, disarmed.
-        thread::sleep(Duration::from_millis(60));
+        runtime.advance(60);
+        let before = runtime.snapshot();
         runtime.set_paused(true);
-        thread::sleep(Duration::from_millis(20));
+        runtime.advance(20);
         let a = runtime.snapshot();
-        thread::sleep(Duration::from_millis(80));
+        runtime.advance(80);
         let b = runtime.snapshot();
-        assert!(a.paused && b.paused);
-        assert_eq!(a.sim_time, b.sim_time);
-        assert_eq!(a.state.position, b.state.position);
-        // Drawn exactly where it stopped, however long ago that was.
-        assert_eq!(b.state_at(Instant::now()).position, b.state.position);
+        assert!(!before.paused && a.paused && b.paused);
+        // Not one of the hundred steps asked for meanwhile was taken.
+        assert_eq!((before.sim_time, a.sim_time), (a.sim_time, b.sim_time));
+        assert_eq!((before.state.position, a.state.position), (a.state.position, b.state.position));
+        // Drawn exactly where it stopped, however long ago that was: as a
+        // loop on the clock shows it, an hour on.
+        let shown = Snapshot { manual: false, ..b };
+        let later = b.valid_at + Duration::from_secs(3600);
+        assert_eq!((shown.state_at(later).position, shown.sim_time_at(later)), (b.state.position, b.sim_time));
 
         runtime.set_paused(false);
-        thread::sleep(Duration::from_millis(60));
+        runtime.advance(60);
         let c = runtime.snapshot();
         assert!(!c.paused);
-        // Carried on from where it was: no jump for the time spent paused.
+        // Carried on from where it was, a step for each step asked.
         let ran = c.sim_time - b.sim_time;
-        assert!(ran > 0.03 && ran < 0.09, "ran {ran} s after release");
+        assert!((ran - 0.060).abs() < 1e-6, "ran {ran} s in 60 steps after release");
         assert!(c.state.position.y < b.state.position.y);
+    }
+
+    /// On the clock. It waits for the pause to take hold and for the sim
+    /// to carry on, however long they take. The one bound in time is from
+    /// above: the sim is never ahead of the clock by more than the backlog
+    /// the loop makes up (`CATCH_UP`), so the time flown since the release
+    /// is no more than the time gone by since just before it, and that. A
+    /// busy machine flies less in the time, never more; a loop that made
+    /// up the 300 ms it was paused would be 300 ms over.
+    #[test]
+    fn on_the_clock_a_pause_holds_and_its_time_is_not_made_up() {
+        let runtime = Runtime::start(
+            Sim::new(DroneParams::default()),
+            Arc::new(InputHub::default()),
+            Vec3::new(0.0, 2000.0, 0.0),
+            0.0,
+        );
+        wait_for("the loop's first steps", || runtime.snapshot().sim_time > 0.02);
+        runtime.set_paused(true);
+        wait_for("the pause to take hold", || runtime.snapshot().paused);
+        let a = runtime.snapshot();
+        thread::sleep(Duration::from_millis(300));
+        let b = runtime.snapshot();
+        assert!(b.paused);
+        assert_eq!((a.sim_time, a.state.position), (b.sim_time, b.state.position));
+        assert_eq!(b.state_at(Instant::now()).position, b.state.position);
+
+        let released = Instant::now();
+        runtime.set_paused(false);
+        wait_for("the sim to carry on", || runtime.snapshot().sim_time > b.sim_time + 0.03);
+        let c = runtime.snapshot();
+        let gone_by = released.elapsed().as_secs_f64();
+        assert!(!c.paused && c.state.position.y < b.state.position.y);
+        let ran = c.sim_time - b.sim_time;
+        assert!(ran <= gone_by + CATCH_UP.as_secs_f64() + 0.005, "flew {ran} s in the {gone_by} s since the release");
     }
 
     #[test]
@@ -1266,21 +1343,28 @@ mod tests {
             Vec3::new(0.0, 0.1, 0.0),
             0.0,
         );
-        thread::sleep(Duration::from_millis(100));
+        // (The flight controller is asked how it is every 50 steps.)
+        off_the_clock(&runtime);
+        runtime.advance(100);
         assert_eq!(runtime.fc_status().armed, Some(false));
         hub.set_arm_switch(true);
-        thread::sleep(Duration::from_millis(150));
+        runtime.advance(150);
         assert_eq!(runtime.fc_status().armed, Some(true));
         hub.set_arm_switch(false);
-        thread::sleep(Duration::from_millis(150));
+        runtime.advance(150);
         assert_eq!(runtime.fc_status().armed, Some(false));
     }
 
-    /// A flight controller that holds the loop up once, at its step `at`.
+    /// A flight controller that holds the loop up once, at its step `at`
+    /// or, while the sim is paused, at its `hold_at`th turn standing (none
+    /// for 0), and says when it has.
     struct Staller {
         steps: u32,
         at: u32,
+        holds: u32,
+        hold_at: u32,
         stall: Duration,
+        stalled: Arc<AtomicBool>,
     }
 
     impl polot_core::FlightController for Staller {
@@ -1288,8 +1372,17 @@ mod tests {
             self.steps += 1;
             if self.steps == self.at {
                 thread::sleep(self.stall);
+                self.stalled.store(true, Ordering::Relaxed);
             }
             polot_core::Outputs::OFF
+        }
+
+        fn hold(&mut self) {
+            self.holds += 1;
+            if self.holds == self.hold_at {
+                thread::sleep(self.stall);
+                self.stalled.store(true, Ordering::Relaxed);
+            }
         }
 
         fn reset(&mut self) {}
@@ -1299,11 +1392,19 @@ mod tests {
         }
     }
 
+    /// On the clock, and it holds on a busy one. What is asserted is that
+    /// the picture never goes back, by more than coasting is out, whatever
+    /// holds the loop up and for however long: the stall made here, and as
+    /// many more as the machine adds by leaving the loop's thread waiting
+    /// (each is a stall like the one made, and must be drawn as well). The
+    /// test's own thread held up only looks less often. It watches until
+    /// the stall has happened and a while more, not for a fixed time.
     #[test]
     fn the_craft_is_never_drawn_stepping_back_after_the_loop_stalls() {
         // One stall the loop makes up step by step, one whose backlog it drops.
         for stall_ms in [22, 60] {
-            let fc = Box::new(Staller { steps: 0, at: 600, stall: Duration::from_millis(stall_ms) });
+            let stalled = Arc::new(AtomicBool::new(false));
+            let fc = Box::new(Staller { steps: 0, at: 600, holds: 0, hold_at: 0, stall: Duration::from_millis(stall_ms), stalled: stalled.clone() });
             let runtime = Runtime::start(
                 Sim::with_fc(DroneParams::default(), fc),
                 Arc::new(InputHub::default()),
@@ -1323,9 +1424,13 @@ mod tests {
             // drawn, looked at four thousand times a second.
             let began = Instant::now();
             let mut last: Option<(f32, f64)> = None;
-            let (mut back, mut time_back, mut still) = (0.0f32, 0.0f64, Duration::ZERO);
-            let mut still_since = None;
-            while began.elapsed() < Duration::from_millis(900) {
+            let (mut back, mut time_back) = (0.0f32, 0.0f64);
+            let mut over: Option<Instant> = None;
+            while over.is_none_or(|over| over.elapsed() < Duration::from_millis(300)) {
+                assert!(began.elapsed() < Duration::from_secs(30), "the loop never came to its step 600");
+                if over.is_none() && stalled.load(Ordering::Relaxed) {
+                    over = Some(Instant::now());
+                }
                 // (As the game draws: the newest state first, then the
                 // moment it is drawn for. The other way round, a test
                 // thread held up between the two asked an older moment of
@@ -1337,19 +1442,10 @@ mod tests {
                     // It falls: a rise is a step back.
                     back = back.max(y - last_y);
                     time_back = time_back.max(last_time - time);
-                    if y == last_y {
-                        still = still.max(now - *still_since.get_or_insert(now));
-                    } else {
-                        still_since = None;
-                    }
                 }
                 last = Some((y, time));
                 thread::sleep(Duration::from_micros(250));
             }
-            // (It did stall: the picture stood once the coasting ran out.
-            // Through the shorter stall it coasts all the way and need not
-            // stand at all.)
-            assert!(stall_ms <= 40 || still > Duration::from_millis(stall_ms - 40), "stalled {stall_ms} ms, stood {still:?}");
             // A stall of 60 ms used to put it back 14 cm; coasting alone is
             // out by a millimetre or so.
             assert!(back < 0.01, "after a stall of {stall_ms} ms the craft was drawn {:.1} cm back", back * 100.0);
@@ -1358,27 +1454,53 @@ mod tests {
     }
 
     #[test]
+    fn the_picture_coasts_so_far_and_then_stands() {
+        // (What the stall above shows on the clock, asked of a snapshot
+        // for moments of our choosing: through a stall longer than the
+        // coast the picture stands where the coasting ran out.)
+        let runtime = Runtime::start(Sim::new(DroneParams::default()), Arc::new(InputHub::default()), Vec3::new(0.0, 2000.0, 0.0), 0.0);
+        off_the_clock(&runtime);
+        runtime.advance(600);
+        // Falling at some 6 m/s, as a loop on the clock shows it.
+        let shown = Snapshot { manual: false, ..runtime.snapshot() };
+        let at = |ms: u64| (shown.state_at(shown.valid_at + Duration::from_millis(ms)).position.y, shown.sim_time_at(shown.valid_at + Duration::from_millis(ms)));
+        assert_eq!(at(0), (shown.state.position.y, shown.sim_time));
+        // Coasting on: lower, and as much later as the moment asked for.
+        assert!(at(10).0 < at(0).0 - 0.03 && at(20).0 < at(10).0 - 0.03, "{:?} {:?} {:?}", at(0), at(10), at(20));
+        assert!((at(10).1 - shown.sim_time - 0.010).abs() < 1e-6);
+        // Past the coast it stands, in place and in time.
+        let most = at(40);
+        assert!(most.0 < at(20).0);
+        assert_eq!((at(60), at(60_000)), (most, most));
+        assert!((most.1 - shown.sim_time - Snapshot::MAX_COAST as f64).abs() < 1e-6);
+    }
+
+    #[test]
     fn resets_are_counted_whoever_asks_and_across_a_new_loop() {
         let hub = Arc::new(InputHub::default());
-        let start = || Runtime::start(Sim::new(DroneParams::default()), hub.clone(), Vec3::new(0.0, 5.0, 0.0), 0.0);
+        let start = || {
+            let runtime = Runtime::start(Sim::new(DroneParams::default()), hub.clone(), Vec3::new(0.0, 5.0, 0.0), 0.0);
+            off_the_clock(&runtime);
+            runtime
+        };
         let runtime = start();
-        thread::sleep(Duration::from_millis(30));
+        runtime.advance(30);
         assert_eq!(runtime.snapshot().resets, 0);
-        // As a button on the device does it.
+        // As a button on the device does it: told with the very next step.
         hub.request_reset();
-        thread::sleep(Duration::from_millis(30));
+        runtime.advance(1);
         assert_eq!(runtime.snapshot().resets, 1);
         // Paused, it still happens and is still told.
         runtime.set_paused(true);
-        thread::sleep(Duration::from_millis(30));
+        runtime.advance(30);
         hub.request_reset_at(Vec3::new(0.0, 9.0, 0.0), 0.0);
-        thread::sleep(Duration::from_millis(30));
-        assert_eq!(runtime.snapshot().resets, 2);
+        runtime.advance(1);
+        let s = runtime.snapshot();
+        assert!(s.paused && s.resets == 2 && (s.state.position.y - 9.0).abs() < 0.01, "paused {}, {} resets, {} m up", s.paused, s.resets, s.state.position.y);
         // Another flight controller: a new loop, started with a reset.
         drop(runtime);
         hub.request_reset();
         let runtime = start();
-        thread::sleep(Duration::from_millis(30));
         assert_eq!(runtime.snapshot().resets, 3);
     }
 
@@ -1391,8 +1513,9 @@ mod tests {
         one_less_owed(&runtime.shared);
         assert_eq!(runtime.shared.owed.load(Ordering::Relaxed), 0);
         // Off the clock nothing moves unless asked, and then just so far.
-        runtime.set_manual_clock(true);
-        thread::sleep(Duration::from_millis(20));
+        // (The wait is for nothing to happen: a longer one on a busy
+        // machine is no different.)
+        off_the_clock(&runtime);
         let before = runtime.snapshot().sim_time;
         thread::sleep(Duration::from_millis(20));
         assert_eq!(runtime.snapshot().sim_time, before);
@@ -1435,14 +1558,16 @@ mod tests {
     #[test]
     fn a_craft_alone_has_no_companion() {
         let runtime = Runtime::start(Sim::new(DroneParams::default()), Arc::new(InputHub::default()), Vec3::new(0.0, 5.0, 0.0), 0.0);
-        thread::sleep(Duration::from_millis(20));
+        off_the_clock(&runtime);
+        runtime.advance(20);
         let s = runtime.snapshot();
         assert!(s.pair.is_none() && s.companion_at(Instant::now()).is_none());
-        // What a tow flight is asked does nothing to it.
+        // What a tow flight is asked does nothing to it: it flies on.
         runtime.switch_craft();
         runtime.release_tow();
-        thread::sleep(Duration::from_millis(20));
-        assert!(runtime.snapshot().pair.is_none());
+        runtime.advance(20);
+        let after = runtime.snapshot();
+        assert!(after.pair.is_none() && (after.sim_time - s.sim_time - 0.020).abs() < 1e-6);
     }
 
     #[test]
@@ -1686,8 +1811,9 @@ mod tests {
             Vec3::new(0.0, 50.0, 0.0),
             0.0,
         );
+        off_the_clock(&runtime);
         runtime.set_wind(Vec3::new(12.0, 0.0, 0.0));
-        thread::sleep(Duration::from_millis(400));
+        runtime.advance(400);
         let s = runtime.snapshot();
         assert!(s.state.velocity.x > 0.3, "drift {} m/s", s.state.velocity.x);
         assert!(s.state.velocity.z.abs() < 0.05);
@@ -1788,9 +1914,13 @@ mod tests {
         [0, 1].map(|craft| {
             let hub = Arc::new(InputHub::default());
             let runtime = Runtime::start(Sim::new(DroneParams::default()), hub.clone(), Vec3::new(craft as f32 * 5.0, 0.1, 0.0), 0.0);
-            runtime.set_manual_clock(by_hand);
-            // (A step begun on the clock is over before the log is there.)
-            thread::sleep(Duration::from_millis(5));
+            // (A step begun on the clock is over before the log is there:
+            // by hand for certain, on the clock as good as.)
+            if by_hand {
+                off_the_clock(&runtime);
+            } else {
+                thread::sleep(Duration::from_millis(5));
+            }
             runtime.record_pair(log.clone(), craft);
             (runtime, hub)
         })
@@ -1845,8 +1975,76 @@ mod tests {
         (when(0) - when(1)).abs()
     }
 
+    /// On the clock, and it holds on a busy machine. Two loops, each
+    /// paused and released in turn as the game does it: the pair's one
+    /// clock stands while both stand. It waits for rows, not for a time,
+    /// and the bound is from above: the pair's clock has gone no further
+    /// than the time gone by less the 300 ms both loops stood (give the
+    /// backlog a loop makes up, `CATCH_UP`). A busy machine flies less in
+    /// the time, never more; a pause counted on the clock is 300 ms over.
+    /// One of the two is held up for 150 ms while it stands (a machine put
+    /// to sleep during a pause): that is not time of the pair's either,
+    /// and used to be added to its clock at the release.
+    /// How closely the two keep together is the next test's.
     #[test]
-    fn two_loops_on_the_clock_stay_within_two_milliseconds_of_each_other() {
+    fn two_loops_on_the_clock_leave_a_pause_out_of_their_one_clock() {
+        let path = pair_path("clock-pause");
+        let log = PairLog::new(path.clone(), "kind=free", [4, 4], ["built-in", "built-in"]);
+        let began = Instant::now();
+        let held_up = Arc::new(AtomicBool::new(false));
+        let both = [0, 1].map(|craft| {
+            let hub = Arc::new(InputHub::default());
+            let sim = if craft == 0 {
+                let fc = Staller { steps: 0, at: 0, holds: 0, hold_at: 50, stall: Duration::from_millis(150), stalled: held_up.clone() };
+                Sim::with_fc(DroneParams::default(), Box::new(fc))
+            } else {
+                Sim::new(DroneParams::default())
+            };
+            let runtime = Runtime::start(sim, hub.clone(), Vec3::new(craft as f32 * 5.0, 0.1, 0.0), 0.0);
+            runtime.record_pair(log.clone(), craft);
+            (runtime, hub)
+        });
+        for (_, hub) in &both {
+            hub.set_arm_switch(true);
+        }
+        wait_for("both to have flown a while", || log.clock_ms() >= 200);
+        for (runtime, _) in &both {
+            runtime.set_paused(true);
+        }
+        wait_for("both to stand", || both.iter().all(|(runtime, _)| runtime.snapshot().paused));
+        let stood = log.clock_ms();
+        thread::sleep(Duration::from_millis(300));
+        wait_for("the one held up to be let go", || held_up.load(Ordering::Relaxed));
+        assert_eq!(log.clock_ms(), stood, "the pair's clock went on while both stood");
+        for (runtime, _) in &both {
+            runtime.set_paused(false);
+        }
+        wait_for("both to fly on", || log.clock_ms() >= stood + 200);
+        let clock = log.clock_ms() as f64 / 1000.0;
+        let gone_by = began.elapsed().as_secs_f64();
+        for (runtime, _) in &both {
+            runtime.stop_pair();
+        }
+        thread::sleep(Duration::from_millis(5));
+        log.close();
+        assert!(clock <= gone_by - 0.3 + CATCH_UP.as_secs_f64() + 0.005, "the pair's clock at {clock} s after {gone_by} s with 0.3 s of them stood still");
+        // Both wrote, before the pause and after it, on the one clock.
+        let (rows, _) = pair_rows(&path);
+        for craft in &rows {
+            assert!(craft.iter().any(|row| row.0 < stood as f64 / 1000.0) && craft.iter().any(|row| row.0 > stood as f64 / 1000.0 + 0.1), "{} rows", craft.len());
+            assert!(craft.windows(2).all(|two| two[1].0 > two[0].0 && two[1].1 > two[0].1));
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Real time, to the millisecond: for a machine with nothing else to
+    /// do. Held up for more than `CATCH_UP` a loop drops steps, and one
+    /// dropped between its last row and the look at it here is taken for
+    /// skew; the test's own sleeps run long too. `cargo test -- --ignored
+    /// quiet_machine` runs it, and scripts/check.sh does.
+    #[test]
+    #[ignore = "real time to the millisecond: needs a quiet machine"]
+    fn on_a_quiet_machine_two_loops_on_the_clock_stay_within_two_milliseconds_of_each_other() {
         let origin = Instant::now();
         let path = pair_path("clock");
         let log = PairLog::new(path.clone(), "kind=free", [4, 4], ["built-in", "built-in"]);

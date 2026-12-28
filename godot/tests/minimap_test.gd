@@ -4,10 +4,15 @@ extends SceneTree
 ## The map lies on the globe where the tile maker (scripts/qgc/tiles.py)
 ## puts it, to the pixel, and where the tiles are there, the map's west edge
 ## is on the tile and the pixel worked out for it. Tiles are read by a
-## thread of their own and never by the one that draws, a missing one is
+## thread of their own and never by the one that draws, WebP as they are
+## made and PNG as older sets have them alike, a missing one is
 ## no error, a coarser one stands in, and no more are kept than the views
 ## need and a few; with no tiles folder the citadel has its picture, a map
-## with neither has plain ground. In a flight the map is off unless asked
+## with neither has plain ground. Citadel v2, by day and by night, has
+## tiles of its own, which are used before the citadel's wherever they are
+## found, and the citadel's when they are not; the ones made here
+## (`scripts/qgc-map.sh minimap`), where they are, are v2's and not a copy
+## of the citadel's. In a flight the map is off unless asked
 ## for, the ' key takes it through its sizes and " through its scales, a
 ## place of the world goes to its pixel and back at every scale, north up
 ## and heading up; the line flown grows with the craft and stays bounded
@@ -30,6 +35,7 @@ const BY_THE_TILE_MAKER := [
 
 var _failed := 0
 var _tiles := ""
+var _own := ""
 
 
 func _check(what: String, ok: bool, detail := "") -> void:
@@ -89,7 +95,8 @@ func _run() -> void:
 	else:
 		var zoom := MapServer.finest_in(real)
 		var edge: Array = Ground.tile_at(-560.0, 0.0, zoom)
-		var picture := Image.load_from_file(real.path_join("%d/%d/%d.png" % [zoom, edge[0].x, edge[0].y]))
+		var edge_file := MapServer.tile_file(real, zoom, edge[0].x, edge[0].y)
+		var picture := Image.load_from_file(edge_file) if not edge_file.is_empty() else null
 		var at := Vector2i(edge[1])
 		var ok := picture != null and at.x >= 3 and at.x <= 252
 		if ok:
@@ -105,7 +112,8 @@ func _run() -> void:
 			# (One of the nine is missing.)
 			if dx == 1 and dy == 1:
 				continue
-			_save(Color8(60 + 60 * (dx + 1), 60 + 60 * (dy + 1), 90), 16, middle.x + dx, middle.y + dy)
+			# (WebP, as the tiles are made; the west column PNG, as an older set's.)
+			_save(Color8(60 + 60 * (dx + 1), 60 + 60 * (dy + 1), 90), 16, middle.x + dx, middle.y + dy, "", ".png" if dx == -1 else ".webp")
 	var absent := Vector3i(middle.x + 1, middle.y + 1, 16)
 	_save(Color8(200, 200, 40), 15, absent.x >> 1, absent.y >> 1)
 	var ground: RefCounted = Ground.take("citadel", _tiles)
@@ -126,6 +134,15 @@ func _run() -> void:
 	for key in wanted:
 		came += 1 if ground.tile(key) != null else 0
 	_check("the tiles come, the missing one is no error", came == 8 and ground.tile(absent) == null and ground.settled(), "(%d of 9)" % came)
+	var as_made := true
+	for dx: int in [-1, 0]:
+		var shown: Texture2D = ground.tile(Vector3i(middle.x + dx, middle.y, 16))
+		var seen := shown.get_image().get_pixel(128, 128) if shown != null else Color.BLACK
+		var meant := Color8(60 + 60 * (dx + 1), 120, 90)
+		as_made = as_made and shown != null and absf(seen.r - meant.r) < 0.02 and absf(seen.g - meant.g) < 0.02 and absf(seen.b - meant.b) < 0.02
+	_check("WebP tiles and an older set's PNG ones are read alike, each its own picture", as_made
+			and MapServer.tile_file(_tiles, 16, middle.x, middle.y).ends_with(".webp") and MapServer.tile_file(_tiles, 16, middle.x - 1, middle.y).ends_with(".png")
+			and MapServer.tile_file(_tiles, 16, absent.x, absent.y).is_empty())
 	_check("read by a thread of their own, never by the frames", ground.read >= 9 and ground.read_on_main == 0, "(%d read)" % ground.read)
 	# Far and wide, a view at a time: what is kept stays bounded.
 	var most := 0
@@ -147,6 +164,77 @@ func _run() -> void:
 	ground = Ground.take("flat")
 	_check("a map with neither has plain ground", ground.kind == Ground.Kind.PLAIN and not ground.cover().has_area(), "(%s)" % ground.said())
 	Ground.release(ground, self)
+
+	# --- Citadel v2's own tiles: a made-up set of them, in WebP as they are.
+	_own = ProjectSettings.globalize_path("user://minimap_test_own")
+	var v2_colour := Color8(200, 40, 160)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			_save(v2_colour, 16, middle.x + dx, middle.y + dy, _own.path_join("citadel_v2"), ".webp")
+	Ground.own_root = _own
+	for map_name: String in ["citadel_v2", "citadel_v2_night"]:
+		ground = Ground.take(map_name)
+		var is_own: bool = ground.kind == Ground.Kind.TILES and ground.own and ground.folder == _own.path_join("citadel_v2") and ground.finest == 16
+		var middle_key := Vector3i(middle.x, middle.y, 16)
+		var keys: Array[Vector3i] = [middle_key]
+		ground.want(self, keys)
+		await _settle(ground)
+		var shown: Texture2D = ground.tile(middle_key)
+		var seen := shown.get_image().get_pixel(128, 128) if shown != null else Color.BLACK
+		_check("%s has its own tiles, and shows them" % map_name, is_own and shown != null and absf(seen.r - v2_colour.r) < 0.05 and absf(seen.g - v2_colour.g) < 0.05
+				and absf(seen.b - v2_colour.b) < 0.05 and ground.read_on_main == 0, "(%s; the pixel %s)" % [ground.said(), seen.to_html(false)])
+		Ground.release(ground, self)
+	ground = Ground.take("citadel")
+	_check("the generated citadel does not take v2's", not ground.own and ground.folder != _own.path_join("citadel_v2"), "(%s)" % ground.said())
+	Ground.release(ground, self)
+	ground = Ground.take("citadel_v2", _tiles)
+	_check("a folder given is used in place of v2's own too", ground.kind == Ground.Kind.TILES and not ground.own and ground.folder == _tiles, "(%s)" % ground.said())
+	Ground.release(ground, self)
+	ground = Ground.take("citadel_v2", "-")
+	_check("and none at all leaves v2 the picture", ground.kind == Ground.Kind.PICTURE)
+	Ground.release(ground, self)
+	Ground.own_root = _own.path_join("none")
+	ground = Ground.take("citadel_v2")
+	_check("without its own v2 has the citadel's ground, as before", not ground.own and ground.kind != Ground.Kind.PLAIN
+			and (ground.kind == Ground.Kind.PICTURE) == real.is_empty(), "(%s)" % ground.said())
+	Ground.release(ground, self)
+	Ground.own_root = ""
+	# The set made here, where it is: v2's own, as fine as the minimap can
+	# use, and not the citadel's tiles under another name.
+	var made := ""
+	for place in Ground.own_places("citadel_v2"):
+		if MapServer.finest_in(place) >= 0:
+			made = place
+			break
+	if made.is_empty():
+		print("      (no tiles of Citadel v2 here: the look at the real ones is left out; scripts/qgc-map.sh minimap draws them)")
+	else:
+		ground = Ground.take("citadel_v2_night")
+		_check("the real tiles of v2 are found, zoom 13 to 20", ground.own and ground.folder == made and ground.coarsest == 13 and ground.finest == 20, "(%s)" % ground.said())
+		# The barbican, which v2 builds further out than the generated citadel.
+		var gate: Array = Ground.tile_at(500.0, 0.0, 20)
+		var gate_key := Vector3i(gate[0].x, gate[0].y, 20)
+		var gate_keys: Array[Vector3i] = [gate_key]
+		ground.want(self, gate_keys)
+		await _settle(ground)
+		var v2_tile: Texture2D = ground.tile(gate_key)
+		var differs := -1.0
+		if v2_tile != null and not real.is_empty() and MapServer.finest_in(real) >= 20:
+			var their_file := MapServer.tile_file(real, 20, gate_key.x, gate_key.y)
+			var theirs := Image.load_from_file(their_file) if not their_file.is_empty() else null
+			var ours := v2_tile.get_image()
+			if theirs != null:
+				theirs.convert(Image.FORMAT_RGBA8)
+				ours.convert(Image.FORMAT_RGBA8)
+				differs = 0.0
+				for y in range(0, 256, 8):
+					for x in range(0, 256, 8):
+						var a := ours.get_pixel(x, y)
+						var b := theirs.get_pixel(x, y)
+						differs += (absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)) / 3.0 / 1024.0
+		_check("a tile of them is a picture, and v2's: not the citadel's of the same place", v2_tile != null and v2_tile.get_width() == 256
+				and (differs < 0.0 or differs > 0.02), "(mean difference %.3f of 1 at the barbican)" % differs)
+		Ground.release(ground, self)
 
 	# --- In a flight.
 	root.size = Vector2i(1920, 1080)
@@ -390,16 +478,45 @@ func _run() -> void:
 	_check("nothing was read by the frames in flight", minimap.ground.read > 0 and minimap.ground.read_on_main == 0, "(%d read)" % minimap.ground.read)
 	main.queue_free()
 	await _frames(3)
+
+	# --- A flight over Citadel v2, by night: its own tiles, under the night's tint.
+	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://maps/citadel_v2/fab")):
+		print("      (no maps/citadel_v2/fab here: the flight over Citadel v2 is left out)")
+	else:
+		Ground.own_root = _own
+		main = (load("res://main.tscn") as PackedScene).instantiate()
+		main.extra_args = PackedStringArray(["--map=res://maps/citadel_v2_night.tscn", "--minimap=large", "--minimap-scale=1000"])
+		root.add_child(main)
+		main.scripted = true
+		main.drone.set_paused(true)
+		minimap = main.minimap
+		carried = Node3D.new()
+		main.add_child(carried)
+		minimap.craft = carried
+		carried.global_position = Vector3(0.0, 200.0, 0.0)
+		await _frames(5)
+		await _settle(minimap.ground)
+		_check("over Citadel v2 by night the ground is v2's own tiles", minimap.ground.kind == Ground.Kind.TILES and minimap.ground.own
+				and minimap.ground.folder == _own.path_join("citadel_v2") and minimap._tiles.size() > 0 and minimap.ground.read > 0
+				and minimap.ground.read_on_main == 0, "(%s, %d read)" % [minimap.ground.said(), minimap.ground.read])
+		_check("shown darker and bluer, as the night is", minimap._tint.r < 0.6 and minimap._tint.b > minimap._tint.r, "(%s)" % minimap._tint)
+		main.queue_free()
+		await _frames(3)
+		Ground.own_root = ""
 	_forget(_tiles)
+	_forget(_own)
 	quit(1 if _failed > 0 else 0)
 
 
-func _save(colour: Color, zoom: int, x: int, y: int) -> void:
+func _save(colour: Color, zoom: int, x: int, y: int, under := "", ending := ".png") -> void:
 	var picture := Image.create_empty(256, 256, false, Image.FORMAT_RGB8)
 	picture.fill(colour)
-	var folder := _tiles.path_join("%d/%d" % [zoom, x])
+	var folder := (_tiles if under.is_empty() else under).path_join("%d/%d" % [zoom, x])
 	DirAccess.make_dir_recursive_absolute(folder)
-	picture.save_png(folder.path_join("%d.png" % y))
+	if ending == ".webp":
+		picture.save_webp(folder.path_join("%d.webp" % y), true, 0.9)
+	else:
+		picture.save_png(folder.path_join("%d.png" % y))
 
 
 func _forget(folder: String) -> void:

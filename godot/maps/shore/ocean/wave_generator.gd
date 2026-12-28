@@ -1,6 +1,7 @@
 ## From "GodotOceanWaves" by 2Retr0 (MIT, see LICENSE.txt beside this file), unchanged
-## but for the paths of its kernels and two things Godot 4.7 is strict about
-## (marked "Changed for this project" here and in render_context.gd): the wave spectrum and its inverse Fourier
+## but for the paths of its kernels, two things Godot 4.7 is strict about and
+## the barriers between its passes (marked "Changed for this project" here
+## and in render_context.gd): the wave spectrum and its inverse Fourier
 ## transform on the graphics card, giving maps of displacement and slope for a
 ## wind-driven sea. Used by the islands map for the chop on open water.
 class_name WaveGenerator extends Node
@@ -78,16 +79,26 @@ func _update(compute_list : int, cascade_index : int, parameters : Array[WaveCas
 		var omega := JONSWAP_peak_angular_frequency(params.wind_speed, params.fetch_length*1e3)
 		pipelines[&'spectrum_compute'].call(context, compute_list, RenderingContext.create_push_constant([params.spectrum_seed.x, params.spectrum_seed.y, params.tile_length.x, params.tile_length.y, alpha, omega, params.wind_speed, deg_to_rad(params.wind_direction), DEPTH, params.swell, params.detail, params.spread, cascade_index]))
 		params.should_generate_spectrum = false
+		context.compute_list_add_barrier(compute_list) # Changed for this project, as below.
 	pipelines[&'spectrum_modulate'].call(context, compute_list, RenderingContext.create_push_constant([params.tile_length.x, params.tile_length.y, DEPTH, params.time, cascade_index]))
+	# Changed for this project: a barrier after every pass that the next one
+	# reads from, not only after the transpose. Without one the card may
+	# start a pass before the pass before it has written what it reads: here
+	# it did, and the heights came out different from run to run (by up to
+	# 0.7 of the map's own unit in the first pictures after the start and
+	# 0.08 later) while the slopes came out the same.
+	context.compute_list_add_barrier(compute_list)
 
 	## --- WAVE SPECTRA INVERSE FOURIER TRANSFORM ---
 	var fft_push_constant := RenderingContext.create_push_constant([cascade_index])
 	# Note: We need not do a second transpose after computing FFT on rows since rotating the wave by
 	#       PI/2 doesn't affect it visually.
 	pipelines[&'fft_compute'].call(context, compute_list, fft_push_constant)
+	context.compute_list_add_barrier(compute_list) # Changed for this project.
 	pipelines[&'transpose'].call(context, compute_list, fft_push_constant)
 	context.compute_list_add_barrier(compute_list) # FIXME: Why is a barrier only needed here?!
 	pipelines[&'fft_compute'].call(context, compute_list, fft_push_constant)
+	context.compute_list_add_barrier(compute_list) # Changed for this project.
 
 	## --- DISPLACEMENT/NORMAL MAP UPDATE ---
 	pipelines[&'fft_unpack'].call(context, compute_list, RenderingContext.create_push_constant([cascade_index, params.whitecap, params.foam_grow_rate, params.foam_decay_rate]))

@@ -14,9 +14,10 @@ extends Control
 ##
 ## On it:
 ## - the ground (minimap_ground.gd): the citadel's map made for
-##   QGroundControl, or one picture of the map from above, or plain ground
-##   with a grid; darker and bluer the less light the map has (the citadel
-##   by night is the day's tiles under that tint);
+##   QGroundControl, over Citadel v2 that map's own tiles, or one picture
+##   of the map from above, or plain ground with a grid; darker and bluer
+##   the less light the map has (Citadel v2 by night is its day's tiles
+##   under that tint);
 ## - the craft, a white arrow, and the line flown since it last stood on
 ##   its pad, coloured by its height over the start (amber on the ground,
 ##   green by 30 m, blue from 120 m). The line is a point a metre, and at

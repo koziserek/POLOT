@@ -12,6 +12,10 @@ extends SceneTree
 ## fault leaves it and the last resort ends the program. Either way the
 ## program ends with 0, the log is whole to its last line, and the settings
 ## are as they were saved; only the ended one says what was done to it.
+## And the other way Godot 4.7 does not end, on any display: quit while its
+## worker threads still have low-priority work queued (the renderer's, on a
+## map drawn for the first time). The library waits for that work first;
+## with POLOT_QUIT_GUARD=off the program is seen never to end.
 ## Linux only, as the guard is. Quits with 1 if a check failed.
 
 var _failed := 0
@@ -39,6 +43,27 @@ func _quit(kind: String, guard: String, data: String) -> Array:
 	var user := data.path_join("godot/app_userdata/POLOT")
 	var log := FileAccess.get_file_as_string(user.path_join("quit_flight.txt")).strip_edges()
 	return [code, "\n".join(said), FileAccess.get_file_as_string(log) if log != "" else "", FileAccess.get_file_as_string(user.path_join("settings.cfg"))]
+
+
+## The game quit with background work queued (tests/quit_backlog.gd), with
+## POLOT_QUIT_GUARD as `guard`: [how it ended (-1: it had not after ten
+## seconds, and was killed), what it said, how long it took (ms)].
+func _backlog(guard: String) -> Array:
+	OS.set_environment("POLOT_QUIT_GUARD", guard)
+	var began := Time.get_ticks_msec()
+	var run := OS.execute_with_pipe(OS.get_executable_path(), ["--headless", "--audio-driver", "Dummy", "--path",
+			ProjectSettings.globalize_path("res://"), "-s", "tests/quit_backlog.gd"], false)
+	var pid: int = run["pid"]
+	while OS.is_process_running(pid) and Time.get_ticks_msec() - began < 10000:
+		OS.delay_msec(50)
+	var took := Time.get_ticks_msec() - began
+	var code := -1
+	if OS.is_process_running(pid):
+		OS.kill(pid)
+	else:
+		code = OS.get_process_exit_code(pid)
+	var said := (run["stderr"] as FileAccess).get_as_text() + (run["stdio"] as FileAccess).get_as_text()
+	return [code, said, took]
 
 
 ## How many rows a log has, by its last line; -1 if it has no such line.
@@ -76,6 +101,13 @@ func _run() -> void:
 		# (A tow's programs fly on the clock: its rows are not the same number twice.)
 		_check("%s, ended: its log is as whole as the other" % what, _rows(ended[2]) > 50, "rows=%d against %d" % [_rows(ended[2]), _rows(as_ever[2])])
 		_check("%s, ended: the settings are what was saved" % what, ended[3] != "" and ended[3] == as_ever[3] and (ended[3] as String).contains("[flight]"))
+	# The other way Godot does not end: closed with background work queued.
+	var waited := _backlog("say")
+	_check("quit with the engine's background work queued: ends with 0, having waited for it",
+			waited[0] == 0 and (waited[1] as String).contains("POLOT: waited "), "(%d) in %d ms" % [waited[0], waited[2]])
+	var left := _backlog("off")
+	_check("the same with the guard off: Godot never ends (when this fails, Godot has been mended and the wait can go)",
+			left[0] == -1, "(%d) in %d ms" % [left[0], left[2]])
 	for name: String in kept:
 		if kept[name] == null:
 			OS.unset_environment(name)

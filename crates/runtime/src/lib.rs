@@ -12,8 +12,10 @@ pub mod betaflight;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod betaflight_hitl;
 pub mod betaflight_inprocess;
+pub mod display_check;
 pub mod flight_log;
 pub mod frames;
+pub mod freeze_watch;
 pub mod host_input;
 pub mod input;
 pub mod mavlink;

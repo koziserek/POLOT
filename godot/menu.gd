@@ -13,6 +13,7 @@ const Tracks := preload("res://maps/tracks.gd")
 const School := preload("res://maps/school.gd")
 const Picture := preload("res://picture.gd")
 const Quality := preload("res://quality.gd")
+const Options := preload("res://options.gd")
 const MapServer := preload("res://map_server.gd")
 const Licences := preload("res://licences.gd")
 const MenuCraft := preload("res://menu_craft.gd")
@@ -38,8 +39,7 @@ const HIDDEN := ["citadel_race"]
 const MAPS_DIR := "res://maps/"
 ## Maps that need something fetched first, and the file that shows it is
 ## there: they are offered only once it is.
-const NEEDS := {"bistro": "res://bistro/MainScene.tscn", "citadel_v2": "res://maps/citadel_v2/fab/present.tres",
-		"citadel_v2_night": "res://maps/citadel_v2/fab/present.tres"}
+const NEEDS := Options.NEEDS
 ## What to say about the maps that come with the sim.
 const ABOUT := {
 	"valley": "A lake valley with a 14-gate course: forest edge, gates on the water, a dive tower.",
@@ -223,6 +223,8 @@ var _map_name: Label
 var _track_name: Label
 var _map_state: Label
 var _fly: Button
+## Whether the settings have been read: only then are they written back.
+var _loaded := false
 
 
 func _ready() -> void:
@@ -231,6 +233,16 @@ func _ready() -> void:
 	Radio.n_is_taken = false
 	# (The flight's last words, "back in the flight, paused", are not ours.)
 	Radio.hush()
+	# A command line that names what there is not (an option, a map, a
+	# drone, a number that is none), or has an option of the game's before
+	# the `--`: one line saying what there is, and no game (options.gd).
+	var wrong := Options.misplaced(OS.get_cmdline_args())
+	if wrong == "":
+		wrong = Options.wrong(OS.get_cmdline_user_args())
+	if wrong != "":
+		printerr("POLOT: " + wrong)
+		get_tree().quit(Options.EXIT_CODE)
+		return
 	# `--bench`: the frame-rate benchmark in place of the game (bench_app.gd).
 	if "--bench" in OS.get_cmdline_user_args():
 		get_tree().root.add_child.call_deferred(preload("res://bench_app.gd").new())
@@ -249,6 +261,7 @@ func _ready() -> void:
 			get_tree().change_scene_to_file.call_deferred("res://split.tscn" if "--two-players" in OS.get_cmdline_user_args() or _asks_tow_two(OS.get_cmdline_user_args()) else "res://main.tscn")
 			return
 	Settings.load_saved()
+	_loaded = true
 	Settings.from_menu = false
 	Settings.two_players = false
 	# Back from a replay: to the recordings it was chosen in.
@@ -2563,11 +2576,32 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## The window closed by its close button (or Alt+F4, or the desktop): what
+## was set here is kept as Escape keeps it. The game then quits by itself.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		keep_all()
+
+
+## Everything set on the start screen written down: what is chosen on it
+## (`keep_choices`) and what its dialogs have set. Not before the settings
+## were read (a start straight into a flight, or the benchmark): there is
+## nothing of the pilot's here then, and the file would be written over
+## with the defaults.
+func keep_all() -> void:
+	if not _loaded:
+		return
+	if _list != null and _picked_map() >= 0:
+		keep_choices()
+	else:
+		Settings.save()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			# What was set here is kept, flown with or not.
-			Settings.save()
+			keep_all()
 			get_tree().quit()
 		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
 			_start()

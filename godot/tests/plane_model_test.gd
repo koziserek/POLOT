@@ -157,7 +157,10 @@ func _run() -> void:
 				var rests: float = _extent(model).position.y
 				_check("wing: stopped, its propeller comes to rest level, clear of the ground", dips < -drone.get_stance() - 0.01 and rests > -drone.get_stance() - 0.001
 						and absf(sin(model._props[i].rotation.y)) < 0.01, "(%.0f mm below the ground turning, %.0f mm stopped)" % [-1000.0 * (dips + drone.get_stance()), -1000.0 * (rests + drone.get_stance())])
-			_check("%s: the propeller turns as the sim's and throws the air back" % key, turn * layout[i].w < 0.0 and bite > 0.1,
+			# (And the usual way: clockwise seen from the cockpit, which
+			# from in front is anticlockwise, a turn about its axis above
+			# nought.)
+			_check("%s: the propeller turns as the sim's and throws the air back" % key, turn * layout[i].w < 0.0 and turn > 0.0 and bite > 0.1,
 					"(%s seen from in front, its leading edge %.2f m ahead per metre of chord)" % ["clockwise" if turn < 0.0 else "anticlockwise", bite])
 		_check("%s: the size it is watched at" % key, absf(model.size * Model.RACER_REACH / (0.5 * span) - 1.0) < 0.01)
 		drone.set_sticks(0.0, 0.0, 0.0, 0.0)
@@ -225,16 +228,23 @@ func _run() -> void:
 				_check("tug: left with left rudder, half as far at half the rudder", wheel != null and absf(wheel.basis.get_euler().y - 0.5 * steering) < 1e-4)
 				# Under the sim's first contact point (the nose wheel), on
 				# the ground the sim's wheel stands on, turned or not.
+				# Measured in the model's own frame, as the contact point
+				# is given: the sim is running all the while (it drops the
+				# craft the last of the way onto its wheels, and the tug
+				# rocks on them), and measured in the world's the wheel
+				# was wherever that had tipped it to by this frame, which
+				# on a busy machine was millimetres out.
 				var contact: Vector3 = (shape["contacts"] as PackedVector3Array)[0]
 				var lowest := INF
 				var across := 0.0
+				var to_model := model.global_transform.affine_inverse()
 				if wheel != null:
 					for mesh: MeshInstance3D in wheel.find_children("*", "MeshInstance3D", true, false):
-						var bounds := mesh.global_transform * mesh.get_aabb()
-						lowest = minf(lowest, bounds.position.y - model.global_position.y)
-						across = bounds.get_center().x - model.global_position.x
+						var bounds := (to_model * mesh.global_transform) * mesh.get_aabb()
+						lowest = minf(lowest, bounds.position.y)
+						across = bounds.get_center().x
 				_check("tug: the steered wheel stands on the sim's ground, under its nose", wheel != null and absf(lowest - (contact.y - float(shape["radius"]))) < 0.004
-						and absf(wheel.global_position.z - model.global_position.z - contact.z) < 0.03 and absf(across) < 0.03,
+						and absf((to_model * wheel.global_position).z - contact.z) < 0.03 and absf(across) < 0.03,
 						"(%.0f mm drawn, %.0f mm the sim's)" % [lowest * 1000.0, (contact.y - float(shape["radius"])) * 1000.0])
 				model.set_surfaces(PackedFloat32Array([0.0, 0.0, 0.0, 0.0]))
 			if key == "wing":

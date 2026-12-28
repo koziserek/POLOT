@@ -908,6 +908,13 @@ second at 4K on an RTX 5090 with room to spare; not measured on less).
 Start with `POLOT_SEA_WATCH=1` to have the solver report on itself, and
 `POLOT_SEA_COLD=1` to start with a sea at rest instead of one run ahead.
 
+Since 0.13 the swell is the same every run: after the same number of
+solver steps it is identical bit for bit, whatever the frame rate and
+however busy the card (tried on an RTX 5090). The wet sand and the foam
+advance with the solver's steps, 71 times a second of sea. The wind's sea
+follows the real frame times and repeats only at a fixed frame rate. A
+replay does not run the sea again.
+
 The solver and the water and land shaders are from "Realistic Shoreline &
 Ocean Waves" by Reboot16, the wind sea from "GodotOceanWaves" by 2Retr0;
 see the licensing note.

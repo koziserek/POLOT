@@ -5,11 +5,21 @@ extends RefCounted
 ## `scripts/qgc-map.sh` draws (scripts/qgc/overhead.gd, cut by
 ## scripts/qgc/tiles.py) and map_server.gd serves. They are read here
 ## straight from their folder, the one the map server finds
-## (`MapServer.places`), with no server running. A tile is `zoom/x/y.png`,
+## (`MapServer.places`), with no server running. A tile is `zoom/x/y.webp`
+## (or `.png`, as older sets have them: `MapServer.tile_file`),
 ## 256 pixels square, numbered as web maps number them; the map's origin
 ## lies on the globe where the PX4 and ArduPilot links put it
 ## (crates/runtime/src/frames.rs, and `HOME_LAT`, `HOME_LON` in tiles.py),
 ## x east and z south.
+##
+## Those tiles are of the generated citadel. Citadel v2, which is that city
+## changed by hand and dressed, has tiles of its own, made for the minimap
+## alone (`scripts/qgc-map.sh minimap`: v2 drawn the same way at midday and
+## cut the same way, to zoom 20, 10 cm to the pixel, 24 MB against the
+## 59 MB of the others, which go a zoom finer): `OWN_TILES`, looked for in `own_places`. They
+## are used where they are found, by day and by night (the night's map is
+## the day's under the minimap's tint: drawn from above by night the city
+## is haze and a few lamps); without them v2 has the generated citadel's.
 ##
 ## For a map with no tiles, or with their folder missing, it is one picture
 ## of the map from above, `maps/minimap/<map>.jpg`, drawn by
@@ -32,6 +42,9 @@ const TILE := 256
 ## The maps the tiles are of: the citadel in all its forms, which are one
 ## city on one plan. (They are drawn from `citadel.tscn` at noon.)
 const TILED := ["citadel", "citadel_simple", "citadel_fancy", "citadel_race", "citadel_v2", "citadel_v2_night"]
+## The maps with tiles of their own, and the name of the set (its folder):
+## the same plan, cover and numbering.
+const OWN_TILES := {"citadel_v2": "citadel_v2", "citadel_v2_night": "citadel_v2"}
 ## What the tiles cover, in the map's metres (scripts/qgc-map.sh): tiles
 ## outside it are not asked for.
 const TILES_COVER := Rect2(-560.0, -614.4, 1433.6, 1228.8)
@@ -59,6 +72,9 @@ const STAND_IN := 4
 
 enum Kind { PLAIN, PICTURE, TILES }
 
+## For a test: the folder the maps' own sets are looked for in, in place of
+## the usual ones.
+static var own_root := ""
 ## The game's one ground and how many minimaps use it.
 static var _one: RefCounted
 static var _users := 0
@@ -68,6 +84,8 @@ var kind := Kind.PLAIN
 var map := ""
 ## Tiles: their folder, and the coarsest and finest zoom it has.
 var folder := ""
+## Whether they are the map's own set (`OWN_TILES`).
+var own := false
 var coarsest := 0
 var finest := -1
 ## The picture, once loaded, and the part of the map it shows.
@@ -147,11 +165,33 @@ static func name_of(map_node: Node) -> String:
 	return map_node.scene_file_path.get_file().get_basename() if map_node else ""
 
 
+## The folders the set `named` of a map's own tiles is looked for in, in
+## order: as the map server's (`MapServer.places`), under `minimap-tiles`.
+static func own_places(named: String) -> PackedStringArray:
+	var found := PackedStringArray()
+	if not own_root.is_empty():
+		found.append(own_root.path_join(named))
+		return found
+	if not OS.get_environment("POLOT_MINIMAP_TILES").is_empty():
+		found.append(OS.get_environment("POLOT_MINIMAP_TILES").path_join(named))
+	if OS.has_feature("editor"):
+		# The source tree: where scripts/qgc-map.sh puts them.
+		found.append(ProjectSettings.globalize_path("res://").path_join("../dist/minimap").simplify_path().path_join(named))
+	else:
+		# A build handed out: beside its executable, as the other tiles are.
+		var here := OS.get_executable_path().get_base_dir()
+		found.append(here.path_join("minimap-tiles").path_join(named))
+		if OS.get_name() == "macOS":
+			found.append(here.path_join("../Resources/minimap-tiles").simplify_path().path_join(named))
+	found.append(ProjectSettings.globalize_path("user://minimap-tiles").path_join(named))
+	return found
+
+
 # --- The game's one ground --------------------------------------------------------
 
 ## The ground of `map_name` for one more minimap; `release` it when done.
-## `tiles`, for a test: the folder to look in, in place of the usual ones
-## ("-" for none at all).
+## `tiles`, for a test: the folder to look in, in place of the usual ones,
+## the map's own set among them ("-" for none at all).
 static func take(map_name: String, tiles := "") -> RefCounted:
 	if _one == null or _one.map != map_name or _one._given != tiles:
 		# (An old ground still in use is closed by whoever lets go of it.)
@@ -181,10 +221,21 @@ static func release(ground: RefCounted, user: Object) -> void:
 func _open(map_name: String, tiles: String) -> void:
 	map = map_name
 	if map_name in TILED and tiles != "-":
-		var places := MapServer.places() if tiles.is_empty() else PackedStringArray([tiles])
-		for place in places:
+		# The map's own set first, then the citadel's.
+		var places := PackedStringArray()
+		var of_its_own := 0
+		if tiles.is_empty():
+			if OWN_TILES.has(map_name):
+				places = own_places(OWN_TILES[map_name])
+				of_its_own = places.size()
+			places.append_array(MapServer.places())
+		else:
+			places.append(tiles)
+		for i in places.size():
+			var place := places[i]
 			if MapServer.finest_in(place) >= 0:
 				folder = place
+				own = i < of_its_own
 				finest = MapServer.finest_in(place)
 				coarsest = finest
 				for zoom in DirAccess.get_directories_at(place):
@@ -211,6 +262,12 @@ func _close() -> void:
 		_wake.post()
 		_thread.wait_to_finish()
 		_thread = null
+	if kind == Kind.PICTURE and picture == null and not _picture_path.is_empty():
+		# The picture was asked of Godot's loader and never taken (no
+		# minimap was shown): taken now, or what the loader holds for the
+		# asking is still there when the game ends (one RefCounted leaked).
+		ResourceLoader.load_threaded_get(_picture_path)
+		_picture_path = ""
 	_tiles.clear()
 	_needs.clear()
 
@@ -229,7 +286,7 @@ func cover() -> Rect2:
 func said() -> String:
 	match kind:
 		Kind.TILES:
-			return "tiles from %s, zoom %d to %d" % [folder, coarsest, finest]
+			return "%s from %s, zoom %d to %d" % ["the map's own tiles" if own else "tiles", folder, coarsest, finest]
 		Kind.PICTURE:
 			return "the picture %s" % _picture_path
 	return "plain ground with a grid"
@@ -394,8 +451,8 @@ func _read(key: Vector3i) -> Image:
 	read += 1
 	if OS.get_thread_caller_id() == OS.get_main_thread_id():
 		read_on_main += 1
-	var path := folder.path_join("%d/%d/%d.png" % [key.z, key.x, key.y])
-	if not FileAccess.file_exists(path):
+	var path := MapServer.tile_file(folder, key.z, key.x, key.y)
+	if path.is_empty():
 		return null
 	var image := Image.load_from_file(path)
 	if image == null or image.is_empty():

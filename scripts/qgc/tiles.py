@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Cut the overhead pieces of a POLOT map into web-map tiles (z/x/y.png, as OpenStreetMap numbers them).
 
-tiles.py <pieces dir> <out dir> <x0> <z0> <metres per pixel> [min zoom] [max zoom]
+tiles.py <pieces dir> <out dir> <x0> <z0> <metres per pixel> [min zoom] [max zoom] [png | webp[:quality]] [whole]
 
 The pieces are piece_<col>_<row>.png, square, columns west to east from x0 and rows north to south from z0,
 in the map's own metres (x east, z south). The map's origin is put on the globe where POLOT's PX4 and
-ArduPilot links put it (crates/runtime/src/frames.rs)."""
+ArduPilot links put it (crates/runtime/src/frames.rs).
+
+The tiles are PNG unless `webp` is asked for (lossy, 90 unless said, with the PNG's clear edges): a
+sixteenth of the size at 90, and what scripts/qgc-map.sh makes both its sets as. QGroundControl is still
+handed PNG: the map servers (serve.py, godot/map_server.gd) turn each tile into one as it is asked for; the
+game's minimap (godot/minimap_ground.gd) reads either. `whole` adds one picture of it all, whole.jpg, to
+look at (PNG tiles always come with it)."""
 import math, os, sys
 from PIL import Image
 
@@ -32,6 +38,10 @@ def main():
     pieces, out, x0, z0, mpp = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5])
     zmin = int(sys.argv[6]) if len(sys.argv) > 6 else 13
     zmax = int(sys.argv[7]) if len(sys.argv) > 7 else 21
+    kind, _, quality = (sys.argv[8] if len(sys.argv) > 8 else "png").partition(":")
+    if kind not in ("png", "webp"):
+        sys.exit("tiles are png or webp, not " + kind)
+    whole_too = kind == "png" or (len(sys.argv) > 9 and sys.argv[9] == "whole")
     names = [n for n in os.listdir(pieces) if n.startswith("piece_") and n.endswith(".png")]
     cols = 1 + max(int(n.split("_")[1]) for n in names)
     rows = 1 + max(int(n.split("_")[2].split(".")[0]) for n in names)
@@ -80,7 +90,10 @@ def main():
         for (tx, ty), tile in level.items():
             folder = os.path.join(out, str(zoom), str(tx))
             os.makedirs(folder, exist_ok=True)
-            tile.save(os.path.join(folder, "%d.png" % ty), optimize=False)
+            if kind == "webp":
+                tile.save(os.path.join(folder, "%d.webp" % ty), quality=int(quality or 90), method=6)
+            else:
+                tile.save(os.path.join(folder, "%d.png" % ty), optimize=False)
             count += 1
         above = {}
         for (tx, ty), tile in level.items():
@@ -90,6 +103,8 @@ def main():
             above[key].paste(tile, ((tx % 2) * 256, (ty % 2) * 256))
         level = {k: v.resize((256, 256), Image.LANCZOS) for k, v in above.items()}
     print("%d tiles, zoom %d to %d, in %s" % (count, zmin, zmax, out))
-    whole.resize((whole.size[0] // 4, whole.size[1] // 4), Image.LANCZOS).save(os.path.join(out, "whole.jpg"), quality=88)
+    if whole_too:
+        # (One picture of it all, to look at.)
+        whole.resize((whole.size[0] // 4, whole.size[1] // 4), Image.LANCZOS).save(os.path.join(out, "whole.jpg"), quality=88)
 
 main()

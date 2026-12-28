@@ -15,17 +15,12 @@ extends SceneTree
 
 const Ground := preload("res://minimap_ground.gd")
 const Daylight := preload("res://maps/daylight.gd")
+const FromAbove := preload("res://tools/from_above.gd")
 const SIDE := 2048
 ## The scene a picture is drawn from, where it is not the one of its name:
 ## the citadel's from the form of it that needs none of the bought kits.
 const SCENES := {"citadel": "citadel_simple"}
 const QUALITY := 0.82
-
-
-func _everything(node: Node, out: Array) -> void:
-	out.append(node)
-	for child in node.get_children():
-		_everything(child, out)
 
 
 func _initialize() -> void:
@@ -50,19 +45,6 @@ func _draw_one(file: String, part: Rect2) -> void:
 	RenderingServer.global_shader_parameter_set("cloud_tex", load("res://maps/clouds.tres"))
 	for i in 30:
 		await process_frame
-	var all: Array = []
-	_everything(map, all)
-	for node in all:
-		# From two kilometres up the haze would be most of the picture.
-		if node is WorldEnvironment and node.environment != null:
-			node.environment.fog_enabled = false
-			node.environment.volumetric_fog_enabled = false
-		if node is GeometryInstance3D:
-			if node.visibility_range_begin > 0.0:
-				node.visible = false
-			node.visibility_range_end = 0.0
-			node.visibility_range_begin = 0.0
-			node.lod_bias = 8.0
 	var view := SubViewport.new()
 	view.size = Vector2i(SIDE, SIDE)
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -75,9 +57,14 @@ func _draw_one(file: String, part: Rect2) -> void:
 	camera.far = 4000.0
 	view.add_child(camera)
 	camera.make_current()
+	# From two kilometres up the haze would be most of the picture.
+	FromAbove.show_whole(map, camera, true)
+	# A map has no shadows. (Here and not sooner: a map sets its sun up
+	# over its first frames, shadow and all.)
+	FromAbove.no_shadows(map)
 	var middle := part.get_center()
 	camera.look_at_from_position(Vector3(middle.x, 2000.0, middle.y), Vector3(middle.x, 0.0, middle.y), Vector3(0, 0, -1))
-	# Time for the shadows and whatever streams in to settle.
+	# Time for whatever streams in to settle.
 	for i in 90:
 		await process_frame
 	await RenderingServer.frame_post_draw
